@@ -8,6 +8,8 @@
 | --- | --- |
 | [functional.md](functional.md) | 기능 요구사항 (`FR-001` ~ `FR-043`) |
 | [non-functional.md](non-functional.md) | 비기능 · 아키텍처 · 운영 요구사항 (`NFR-001` ~ `NFR-028`) |
+| [.list.md](.list.md) | 요구사항 목록(인덱스) — AGENTS.md 3절의 `.docs/requirements/.list.md` 형식 예시 (`LOGGING-001` 샘플 1행) |
+| [sample.md](sample.md) | 요구사항 상세 명세 작성 샘플 — 실제 기능이 아니므로 요구사항 목록에 등록하지 않는다 |
 
 ## 상태 범례
 
