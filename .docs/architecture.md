@@ -12,7 +12,8 @@
 - **1차 MVP 범위**: 3단계 로드맵(9-1) — ① PDF ↔ 이미지 · 병합 · 분할 · 회전 · 페이지 삭제 → ② Google Cloud Vision BYOK OCR + 텍스트 위치 오버레이 → ③ **Searchable PDF** 생성 · Drive 동기화. **Word ↔ PDF 변환은 후순위 보류**(ADR-008)
 - **범위 밖**: **스캔(카메라 촬영 · 원근 보정)** — 제외. **Word → PDF / PDF → Word 문서 변환** — 1차 MVP 제외(ADR-008)
 - **DAU 집계**: **Google Analytics 4 (GA4)** 이벤트 기반. 서버는 별도 집계 테이블을 두지 않는다.
-- **호스팅 구조 · PWA 적용 여부**: 구현 단계에서 결정 (현재 골격은 단일 서버 배포 — 아래 3-4 참고)
+- **호스팅 구조**: **Oracle Cloud Always Free (Ampere A1.Flex ARM64) 단일 VM + Podman Compose + Caddy** — ADR-011. CI/CD는 GitHub Actions → GHCR → SSH 자동 배포(ADR-012), 운영 요청 흐름은 3-3 참고
+- **PWA 적용 여부**: 기능 구현 이후 결정 (ADR-007)
 
 ### 0-1. 사용자 여정 — 로그인 없이 핵심 기능, 로그인하면 동기화
 
@@ -36,10 +37,12 @@
 | ADR-004 | **개발자 GCP 프로젝트에서 Drive API를 1회만 활성화**. 일반 사용자는 API 활성화 없이 "로그인 → 권한 허용" 한 번으로 연동 | OAuth 클라이언트 · API 할당량 · 동의 화면은 개발자 프로젝트에 속하므로 사용자 쪽 설정이 0이다 | 스코프는 비민감(non-sensitive) 2종(`drive.file`, `drive.appdata`)만 사용. 개발 중 Testing 상태의 테스트 사용자(최대 100명) 승인은 7일 후 만료된다 |
 | ADR-005 | 모든 테이블에 **공통 감사 컬럼 6종** + **Soft Delete(`DEL_YN` `'N'`/`'Y'`, 물리 삭제 없음)** | 사내 시스템과 같은 감사 추적 · 복구 가능성. Hibernate `@SQLRestriction`/`@SQLDelete`로 일관되게 강제 | UK 컬럼과 Soft Delete가 충돌하는 재가입 · 재연결은 삭제 행 복원으로 처리(4-2 · ERD 문서 참고) |
 | ADR-006 | **서버 DB에 파일 원문 · 추출 텍스트 · API 키를 저장하지 않는다.** 서버 DB는 `USERS`, `OAUTH_ACCOUNTS`, `USER_PRESETS`, `PROCESSING_LOGS` 4개 테이블뿐 | 개인정보 · 유료 키 유출 시 영향 범위를 최소화한다 | 파일 동기화는 Google Drive(`drive.file`)에만. `PROCESSING_LOGS`는 메타데이터만 |
-| ADR-007 | DAU는 **GA4**로 집계. 호스팅 · PWA 여부는 후속 결정 | 별도 분석 저장소·테이블을 만들지 않는다 | GA4 스크립트 · 측정 ID는 프론트 환경 변수로 주입 |
+| ADR-007 | DAU는 **GA4**로 집계. 호스팅은 후속 결정(→ ADR-011에서 확정), PWA 여부는 후속 결정 | 별도 분석 저장소·테이블을 만들지 않는다 | GA4 스크립트 · 측정 ID는 프론트 환경 변수로 주입 |
 | ADR-008 | **Word ↔ PDF 문서 변환은 1차 MVP에서 제외(후순위 보류)** | 브라우저 JS만으로는 표 · 폰트 · 줄바꿈이 깨져 알PDF 수준의 품질이 나오지 않는다. 1차 MVP는 이미지 · PDF 변환과 Searchable PDF OCR에 집중한다 | 향후 Word → PDF는 백엔드 **LibreOffice Headless**, PDF → Word는 AI/레이아웃 파서 기반 재구성으로 별도 검토 |
 | ADR-009 | OCR 결과물은 **Searchable PDF**(원본 이미지 + Bounding Box 투명 텍스트 레이어)를 기본 목표로 고정. 엔진은 **Google Cloud Vision API `DOCUMENT_TEXT_DETECTION`** | `page → block → paragraph → word → symbol` 단위 정확한 Bounding Box를 주고, **브라우저 CORS 직접 호출**이 가능해 파일 원문 · 사용자 API 키가 백엔드 서버를 전혀 통과하지 않는다(ADR-006). 월 1,000페이지(유닛) 무료, 초과 시 1,000유닛당 $1.50 | 일반 LLM(GPT/Gemini 프롬프트 OCR)은 픽셀 좌표 정확도가 떨어져 기본 엔진에서 제외(표 · 마크다운 요약 보조 옵션으로만 검토). 사용자 GCP 결제 계정 · Vision API 활성화 · API 키 발급 필요(BYOK 온보딩 안내) |
 | ADR-010 | 프론트 PDF 처리는 **`pdfjs-dist`(읽기 · 렌더링) + `pdf-lib`(생성 · 편집)** 2종으로 고정. 한글 텍스트 임베딩은 **`@pdf-lib/fontkit` + `NotoSansKR` 서브셋/지연 로딩(`lazy import`)** | 읽기(PDF.js)와 쓰기(pdf-lib)의 역할이 겹치지 않고 둘 다 브라우저 100% 로컬 처리라 무로그인 즉시 사용(ADR-001) · 서버 무저장(ADR-006)에 맞다 | 한글 폰트를 번들에 그대로 넣으면 수 MB이므로 서브셋 폰트 또는 lazy import로 초기 번들 크기를 늘리지 않는다 |
+| ADR-011 | 호스팅은 **Oracle Cloud Always Free — Ampere A1.Flex(ARM64, 최대 4 OCPU / 24GB RAM) 1대 VM**에 **Podman Compose**로 앱(단일 `bootJar`) + DB(MariaDB/MySQL) + 리버스 프록시 **Caddy**(Let's Encrypt HTTPS 자동 발급 · 갱신) 통합 운영 | 상시 무료 VM 중 Spring Boot + DB를 함께 올릴 사양이 사실상 유일하다. PDF · 이미지 변환이 브라우저 로컬 처리라 서버는 메타데이터 · 정적 자산만 서빙해 서울 리전을 고집할 이유가 없다 | 홈 리전은 평생 변경 불가 → ARM 재고가 잘 잡히는 도쿄 · 오사카 또는 미국 서부(산호세 · 피닉스) 우선. 유휴 회수 방지로 PAYG 전환 시 **예산 알림 필수**(무료 한도 내 $0). 도메인 · DNS는 추후 연결 |
+| ADR-012 | CI/CD는 **GitHub Actions `ubuntu-24.04-arm` 네이티브 ARM64 러너 → GHCR(`ghcr.io/joseph-rai/pdf-ocr-studio`, `linux/arm64`) → SSH(`appleboy/ssh-action`) → `podman compose up -d`** | Public 저장소는 Actions · ARM 러너 · GHCR이 무료다. VM에서 직접 빌드하지 않고 네이티브 ARM 러너에서 이미지를 구워 내려받으므로 QEMU 에뮬레이션 없이 빠르고 VM 부하가 없다 | `main` push · `workflow_dispatch` 트리거. Secrets(`ORACLE_HOST` · `ORACLE_USER` · `ORACLE_SSH_KEY` · `ORACLE_PORT`) 등록 필요. 워크플로 · Dockerfile · compose 파일은 아직 미생성(구현 시 추가) |
 
 ### 1-1. ADR-001 · 무로그인 즉시 사용 + 선택형 로그인
 
@@ -166,10 +169,10 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 - `PROCESSING_LOGS.SOURCE_FILE_NAME`은 파일 이름 문자열만 남기며(이력 표시용), 경로 · 내용 · 텍스트는 남기지 않는다. 원하면 이력에서도 파일명을 지울 수 있다.
 - 애플리케이션 로그 · 예외 메시지 · 감사 로그에도 API 키와 파일 내용을 남기지 않는다(마스킹 · 제외 규칙을 코드 리뷰 체크 항목으로).
 
-### 1-7. ADR-007 · DAU는 GA4, 호스팅 · PWA는 후속 결정
+### 1-7. ADR-007 · DAU는 GA4 (호스팅은 ADR-011에서 확정, PWA는 후속 결정)
 
 - DAU · 기능 사용 이벤트(변환 종류별, OCR 성공/실패 등)는 **GA4**로 수집한다. 개인 식별 정보 · 파일명 · API 키는 이벤트 파라미터로 보내지 않는다.
-- 프론트 정적 자산은 현재 골격처럼 `npm run build` → `backend/src/main/resources/static` → 단일 `bootJar`로 서빙할 수 있다(아래 3-4). 실제 호스팅(VM · Cloud Run · 정적 호스팅 분리 등)과 PWA(오프라인 지원) 적용은 기능 구현 이후 결정한다.
+- 프론트 정적 자산은 현재 골격처럼 `npm run build` → `backend/src/main/resources/static` → 단일 `bootJar`로 서빙한다(3-2). **호스팅은 Oracle Cloud Always Free 단일 VM + Podman Compose로 확정**했다(ADR-011). PWA(오프라인 지원) 적용은 기능 구현 이후 결정한다.
 
 ### 1-8. ADR-008 · Word ↔ PDF 문서 변환은 1차 MVP에서 제외(후순위 보류)
 
@@ -234,6 +237,113 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 
 - 세 라이브러리 모두 브라우저에서 로컬 처리하므로 무로그인 즉시 사용(ADR-001)과 서버 무저장(ADR-006) 원칙을 그대로 지킨다.
 - 한글 폰트(`NotoSansKR`)를 번들에 그대로 포함하면 수 MB가 되므로, 3단계(Searchable PDF 생성) 시점에만 필요한 서브셋 폰트를 지연 로딩한다.
+
+### 1-11. ADR-011 · 호스팅 / 인프라 — Oracle Cloud Always Free ARM A1.Flex + Podman + Caddy
+
+**결론**: 운영 호스팅은 **Oracle Cloud Always Free의 Ampere A1.Flex(ARM64) VM 1대**에 **Podman Compose**로 앱(`pdf-ocr-studio` 단일 `bootJar` — React `static` 포함) · DB(MariaDB/MySQL) · 리버스 프록시(**Caddy**)를 함께 올려 **비용 $0**으로 운영한다.
+
+**리전 전략**
+
+| 고려 사항 | 결정 |
+| --- | --- |
+| 서울 · 춘천을 고집하지 않는 이유 | 글로벌 · 다국어 서비스 지향이고, 무거운 PDF · 이미지 변환은 **브라우저 로컬 처리**(ADR-001)라 서버는 로그인 · 메타데이터 · 정적 자산만 서빙한다 → 서버 리전에 따른 체감 지연이 작다 |
+| 홈 리전 제약 | Oracle Cloud는 **가입 시 고른 홈 리전을 평생 변경할 수 없고**, Always Free VM은 홈 리전에서만 만들 수 있다 |
+| 우선 고려 리전 | ARM A1 재고 확보가 상대적으로 잘 되는 **도쿄 · 오사카(`ap-tokyo-1` · `ap-osaka-1`)** 또는 **미국 서부(산호세 · 피닉스 등 `us-west-*`)** |
+
+**VM · 컨테이너 구성**
+
+```
+[인터넷]
+   │ HTTPS (:443) · HTTP (:80 → 443 리다이렉트)
+   ▼
+[Caddy]  ── Let's Encrypt 인증서 자동 발급 · 갱신 ──▶ reverse_proxy pdf-ocr-studio:8080
+   │  (Podman 내부 네트워크)
+   ├──▶ [pdf-ocr-studio :8080]  단일 bootJar (React static 포함) · SPRING_PROFILES_ACTIVE=prod
+   └──▶ [MariaDB :3306]  USERS · OAUTH_ACCOUNTS · USER_PRESETS · PROCESSING_LOGS  (호스트에 포트 노출 안 함)
+```
+
+| 구성 요소 | 내용 |
+| --- | --- |
+| VM | Ampere A1.Flex **ARM64**, Always Free 한도 **최대 4 OCPU / 24GB RAM** (+ 부팅 볼륨 · 블록 스토리지 무료 한도) |
+| 앱 | 프론트 정적 자산이 포함된 `bootJar` 하나를 담은 OCI 이미지 (`linux/arm64`, ADR-012) |
+| DB | **MariaDB/MySQL** 컨테이너 + 영속 볼륨. `prod` 프로필 · `ddl-auto: validate`. 호스트 포트는 열지 않고 Compose 네트워크 내부에서만 접근한다 |
+| 리버스 프록시 | **Caddy** — 도메인이 연결되면 Let's Encrypt HTTPS 인증서를 **자동 발급 · 자동 갱신**하고 HTTP → HTTPS 리다이렉트까지 처리한다 |
+| 방화벽 | Oracle Security List · VM 방화벽(`firewalld`/iptables)에서 **80 · 443**만 공개하고 **22(SSH)**는 관리 IP 제한을 권장한다. 8080 · 3306은 외부에 열지 않는다 |
+
+- Spring Boot는 이미 `server.forward-headers-strategy: framework` 설정이라 Caddy가 넘기는 `X-Forwarded-*` 헤더를 신뢰해 `https` 기준 URL을 만든다. Google OAuth 리디렉션 URI도 `https://{운영도메인}/login/oauth2/code/google` 하나로 동작하고 `JSESSIONID`의 `Secure` 쿠키도 HTTPS에서 정상 발급된다(1-4).
+- Caddy는 같은 Compose 네트워크의 서비스 이름(`pdf-ocr-studio:8080`)으로 프록시하므로 앱 컨테이너는 호스트에 포트를 발행하지 않는다.
+
+**운영 주의사항**
+
+- **유휴 회수 · 재고 대기**: 무료 체험(Trial) 계정은 유휴 VM 회수 대상이 될 수 있고 서울 · 춘천은 ARM 재고가 수시로 품절된다. 안정 운영을 위해 **PAYG(종량제) 업그레이드**로 전환하면 유휴 회수가 사라지고 **Always Free 한도 안에서만 쓰면 청구액은 $0**다. 단, 한도 밖 자원을 잘못 만들면 과금되므로 **예산 알림(Budget Alert)을 반드시 먼저 설정**한다.
+- **도메인 · DNS**: `oxstone.com`은 RDAP 조회 결과 이미 등록 중(만료 `2027-08-23`, Azure DNS 네임서버)으로 확인됐고 본인 계정 소유 여부는 아직 확인 전이다. 본인 소유가 확인되면 **`pdf.oxstone.com`** 서브도메인으로 연결하고, 아니면 **Cloudflare Registrar**(`.com` 원가) 등에서 추후 연결한다. 도메인 연결 전까지는 IP 접속으로 내부 검증만 한다.
+- **시크릿**: `GOOGLE_CLIENT_SECRET` · DB 비밀번호 같은 운영 환경 변수는 VM의 `.env` 파일(레포 커밋 금지)로 Compose에 주입하고 레포 · 이미지 · GitHub Actions 로그에는 남기지 않는다.
+- **메모리**: 4 OCPU / 24GB 한도 안이면 Spring Boot + MariaDB + Caddy + 모니터링까지 여유롭다. 초기에는 1 ~ 2 OCPU / 6 ~ 12GB로 시작해도 충분하고 남은 한도를 모니터링(`uptime-kuma` 등)이나 다른 서비스로 확장할 수 있다.
+
+**검토한 대안**
+
+| 대안 | 판단 | 이유 |
+| --- | --- | --- |
+| **Oracle Cloud Always Free ARM A1.Flex**(채택) | ✅ 채택 | $0으로 Spring Boot + DB + 프록시를 상시 운영할 수 있는 사양(최대 4 OCPU / 24GB)이 나온다 |
+| Cloudflare Pages · Vercel 무료 | ❌ 기각 | 정적 프론트만으로는 Google OAuth · 세션 · `PROCESSING_LOGS` 를 담당할 Spring Boot + DB 상시 서버를 돌릴 수 없다 |
+| GCP Always Free `e2-micro` | △ 차선 | 1GB RAM은 Spring Boot + DB에 빠듯해 Swap이 필수이고 외부 IPv4가 유료다. 무료 리전도 미국 3곳으로 고정된다 |
+| 유료 VPS(Lightsail · Tencent 등) | △ 차선 | 월 5천 ~ 1.5만 원대. 무료로 충분한 사양이 나오므로 비용 회수(광고) 전까지는 선택하지 않는다 |
+
+### 1-12. ADR-012 · CI/CD — GitHub Actions 네이티브 ARM64 → GHCR → SSH → Podman Compose
+
+**결론**: `main` push를 트리거로 **GitHub Actions**(`ubuntu-24.04-arm` 네이티브 ARM64 러너, Public 저장소 무료)가 프론트 · 백엔드를 빌드 · 테스트하고 **`linux/arm64` OCI 이미지**를 만들어 **GHCR**(`ghcr.io/joseph-rai/pdf-ocr-studio`)에 올린 뒤, **SSH**로 Oracle VM에 접속해 `podman pull` → `podman compose up -d` → 헬스체크까지 수행한다. 전 구간 무료다.
+
+**파이프라인 흐름**
+
+```
+[main push · workflow_dispatch]
+        │
+        ▼
+[GitHub Actions — ubuntu-24.04-arm (native ARM64, QEMU 없음)]
+  ① Frontend   npm ci → npm run build   (vite build.outDir → backend/src/main/resources/static)
+  ② Backend    ./gradlew test bootJar
+  ③ Image      linux/arm64 빌드 (Dockerfile) → GHCR push
+        │
+        ▼
+[GHCR  ghcr.io/joseph-rai/pdf-ocr-studio:<sha-커밋> + :latest]
+        │
+        │ appleboy/ssh-action  (ORACLE_HOST · ORACLE_USER · ORACLE_SSH_KEY · ORACLE_PORT)
+        ▼
+[Oracle Cloud VM — Ampere A1.Flex ARM64]
+  podman pull → podman compose up -d → 헬스체크
+  ├─ 성공: 배포 완료 (현재 태그 기록)
+  └─ 실패: 이전 sha 태그로 podman compose up -d 롤백
+```
+
+**단계 상세**
+
+| # | 단계 | 내용 |
+| --- | --- | --- |
+| 1 | Frontend 빌드 | `actions/setup-node`(Node 22, npm 캐시) → `npm ci && npm run build`. `vite.config.ts`의 `build.outDir`가 정적 산출물을 `backend/src/main/resources/static`에 직접 출력한다(별도 복사 없음) |
+| 2 | Backend 테스트 · 빌드 | `actions/setup-java`(Temurin 17) + `gradle/actions/setup-gradle` 캐시 → `./gradlew test bootJar` (테스트 실패 시 배포 중단) |
+| 3 | 이미지 빌드 · push | `docker/build-push-action`으로 `linux/arm64` OCI 이미지 생성 → GHCR push. 태그는 **`sha-<커밋 short SHA>`**(롤백 기준) + **`latest`**. 러너가 ARM64 네이티브라 **QEMU 에뮬레이션이 필요 없다** |
+| 4 | SSH 배포 | `appleboy/ssh-action` → `podman pull ghcr.io/joseph-rai/pdf-ocr-studio:<sha>` → 배포 전 현재 태그를 파일에 기록 → `podman compose up -d` |
+| 5 | 헬스체크 · 롤백 | 앱 응답 확인(예: `GET https://{운영도메인}/actuator/health` 또는 `/` 200 확인 — Actuator 의존성은 아직 `build.gradle`에 없어 추가 필요). 실패 시 4단계에서 기록한 **이전 `sha` 태그로 되돌려** `podman compose up -d`를 다시 실행한다 |
+
+- **GHCR 인증**: push는 기본 제공 `GITHUB_TOKEN`(`permissions: packages: write`)만 쓰고 별도 PAT이 필요 없다. VM의 `podman pull`은 패키지를 public으로 두거나, VM에 read 권한만 있는 토큰으로 `podman login ghcr.io`를 1회 해 둔다(이 토큰은 GitHub Actions Secrets가 아니라 VM에만 둔다).
+- **빌드 시 주입 값**: `VITE_GA_MEASUREMENT_ID` 같은 공개 프론트 환경 변수는 GitHub Actions **Variables**(비밀이 아닌 값)로 두고 빌드 시 주입한다. `GOOGLE_CLIENT_SECRET` · DB 비밀번호 같은 서버 시크릿은 **이미지에 굽지 않고** VM의 `.env`로만 주입한다.
+
+**필요한 GitHub Actions Secrets** (값은 레포 · 문서에 쓰지 않는다)
+
+| Secret | 용도 |
+| --- | --- |
+| `ORACLE_HOST` | Oracle VM의 공인 IP 또는 운영 도메인 |
+| `ORACLE_USER` | SSH 접속 계정 (예: `ubuntu` 또는 배포 전용 계정) |
+| `ORACLE_SSH_KEY` | SSH 개인 키(PEM · OpenSSH). 공개 키는 VM의 `~/.ssh/authorized_keys`에 등록해 둔다 |
+| `ORACLE_PORT` | SSH 포트 (기본 22, 바꾼 경우 지정) |
+| `ORACLE_KNOWN_HOSTS` (선택) | `appleboy/ssh-action`의 호스트 키 검증용 `known_hosts` 값 — 없으면 지문 미검증으로 동작하므로 운영에서는 등록을 권장한다 |
+
+**아직 저장소에 없는 것 (구현 시 추가)**
+
+- `.github/workflows/deploy.yml` (또는 `ci-cd.yml`)
+- `Dockerfile`(arm64 런타임 이미지 — 예: `eclipse-temurin:17-jre`에 `bootJar` 복사) · `.dockerignore`
+- `compose.yaml`(app · `mariadb` · `caddy` 3개 서비스) · `Caddyfile`
+- `spring-boot-starter-actuator` 의존성(헬스체크용), 패키지 · 아티팩트명 정리(9-2)
 
 ---
 
@@ -321,6 +431,25 @@ pdf-ocr-studio/
   - 제외 확장자: `.js`, `.mjs`, `.css`, `.png`, `.jpg`, `.svg`, `.ico`, `.json`, `.woff2`, `.html` 등 정적 확장자
   - **redirect 대신 forward**를 쓰는 이유: 주소창 URL이 바뀌지 않고(예: `/samples` 그대로) 응답도 한 번(200)으로 끝나기 때문이다. `.html` 확장자도 제외 목록에 있어 포워딩된 요청이 다시 인터셉터를 타도 무한 루프가 나지 않는다.
 - `/assets/**`는 해시가 붙은 Vite 산출물이므로 1년 캐시(immutable), `index.html` 등 나머지는 `no-cache`로 설정했다.
+
+### 3-3. 운영 요청 흐름 (Oracle VM · Caddy → Podman)
+
+```
+[브라우저] ──(https://pdf.oxstone.com)──▶ [Caddy :443]  Let's Encrypt TLS 자동 발급 · 갱신
+                                              │  reverse_proxy pdf-ocr-studio:8080
+                                              ▼
+                                   [pdf-ocr-studio 컨테이너 :8080]  (단일 bootJar)
+                                     ├─ /api/v1/**  → Controller → Service → Repository
+                                     ├─ 정적 자산(/assets/** · index.html) → React 빌드 산출물
+                                     ├─ 그 외 GET → forward:/index.html (SpaRoutingInterceptor)
+                                     └─ /actuator/health (헬스체크 · 추가 예정)
+                                              │
+                                              ▼
+                                   [MariaDB 컨테이너 :3306]  (Compose 내부 네트워크 전용)
+```
+
+- 브라우저 → Google Vision · Drive 호출(BYOK OCR · Drive 동기화)은 이 서버를 거치지 않고 사용자 브라우저에서 직접 나간다(ADR-003 · ADR-006 · ADR-009).
+- TLS는 Caddy가 종료하고 뒤쪽 컨테이너에는 HTTP(8080)로 넘긴다. `X-Forwarded-Proto` 등 헤더는 Spring Boot의 `forward-headers-strategy: framework`가 처리한다.
 
 ---
 
@@ -422,6 +551,7 @@ public class Sample extends BaseEntity { ... }
 | 운영(`prod`) | 환경 변수로 주입. DB 접속 정보 · `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `SPRING_JPA_HIBERNATE_DDL_AUTO=validate` 등. **시크릿은 레포에 넣지 않는다** |
 
 - `spring.servlet.multipart.max-file-size: 10MB` — PDF · 이미지 업로드 한도를 정한다. 필요하면 운영 환경 변수로 조정한다.
+- 운영(`prod`) 환경 변수는 Oracle VM의 `.env`(레포 커밋 금지)로 Podman Compose에 주입한다. GitHub Actions Secrets에는 SSH 접속 정보만 두고, 앱 시크릿 · API 키는 이미지에 굽지 않는다(ADR-012).
 
 ---
 
@@ -470,7 +600,7 @@ npm run typecheck
 npm run build
 ```
 
-### 6-4. 단일 서버 배포 (frontend + backend 한 번에)
+### 6-4. 단일 서버 배포 (frontend + backend 한 번에 · 수동 절차)
 
 ```bash
 # 1) 프론트 빌드 — Vite 가 backend/src/main/resources/static 으로 직접 출력한다
@@ -502,6 +632,8 @@ GOOGLE_CLIENT_SECRET=****
 ```
 
 > 운영 DB 드라이버(예: `com.mysql:mysql-connector-j`)는 `backend/build.gradle`의 `runtimeOnly`에 추가한다. 레포에는 로컬/테스트용 `com.h2database:h2`만 들어 있다.
+
+- **실제 운영 배포는 이 수동 절차 대신 자동 파이프라인**을 쓴다: `main` push → GitHub Actions(빌드 · 테스트 · ARM64 이미지) → GHCR → SSH로 Oracle VM에서 `podman compose up -d` → 헬스체크(ADR-012 · 3-3). VM에는 `compose.yaml` · `Caddyfile` · `.env`만 두고 앱 이미지는 GHCR에서 받아 실행한다. 위 `java -jar` 절차는 로컬 · VM 단독 점검용으로 남긴다.
 
 ---
 
@@ -577,6 +709,7 @@ GOOGLE_CLIENT_SECRET=****
 
 - **Word ↔ PDF 변환은 1차 MVP에서 제외**(ADR-008) — 위 3단계가 끝난 뒤 별도 검토한다.
 - 단계별 설계 배경은 ADR-008(Word 보류) · ADR-009(Searchable PDF · Google Vision) · ADR-010(프론트 PDF 라이브러리) 참고.
+- **인프라 · 배포**: 1단계부터 Oracle Cloud Always Free VM + Podman Compose + Caddy 위에 올리고(ADR-011), `main` push 시 GitHub Actions → GHCR → SSH로 자동 배포한다(ADR-012). 구현 전까지는 위 수동 빌드 · 실행(6-4)으로 로컬에서 검증한다.
 
 ### 9-2. 공통 과제 (체크리스트)
 
@@ -592,6 +725,8 @@ GOOGLE_CLIENT_SECRET=****
 - [ ] 공통 코드/페이징 외 검색 조건(QueryDSL) 예제 추가
 - [ ] `@ControllerAdvice` 기반 에러 코드 문서 자동화 및 OpenAPI에 보안 스킴 적용
 - [ ] Testcontainers(MySQL) 기반 Repository 통합 테스트 추가
-- [ ] GitHub Actions CI (`./gradlew test`, `npm run build`) 및 Dockerfile / docker-compose
+- [ ] CI/CD 파이프라인 구현 — `.github/workflows/deploy.yml`(`ubuntu-24.04-arm`), `Dockerfile`(arm64), `compose.yaml`(app · MariaDB · Caddy), `Caddyfile`, Actuator 헬스체크 (설계: ADR-012)
 - [ ] 프론트 폼 검증(react-hook-form + zod), 다국어(i18n) 예제
-- [ ] 호스팅 방식 · PWA 적용 여부 결정
+- [x] 호스팅 방식 결정 — Oracle Cloud Always Free ARM A1.Flex + Podman Compose + Caddy (ADR-011)
+- [ ] Oracle Cloud 가입(홈 리전 선택) · VM 생성 · 예산 알림 설정 · 도메인/DNS 연결(`pdf.oxstone.com` 또는 대체 도메인)
+- [ ] PWA 적용 여부 결정
