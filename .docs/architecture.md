@@ -9,7 +9,8 @@
 ## 0. 제품 개요와 범위
 
 - **목표**: 알PDF / vFlat Scan 같은 유료 도구의 대체 — **무료 PDF 변환 · 이미지 내보내기 + BYOK AI OCR 웹앱**
-- **범위 밖**: **스캔(카메라 촬영 · 원근 보정)** — 제외
+- **1차 MVP 범위**: 3단계 로드맵(9-1) — ① PDF ↔ 이미지 · 병합 · 분할 · 회전 · 페이지 삭제 → ② Google Cloud Vision BYOK OCR + 텍스트 위치 오버레이 → ③ **Searchable PDF** 생성 · Drive 동기화. **Word ↔ PDF 변환은 후순위 보류**(ADR-008)
+- **범위 밖**: **스캔(카메라 촬영 · 원근 보정)** — 제외. **Word → PDF / PDF → Word 문서 변환** — 1차 MVP 제외(ADR-008)
 - **DAU 집계**: **Google Analytics 4 (GA4)** 이벤트 기반. 서버는 별도 집계 테이블을 두지 않는다.
 - **호스팅 구조 · PWA 적용 여부**: 구현 단계에서 결정 (현재 골격은 단일 서버 배포 — 아래 3-4 참고)
 
@@ -36,6 +37,9 @@
 | ADR-005 | 모든 테이블에 **공통 감사 컬럼 6종** + **Soft Delete(`DEL_YN` `'N'`/`'Y'`, 물리 삭제 없음)** | 사내 시스템과 같은 감사 추적 · 복구 가능성. Hibernate `@SQLRestriction`/`@SQLDelete`로 일관되게 강제 | UK 컬럼과 Soft Delete가 충돌하는 재가입 · 재연결은 삭제 행 복원으로 처리(4-2 · ERD 문서 참고) |
 | ADR-006 | **서버 DB에 파일 원문 · 추출 텍스트 · API 키를 저장하지 않는다.** 서버 DB는 `USERS`, `OAUTH_ACCOUNTS`, `USER_PRESETS`, `PROCESSING_LOGS` 4개 테이블뿐 | 개인정보 · 유료 키 유출 시 영향 범위를 최소화한다 | 파일 동기화는 Google Drive(`drive.file`)에만. `PROCESSING_LOGS`는 메타데이터만 |
 | ADR-007 | DAU는 **GA4**로 집계. 호스팅 · PWA 여부는 후속 결정 | 별도 분석 저장소·테이블을 만들지 않는다 | GA4 스크립트 · 측정 ID는 프론트 환경 변수로 주입 |
+| ADR-008 | **Word ↔ PDF 문서 변환은 1차 MVP에서 제외(후순위 보류)** | 브라우저 JS만으로는 표 · 폰트 · 줄바꿈이 깨져 알PDF 수준의 품질이 나오지 않는다. 1차 MVP는 이미지 · PDF 변환과 Searchable PDF OCR에 집중한다 | 향후 Word → PDF는 백엔드 **LibreOffice Headless**, PDF → Word는 AI/레이아웃 파서 기반 재구성으로 별도 검토 |
+| ADR-009 | OCR 결과물은 **Searchable PDF**(원본 이미지 + Bounding Box 투명 텍스트 레이어)를 기본 목표로 고정. 엔진은 **Google Cloud Vision API `DOCUMENT_TEXT_DETECTION`** | `page → block → paragraph → word → symbol` 단위 정확한 Bounding Box를 주고, **브라우저 CORS 직접 호출**이 가능해 파일 원문 · 사용자 API 키가 백엔드 서버를 전혀 통과하지 않는다(ADR-006). 월 1,000페이지(유닛) 무료, 초과 시 1,000유닛당 $1.50 | 일반 LLM(GPT/Gemini 프롬프트 OCR)은 픽셀 좌표 정확도가 떨어져 기본 엔진에서 제외(표 · 마크다운 요약 보조 옵션으로만 검토). 사용자 GCP 결제 계정 · Vision API 활성화 · API 키 발급 필요(BYOK 온보딩 안내) |
+| ADR-010 | 프론트 PDF 처리는 **`pdfjs-dist`(읽기 · 렌더링) + `pdf-lib`(생성 · 편집)** 2종으로 고정. 한글 텍스트 임베딩은 **`@pdf-lib/fontkit` + `NotoSansKR` 서브셋/지연 로딩(`lazy import`)** | 읽기(PDF.js)와 쓰기(pdf-lib)의 역할이 겹치지 않고 둘 다 브라우저 100% 로컬 처리라 무로그인 즉시 사용(ADR-001) · 서버 무저장(ADR-006)에 맞다 | 한글 폰트를 번들에 그대로 넣으면 수 MB이므로 서브셋 폰트 또는 lazy import로 초기 번들 크기를 늘리지 않는다 |
 
 ### 1-1. ADR-001 · 무로그인 즉시 사용 + 선택형 로그인
 
@@ -63,7 +67,7 @@
 
 ### 1-3. ADR-003 · BYOK API 키 — 왜 서버 · KMS가 아니라 `drive.appdata` + PIN E2EE인가
 
-**결론**: BYOK API 키(OpenAI · Gemini 등 사용자 자신의 유료 API 키)는 **어떤 경우에도 서버 DB · Google Cloud KMS · Secret Manager에 저장하지 않는다.** 기본은 브라우저 메모리(탭을 닫으면 소멸), 원하면 `sessionStorage`, 기기 간 동기화를 원하면 **사용자 본인의 Google Drive 숨김 폴더(`drive.appdata`)** 에 저장하는데, **선택적 PIN(패스프레이즈) 기반 Web Crypto AES-GCM E2EE**를 기본 권장으로 한다.
+**결론**: BYOK API 키(Google Cloud Vision · OpenAI · Gemini 등 사용자 자신의 유료 API 키)는 **어떤 경우에도 서버 DB · Google Cloud KMS · Secret Manager에 저장하지 않는다.** 기본은 브라우저 메모리(탭을 닫으면 소멸), 원하면 `sessionStorage`, 기기 간 동기화를 원하면 **사용자 본인의 Google Drive 숨김 폴더(`drive.appdata`)** 에 저장하는데, **선택적 PIN(패스프레이즈) 기반 Web Crypto AES-GCM E2EE**를 기본 권장으로 한다.
 
 **검토한 대안과 기각 이유**
 
@@ -166,6 +170,70 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 
 - DAU · 기능 사용 이벤트(변환 종류별, OCR 성공/실패 등)는 **GA4**로 수집한다. 개인 식별 정보 · 파일명 · API 키는 이벤트 파라미터로 보내지 않는다.
 - 프론트 정적 자산은 현재 골격처럼 `npm run build` → `backend/src/main/resources/static` → 단일 `bootJar`로 서빙할 수 있다(아래 3-4). 실제 호스팅(VM · Cloud Run · 정적 호스팅 분리 등)과 PWA(오프라인 지원) 적용은 기능 구현 이후 결정한다.
+
+### 1-8. ADR-008 · Word ↔ PDF 문서 변환은 1차 MVP에서 제외(후순위 보류)
+
+- **결정**: Word → PDF, PDF → Word 변환은 1차 MVP 범위에서 제외하고 후순위로 보류한다. 1차 MVP는 **PDF ↔ 이미지 · PDF 기본 편집 · Searchable PDF OCR**에 집중한다.
+- **이유**: 브라우저 JS만으로는 표 · 폰트 · 줄바꿈이 깨져 알PDF 수준의 품질이 나오지 않는다. 품질을 우선하면 서버 쪽 무거운 변환 엔진과 파일 업로드가 필요해 ADR-006(서버에 파일 원문 미저장)과도 충돌한다.
+- **향후 도입 시 검토 방향**:
+
+  | 변환 | 1차 MVP | 향후 검토 방향 |
+  | --- | --- | --- |
+  | Word → PDF | 보류 | 백엔드 **LibreOffice Headless** 변환(파일 원문 무저장 · 즉시 폐기 전제) |
+  | PDF → Word | 보류 | PDF에는 문단 · 표 구조가 없고 좌표만 있으므로 **AI/레이아웃 파서로 마크다운 · 표 구조를 먼저 복원**한 뒤 `.docx`로 재구성 |
+
+### 1-9. ADR-009 · Searchable PDF · Google Cloud Vision `DOCUMENT_TEXT_DETECTION`
+
+**결론**: OCR 결과물은 **Searchable PDF**(원본 이미지 + 정확한 Bounding Box 투명 텍스트 레이어)를 **기본 목표로 고정**하고, OCR 엔진은 **Google Cloud Vision API의 `DOCUMENT_TEXT_DETECTION`** 을 사용한다. 호출은 사용자의 브라우저에서 사용자 본인의 API 키로 **직접** 한다(BYOK, ADR-003 유지).
+
+**왜 Google Cloud Vision `DOCUMENT_TEXT_DETECTION`인가**
+
+| 항목 | 내용 |
+| --- | --- |
+| 과금 | 월 **1,000페이지(유닛) 무료**, 초과 시 1,000유닛당 **$1.50** (PDF는 페이지당 1유닛 과금) |
+| 좌표 정확도 | `page → block → paragraph → word → symbol` 단위의 정확한 **Bounding Box(`boundingBox`)** 제공 |
+| 호출 경로 | **브라우저 CORS 직접 호출 지원** — `POST https://vision.googleapis.com/v1/images:annotate`. 파일 원문 · 사용자 API 키가 백엔드 서버를 전혀 통과하지 않는다(ADR-006) |
+| 제외한 대안 | 일반 LLM(GPT/Gemini 프롬프트 OCR)은 문맥 · 표 인식은 뛰어나지만 **픽셀 좌표 정확도가 떨어져** Searchable PDF 기본 엔진에서 제외. 향후 표 · 마크다운 요약 **보조 옵션**으로만 검토 |
+
+**BYOK 사용자 온보딩 안내 사항** (앱 내 설정 화면 · 가이드에 노출)
+
+1. GCP 프로젝트에 **결제 계정 연결**(무료 한도 초과분 과금은 사용자 부담)
+2. **Cloud Vision API 사용 설정**
+3. **API 키 발급** 후 **HTTP referrer 제한**(운영 도메인 · `localhost:5173`) 설정 권장
+4. 키 보관은 기존 원칙 그대로 — 기본 브라우저 메모리/`sessionStorage`, 기기 간 동기화는 본인 Drive `drive.appdata` + 선택적 PIN E2EE(ADR-003)
+
+**Searchable PDF 합성 파이프라인**
+
+```
+[1] PDF 페이지 → <canvas> 렌더링 (pdfjs-dist)   또는 업로드 이미지 준비
+        │
+        ▼
+[2] Base64 인코딩 → Google Vision DOCUMENT_TEXT_DETECTION 직접 호출 (사용자 API 키)
+        │   POST https://vision.googleapis.com/v1/images:annotate
+        ▼
+[3] 응답 fullTextAnnotation 의 boundingBox 좌표 → 페이지 · 뷰포트 비율로 매핑
+        │
+        ├─▶ [4] 화면 프리뷰: 원본 이미지 위 투명 SVG/HTML 오버레이 (드래그 복사 · 검색)
+        │
+        ▼
+[5] 내보내기: pdf-lib + @pdf-lib/fontkit + NotoSansKR 로 투명 텍스트 레이어 합성
+        │   → Searchable PDF 다운로드
+        ▼
+    (선택 · 3단계) Google Drive drive.file 로 동기화
+```
+
+- 텍스트가 이미 내장된 PDF는 2단계 Vision 호출 없이 `pdfjs-dist`의 텍스트 레이어로 바로 추출할 수 있다(불필요한 호출 · 과금을 줄인다).
+
+### 1-10. ADR-010 · 프론트엔드 PDF · 이미지 처리 라이브러리 선정
+
+| 라이브러리 | 역할 | 사용하는 기능 |
+| --- | --- | --- |
+| **`pdfjs-dist`** (Mozilla PDF.js) | **읽기 · 렌더링** | PDF → 이미지(`PNG` / `JPG` / `WEBP`, 해상도 배율 선택, ZIP 일괄 다운로드), 기존 텍스트 레이어 추출(텍스트 내장 PDF는 AI OCR 없이 추출 가능) |
+| **`pdf-lib`** | **생성 · 편집** | 이미지 → PDF(순서 · 여백/용지 크기), PDF 병합 · 분할 · 회전 · 페이지 삭제, 투명 텍스트 레이어 합성으로 **Searchable PDF** 생성 |
+| **`@pdf-lib/fontkit` + `NotoSansKR`** | 한글 폰트 임베딩 | Searchable PDF의 한글 투명 텍스트 레이어용 **서브셋 폰트** — **지연 로딩(`lazy import`)** 으로 초기 번들 크기 최적화 |
+
+- 세 라이브러리 모두 브라우저에서 로컬 처리하므로 무로그인 즉시 사용(ADR-001)과 서버 무저장(ADR-006) 원칙을 그대로 지킨다.
+- 한글 폰트(`NotoSansKR`)를 번들에 그대로 포함하면 수 MB가 되므로, 3단계(Searchable PDF 생성) 시점에만 필요한 서브셋 폰트를 지연 로딩한다.
 
 ---
 
@@ -498,6 +566,19 @@ GOOGLE_CLIENT_SECRET=****
 ---
 
 ## 9. 향후 로드맵
+
+### 9-1. 1차 MVP 3단계 구현 로드맵
+
+| 단계 | 범위 | 로그인 · 과금 |
+| --- | --- | --- |
+| **1단계** | **PDF ↔ 이미지 & 기본 편집** — `pdfjs-dist`로 PDF → 이미지(`PNG` / `JPG` / `WEBP`, 해상도 배율 선택, ZIP 일괄 다운로드), `pdf-lib`로 이미지 → PDF(순서 · 여백/용지 크기) · PDF 병합 · 분할 · 회전 · 페이지 삭제 | **무로그인 즉시**, 무료 |
+| **2단계** | **Google Vision OCR + 투명 텍스트 위치 오버레이** — 브라우저 → Vision `DOCUMENT_TEXT_DETECTION` 직결, 응답 `boundingBox`로 원본 이미지 위 투명 SVG/HTML 오버레이(드래그 복사 · 검색) | **BYOK**(사용자 Vision API 키), 월 1,000페이지 무료 |
+| **3단계** | **Searchable PDF 생성 및 Google Drive 동기화** — `pdf-lib` + `@pdf-lib/fontkit` + `NotoSansKR`로 투명 텍스트 레이어 합성 → Searchable PDF 다운로드, Google Drive(`drive.file`) 동기화 연동 | 다운로드는 무로그인, Drive 동기화는 **Google 로그인(선택)** |
+
+- **Word ↔ PDF 변환은 1차 MVP에서 제외**(ADR-008) — 위 3단계가 끝난 뒤 별도 검토한다.
+- 단계별 설계 배경은 ADR-008(Word 보류) · ADR-009(Searchable PDF · Google Vision) · ADR-010(프론트 PDF 라이브러리) 참고.
+
+### 9-2. 공통 과제 (체크리스트)
 
 - [ ] 패키지 · 아티팩트명을 `pdf-ocr-studio` 기준으로 정리 (`com.example.starter` → `com.example.pdfocrstudio`, `springboot-react-starter-backend` → `pdf-ocr-studio-backend`)
 - [ ] `USERS` · `OAUTH_ACCOUNTS` · `USER_PRESETS` · `PROCESSING_LOGS` 엔티티 · 리포지토리 · 서비스 구현
