@@ -20,10 +20,10 @@
 | 구분 | 로그인 | 사용할 수 있는 것 |
 | --- | --- | --- |
 | 기본 사용자 | **불필요 (무로그인 즉시 사용)** | PDF 병합 · 분할 · 회전, PDF → 이미지, 이미지 → PDF, 이미지 내보내기, BYOK AI OCR |
-| 로그인 사용자 (선택) | Google OAuth 1회 | 위 기능 전부 + Google Drive 기기 간 동기화(`drive.file`), 작업 이력(`PROCESSING_LOGS`), 변환 · OCR 프리셋(`USER_PRESETS`) |
+| 로그인 사용자 (선택) | Google OAuth 1회 | 위 기능 전부 + Google Drive 기기 간 동기화(`drive.file`), Drive 동기화 시 작업 이력(`PROCESSING_LOGS` — Drive 연동 활성 시에만 기록), 변환 · OCR 프리셋(`USER_PRESETS`) |
 
 - Flexcil이 "기본 사용은 가볍게, 로그인은 기기 간 동기화·개인 설정을 위한 선택 기능"으로 동작하는 것과 같은 구조다.
-- 로그인하지 않은 작업도 GA4 이벤트로만 집계하고, 서버 DB에는 남기지 않는다.
+- 로그인하지 않은 작업과 Google Drive 연동을 활성화하지 않은 로그인 사용자의 작업은 GA4 이벤트로만 집계하고 서버 DB에는 남기지 않는다. `PROCESSING_LOGS`는 **Google Drive 연동(`DRIVE_SYNC_ENABLED = 'Y'`)을 활성화한 사용자가 Drive에 동기화한 작업만** 기록한다.
 
 ---
 
@@ -31,12 +31,12 @@
 
 | ID | 결정 | 핵심 이유 | 주요 제약 · 결과 |
 | --- | --- | --- | --- |
-| ADR-001 | 기본 변환 · 내보내기 · BYOK OCR은 **무로그인 즉시 사용**, 로그인은 선택 | 유료 도구 대체재의 진입 장벽은 로그인 창이다. 로그인 없이 전부 동작해야 이탈하지 않는다 | 무로그인 작업 이력은 서버에 남지 않음(GA4로만 집계) |
+| ADR-001 | 기본 변환 · 내보내기 · BYOK OCR은 **무로그인 즉시 사용**, 로그인은 선택 | 유료 도구 대체재의 진입 장벽은 로그인 창이다. 로그인 없이 전부 동작해야 이탈하지 않는다 | 무로그인 작업 · Drive 미연동 작업 이력은 서버에 남지 않음(GA4로만 집계). `PROCESSING_LOGS`는 Drive 연동 활성 시에만 기록 |
 | ADR-002 | 로그인은 **Google OAuth 단일** · **서버 세션 Cookie**(`JSESSIONID`, HttpOnly) | Drive 동기화가 로그인의 목적이므로 Google 계정 하나면 충분하다. 세션 Cookie는 토큰을 브라우저 JS에 노출하지 않는다 | 다른 소셜 · 자체 이메일 로그인은 도입하지 않음. `OAUTH_ACCOUNTS`로 확장 여지는 열어 둠 |
 | ADR-003 | **BYOK API 키는 서버 · DB · KMS · Secret Manager에 저장하지 않음.** 기본은 브라우저 메모리/`sessionStorage`, 기기 간 동기화는 본인 Drive `drive.appdata` + **선택적 PIN E2EE**(Web Crypto AES-GCM) | 서버가 뚫려도 사용자 API 키가 아예 없다. KMS · Secret Manager는 비용도 붙고 "내 클라우드에 남의 유료 키가 모이는" 책임 구조가 서버 DB 저장과 같다 | PIN을 잊으면 키는 복구 불가(API 키 재발급으로 해결). 평문 동기화는 사용자가 PIN을 설정하지 않은 경우에만 |
 | ADR-004 | **개발자 GCP 프로젝트에서 Drive API를 1회만 활성화**. 일반 사용자는 API 활성화 없이 "로그인 → 권한 허용" 한 번으로 연동 | OAuth 클라이언트 · API 할당량 · 동의 화면은 개발자 프로젝트에 속하므로 사용자 쪽 설정이 0이다 | 스코프는 비민감(non-sensitive) 2종(`drive.file`, `drive.appdata`)만 사용. 개발 중 Testing 상태의 테스트 사용자(최대 100명) 승인은 7일 후 만료된다 |
 | ADR-005 | 모든 테이블에 **공통 감사 컬럼 6종** + **Soft Delete(`DEL_YN` `'N'`/`'Y'`, 물리 삭제 없음)** | 사내 시스템과 같은 감사 추적 · 복구 가능성. Hibernate `@SQLRestriction`/`@SQLDelete`로 일관되게 강제 | UK 컬럼과 Soft Delete가 충돌하는 재가입 · 재연결은 삭제 행 복원으로 처리(4-2 · ERD 문서 참고) |
-| ADR-006 | **서버 DB에 파일 원문 · 추출 텍스트 · API 키를 저장하지 않는다.** 서버 DB는 `USERS`, `OAUTH_ACCOUNTS`, `USER_PRESETS`, `PROCESSING_LOGS` 4개 테이블뿐 | 개인정보 · 유료 키 유출 시 영향 범위를 최소화한다 | 파일 동기화는 Google Drive(`drive.file`)에만. `PROCESSING_LOGS`는 메타데이터만 |
+| ADR-006 | **서버 DB에 파일 원문 · 추출 텍스트 · API 키를 저장하지 않는다.** 서버 DB는 `USERS`, `OAUTH_ACCOUNTS`, `USER_PRESETS`, `PROCESSING_LOGS` 4개 테이블뿐 | 개인정보 · 유료 키 유출 시 영향 범위를 최소화한다 | 파일 동기화는 Google Drive(`drive.file`)에만. `PROCESSING_LOGS`는 Google Drive 연동 활성(`DRIVE_SYNC_ENABLED = 'Y'`) 시 Drive에 동기화한 작업의 메타데이터만 |
 | ADR-007 | DAU는 **GA4**로 집계. 호스팅은 후속 결정(→ ADR-011에서 확정), PWA 여부는 후속 결정 | 별도 분석 저장소·테이블을 만들지 않는다 | GA4 스크립트 · 측정 ID는 프론트 환경 변수로 주입 |
 | ADR-008 | **Word ↔ PDF 문서 변환은 1차 MVP에서 제외(후순위 보류)** | 브라우저 JS만으로는 표 · 폰트 · 줄바꿈이 깨져 알PDF 수준의 품질이 나오지 않는다. 1차 MVP는 이미지 · PDF 변환과 Searchable PDF OCR에 집중한다 | 향후 Word → PDF는 백엔드 **LibreOffice Headless**, PDF → Word는 AI/레이아웃 파서 기반 재구성으로 별도 검토 |
 | ADR-009 | OCR 결과물은 **Searchable PDF**(원본 이미지 + Bounding Box 투명 텍스트 레이어)를 기본 목표로 고정. 엔진은 **Google Cloud Vision API `DOCUMENT_TEXT_DETECTION`** | `page → block → paragraph → word → symbol` 단위 정확한 Bounding Box를 주고, **브라우저 CORS 직접 호출**이 가능해 파일 원문 · 사용자 API 키가 백엔드 서버를 전혀 통과하지 않는다(ADR-006). 월 1,000페이지(유닛) 무료, 초과 시 1,000유닛당 $1.50 | 일반 LLM(GPT/Gemini 프롬프트 OCR)은 픽셀 좌표 정확도가 떨어져 기본 엔진에서 제외(표 · 마크다운 요약 보조 옵션으로만 검토). 사용자 GCP 결제 계정 · Vision API 활성화 · API 키 발급 필요(BYOK 온보딩 안내) |
@@ -47,7 +47,7 @@
 ### 1-1. ADR-001 · 무로그인 즉시 사용 + 선택형 로그인
 
 - 대부분의 변환(병합 · 분할 · 회전 · PDF → 이미지 · 이미지 → PDF)은 브라우저 로컬 처리(`pdf-lib`, `pdfjs-dist`)로 설계해 서버 왕복 없이 동작할 수 있다.
-- 로그인의 역할은 **부가 가치**다: (1) Google Drive `drive.file`로 결과물 · 작업 공간을 기기 간 동기화, (2) 작업 메타 이력(`PROCESSING_LOGS`), (3) 자주 쓰는 변환 · OCR 설정 프리셋(`USER_PRESETS`).
+- 로그인의 역할은 **부가 가치**다: (1) Google Drive `drive.file`로 결과물 · 작업 공간을 기기 간 동기화, (2) Google Drive 연동을 활성화하고 Drive에 동기화한 작업의 메타 이력(`PROCESSING_LOGS`), (3) 자주 쓰는 변환 · OCR 설정 프리셋(`USER_PRESETS`).
 - 그래서 로그인 화면은 "강제 관문"이 아니라 "동기화를 켤 때 거치는 선택지"로 둔다(Flexcil 벤치마크).
 
 ### 1-2. ADR-002 · 왜 Google OAuth 단일인가
@@ -160,13 +160,13 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 
 | 구분 | 내용 |
 | --- | --- |
-| **서버 DB에 저장** | `USERS`(계정) · `OAUTH_ACCOUNTS`(Google 연동 상태 · 스코프) · `USER_PRESETS`(변환 · OCR 프리셋) · `PROCESSING_LOGS`(작업 메타 이력만) |
-| **서버 DB에 저장하지 않음** | **BYOK API 키**, 업로드한 파일 원문 · 원본 바이트, 변환 결과 파일, OCR 추출 텍스트, OAuth 토큰의 평문 로그 |
+| **서버 DB에 저장** | `USERS`(계정) · `OAUTH_ACCOUNTS`(Google 연동 상태 · Drive 동기화 설정 · 스코프) · `USER_PRESETS`(변환 · OCR 프리셋) · `PROCESSING_LOGS`(Google Drive 연동 활성 시 Drive에 동기화한 작업의 메타 이력만 — Drive 연동 중일 때에만 기록) |
+| **서버 DB에 저장하지 않음** | **BYOK API 키**, 업로드한 파일 원문 · 원본 바이트, 변환 결과 파일, OCR 추출 텍스트, OAuth 토큰의 평문 로그, Drive 미연동 · 무로그인 작업 이력 |
 | **파일이 가는 곳** | 사용자의 브라우저 메모리(로컬 처리) 또는 사용자 본인 Google Drive(`drive.file`) |
 | **API 키가 가는 곳** | 브라우저 메모리/`sessionStorage` → (선택) 사용자 본인 Drive `drive.appdata`(PIN E2EE) |
 | **집계** | GA4 (DAU 등 사용 지표). 서버 집계 테이블 없음 |
 
-- `PROCESSING_LOGS.SOURCE_FILE_NAME`은 파일 이름 문자열만 남기며(이력 표시용), 경로 · 내용 · 텍스트는 남기지 않는다. 원하면 이력에서도 파일명을 지울 수 있다.
+- `PROCESSING_LOGS`는 Google Drive 연동을 활성화(`DRIVE_SYNC_ENABLED = 'Y'`)한 사용자가 Drive에 동기화한 작업에 한해 기록한다. `SOURCE_FILE_NAME`은 파일 이름 문자열만 남기며(이력 표시용), 경로 · 내용 · 텍스트는 남기지 않는다. 원하면 이력에서도 파일명을 지울 수 있다.
 - 애플리케이션 로그 · 예외 메시지 · 감사 로그에도 API 키와 파일 내용을 남기지 않는다(마스킹 · 제외 규칙을 코드 리뷰 체크 항목으로).
 
 ### 1-7. ADR-007 · DAU는 GA4 (호스팅은 ADR-011에서 확정, PWA는 후속 결정)

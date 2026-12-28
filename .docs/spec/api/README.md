@@ -10,7 +10,7 @@
   - `convert` — PDF 병합 · 분할 · 회전 · PDF → 이미지 · 이미지 → PDF
   - `ocr` — BYOK AI OCR (서버는 API 키를 저장 · 수신하지 않음)
   - `presets` — 변환 · OCR 프리셋 (`USER_PRESETS`)
-  - `history` — 작업 메타 이력 (`PROCESSING_LOGS`)
+  - `history` — Google Drive 연동 활성 시 Drive 동기화 작업 메타 이력 (`PROCESSING_LOGS`)
   - `drive` — Google Drive 동기화 보조 (`drive.file` · `drive.appdata`)
 
 ## 실행 중인 문서

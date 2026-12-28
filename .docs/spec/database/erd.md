@@ -1,6 +1,6 @@
 # 데이터베이스 ERD — pdf-ocr-studio
 
-서버 DB에 두는 테이블은 **계정 · Google 연동 · 프리셋 · 작업 메타 이력** 4개뿐이다.
+서버 DB에 두는 테이블은 **계정 · Google 연동 · 프리셋 · 작업 메타 이력** 4개뿐이다. 그중 `PROCESSING_LOGS`(작업 메타 이력)는 **Google Drive 연동을 활성화(`DRIVE_SYNC_ENABLED = 'Y'`)한 사용자가 Drive에 동기화한 작업만** 기록하는 테이블이다.
 **BYOK API 키, 업로드한 파일 원문, 변환 결과 파일, OCR 추출 텍스트는 서버 DB에 저장하지 않는다.** (파일은 사용자의 브라우저 또는 사용자 본인 Google Drive `drive.file`에만 존재한다.)
 
 ## 설계 원칙
@@ -10,7 +10,7 @@
 - **Soft Delete 전용**: `DEL_YN`은 `'N'`(정상) / `'Y'`(삭제)만 사용하며 **물리 삭제(`DELETE`)를 하지 않는다.** 엔티티에는 `@SQLRestriction("DEL_YN = 'N'")` + `@SQLDelete(...)`를 붙인다.
 - **이름 규칙**: 테이블 · 컬럼은 `UPPER_SNAKE_CASE`, PK는 `<단수 도메인>_ID`, FK는 참조 테이블의 PK 이름을 그대로 쓴다(`USER_ID`).
 - **모든 테이블 공통 컬럼의 의미**는 아래 "공통 감사 컬럼 6종"과 같으므로, 각 테이블 명세 표에도 같은 행을 그대로 반복해 적는다.
-- **무로그인 작업은 서버 DB에 남기지 않는다** — DAU 등 사용 지표는 GA4로만 집계한다(`PROCESSING_LOGS`는 로그인 사용자의 작업 이력 전용).
+- **무로그인 작업 · Google Drive 미연동 작업은 서버 DB에 남기지 않는다** — DAU 등 사용 지표는 GA4로만 집계한다. `PROCESSING_LOGS`는 **Google Drive 연동(`DRIVE_SYNC_ENABLED = 'Y'`)을 활성화한 로그인 사용자가 Drive에 동기화한 작업만** 기록하며, Drive 연동 중일 때에만 활성화된다.
 
 ## 공통 감사 컬럼 6종 (모든 테이블 필수)
 
@@ -27,6 +27,8 @@
 
 ## ERD (Mermaid)
 
+*가독성을 위해 공통 감사 컬럼 6종(`INPUT_DT`, `INPUT_USER_ID`, `TIME_STAMP`, `LAST_USER_ID`, `DEL_YN`, `COMMENTS`)은 다이어그램에서 생략하고, 인덱스에 쓰이는 컬럼(`PROCESSING_LOGS.INPUT_DT`)만 선택적으로 표기한다. 전체 명세는 아래 테이블별 상세 표 참고.*
+
 ```mermaid
 erDiagram
     USERS ||--o{ OAUTH_ACCOUNTS : "USER_ID (1:N)"
@@ -41,12 +43,6 @@ erDiagram
         VARCHAR(30) ROLE "권한 USER/ADMIN, 기본 USER"
         VARCHAR(20) STATUS "상태 ACTIVE/DORMANT/WITHDRAWN, 기본 ACTIVE"
         DATETIME LAST_LOGIN_DT "마지막 로그인 일시"
-        DATETIME INPUT_DT "공통: 등록일시"
-        VARCHAR(100) INPUT_USER_ID "공통: 등록자 ID, 기본 system"
-        DATETIME TIME_STAMP "공통: 수정일시"
-        VARCHAR(100) LAST_USER_ID "공통: 수정자 ID, 기본 system"
-        CHAR(1) DEL_YN "공통: 삭제 여부 N/Y, Soft Delete"
-        VARCHAR(500) COMMENTS "공통: 비고"
     }
 
     OAUTH_ACCOUNTS {
@@ -55,14 +51,8 @@ erDiagram
         VARCHAR(20) PROVIDER UK "제공자, 현재 GOOGLE 고정"
         VARCHAR(255) PROVIDER_USER_ID UK "제공자 사용자 식별자, Google sub"
         VARCHAR(255) CONNECTED_EMAIL "연동된 Google 계정 이메일"
-        CHAR(1) DRIVE_SYNC_ENABLED "Drive 동기화 사용 여부 Y/N, 기본 N"
+        CHAR(1) DRIVE_SYNC_ENABLED "Drive 동기화 사용 여부 Y/N, 기본 N (Y일 때만 PROCESSING_LOGS 기록)"
         VARCHAR(1000) GRANTED_SCOPES "사용자가 허용한 OAuth 스코프 목록"
-        DATETIME INPUT_DT "공통: 등록일시"
-        VARCHAR(100) INPUT_USER_ID "공통: 등록자 ID, 기본 system"
-        DATETIME TIME_STAMP "공통: 수정일시"
-        VARCHAR(100) LAST_USER_ID "공통: 수정자 ID, 기본 system"
-        CHAR(1) DEL_YN "공통: 삭제 여부 N/Y, Soft Delete"
-        VARCHAR(500) COMMENTS "공통: 비고"
     }
 
     USER_PRESETS {
@@ -71,14 +61,7 @@ erDiagram
         VARCHAR(100) PRESET_NAME "프리셋 이름"
         VARCHAR(30) JOB_TYPE "대상 작업 유형, MERGE/SPLIT/ROTATE/PDF_TO_IMG/IMG_TO_PDF/OCR"
         VARCHAR(10) DEFAULT_IMAGE_FORMAT "기본 이미지 포맷 PNG/JPG/WEBP"
-        VARCHAR(2000) DEFAULT_OCR_PROMPT "OCR 기본 프롬프트"
         CHAR(1) IS_DEFAULT "같은 JOB_TYPE 안 기본 프리셋 여부 Y/N, 기본 N"
-        DATETIME INPUT_DT "공통: 등록일시"
-        VARCHAR(100) INPUT_USER_ID "공통: 등록자 ID, 기본 system"
-        DATETIME TIME_STAMP "공통: 수정일시"
-        VARCHAR(100) LAST_USER_ID "공통: 수정자 ID, 기본 system"
-        CHAR(1) DEL_YN "공통: 삭제 여부 N/Y, Soft Delete"
-        VARCHAR(500) COMMENTS "공통: 비고"
     }
 
     PROCESSING_LOGS {
@@ -92,12 +75,7 @@ erDiagram
         CHAR(1) DRIVE_SYNCED_YN "Drive 동기화 완료 여부 Y/N, 기본 N"
         VARCHAR(20) STATUS "처리 상태 PROCESSING/SUCCESS/FAILED, 기본 PROCESSING"
         INT DURATION_MS "처리 소요 시간 ms"
-        DATETIME INPUT_DT "공통: 등록일시"
-        VARCHAR(100) INPUT_USER_ID "공통: 등록자 ID, 기본 system"
-        DATETIME TIME_STAMP "공통: 수정일시"
-        VARCHAR(100) LAST_USER_ID "공통: 수정자 ID, 기본 system"
-        CHAR(1) DEL_YN "공통: 삭제 여부 N/Y, Soft Delete"
-        VARCHAR(500) COMMENTS "공통: 비고"
+        DATETIME INPUT_DT "공통(인덱스용): 등록일시"
     }
 ```
 
@@ -107,7 +85,7 @@ erDiagram
 | --- | --- | --- | --- | --- |
 | `USERS` | `OAUTH_ACCOUNTS` | `USER_ID` | 1 : N | 한 회원이 여러 OAuth 제공자를 연동할 수 있다(현재 `GOOGLE` 하나). |
 | `USERS` | `USER_PRESETS` | `USER_ID` | 1 : N | 회원별 변환 · OCR 프리셋 여러 개. |
-| `USERS` | `PROCESSING_LOGS` | `USER_ID` | 1 : N | 회원별 작업 메타 이력 여러 건. |
+| `USERS` | `PROCESSING_LOGS` | `USER_ID` | 1 : N | Google Drive 연동을 활성화한 회원이 Drive에 동기화한 작업 메타 이력 여러 건(Drive 미연동 작업은 기록하지 않음). |
 
 - UK 표기: `OAUTH_ACCOUNTS`의 `PROVIDER`와 `PROVIDER_USER_ID`는 **복합 UNIQUE `UK_OAUTH_PROVIDER_USER (PROVIDER, PROVIDER_USER_ID)`** 를 이룬다. (한 제공자의 같은 계정이 여러 `USERS`에 중복 연결되지 않도록)
 - FK 컬럼에는 별도 인덱스를 둔다(MySQL은 FK 인덱스를 자동 생성하지만, 명시적 이름을 붙여 관리한다).
@@ -149,7 +127,7 @@ Google OAuth로 로그인한 서비스 회원. 무로그인 사용자는 이 테
 | `PROVIDER` | VARCHAR(20) | **UK**(복합) | N | `'GOOGLE'` | OAuth 제공자 — 현재 `GOOGLE`만 허용 |
 | `PROVIDER_USER_ID` | VARCHAR(255) | **UK**(복합) | N | - | 제공자의 사용자 식별자 — Google `sub` (불변) |
 | `CONNECTED_EMAIL` | VARCHAR(255) | - | Y | `NULL` | 연동된 Google 계정 이메일 (표시용) |
-| `DRIVE_SYNC_ENABLED` | CHAR(1) | - | N | `'N'` | Google Drive 기기 간 동기화 사용 여부 — `Y` / `N` |
+| `DRIVE_SYNC_ENABLED` | CHAR(1) | - | N | `'N'` | Google Drive 기기 간 동기화 사용 여부 — `Y` / `N`. **`'Y'`일 때만 `PROCESSING_LOGS`(작업 이력)를 기록한다** |
 | `GRANTED_SCOPES` | VARCHAR(1000) | - | Y | `NULL` | 사용자가 허용한 OAuth 스코프 목록(공백 구분). 예: `openid email profile https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata` |
 | `INPUT_DT` | DATETIME | - | N | `CURRENT_TIMESTAMP` | (공통) 등록일시 |
 | `INPUT_USER_ID` | VARCHAR(100) | - | N | `'system'` | (공통) 등록자 ID |
@@ -172,7 +150,6 @@ Google OAuth로 로그인한 서비스 회원. 무로그인 사용자는 이 테
 | `PRESET_NAME` | VARCHAR(100) | - | N | - | 프리셋 이름 |
 | `JOB_TYPE` | VARCHAR(30) | - | N | - | 대상 작업 유형 — `MERGE`, `SPLIT`, `ROTATE`, `PDF_TO_IMG`, `IMG_TO_PDF`, `OCR` |
 | `DEFAULT_IMAGE_FORMAT` | VARCHAR(10) | - | Y | `NULL` | 기본 이미지 내보내기 포맷 — `PNG`, `JPG`, `WEBP` |
-| `DEFAULT_OCR_PROMPT` | VARCHAR(2000) | - | Y | `NULL` | OCR 기본 프롬프트 (AI 모델 지시문). API 키는 저장하지 않음 |
 | `IS_DEFAULT` | CHAR(1) | - | N | `'N'` | 같은 `JOB_TYPE` 안에서 기본 프리셋 여부 — `Y` / `N` |
 | `INPUT_DT` | DATETIME | - | N | `CURRENT_TIMESTAMP` | (공통) 등록일시 |
 | `INPUT_USER_ID` | VARCHAR(100) | - | N | `'system'` | (공통) 등록자 ID |
@@ -184,20 +161,20 @@ Google OAuth로 로그인한 서비스 회원. 무로그인 사용자는 이 테
 - 제약 · 인덱스: `PK_USER_PRESETS (PRESET_ID)`, `IDX_USER_PRESETS_USER_JOB (USER_ID, JOB_TYPE)`
 - 같은 회원 · 같은 `JOB_TYPE`에 `IS_DEFAULT = 'Y'`는 하나만 두도록 서비스 계층에서 기존 기본값을 `'N'`으로 내린다.
 
-### 4. `PROCESSING_LOGS` — 작업 메타 이력
+### 4. `PROCESSING_LOGS` — Google Drive 동기화 작업 메타 이력
 
-로그인 사용자가 실행한 변환 · OCR 작업의 **메타데이터만** 남기는 이력. **파일 원문 · 추출 텍스트 · API 키는 저장하지 않는다.**
+**Google Drive 연동을 활성화(`DRIVE_SYNC_ENABLED = 'Y'`)한 로그인 사용자가 Drive에 동기화한 변환 · OCR 작업만** 기록하는 이력(Drive 연동 중일 때에만 활성화). Drive 미연동 작업 · 무로그인 작업은 서버 DB에 남기지 않으며 사용 지표는 GA4로만 집계한다. **파일 원문 · 추출 텍스트 · API 키는 저장하지 않는다.**
 
 | 컬럼명 | 데이터형 | 키 | Null | 기본값 | Description |
 | --- | --- | --- | --- | --- | --- |
 | `LOG_ID` | BIGINT | **PK** | N | `AUTO_INCREMENT` | 작업 이력 ID (대리키) |
-| `USER_ID` | BIGINT | **FK** → `USERS.USER_ID` | N | - | 작업을 실행한 회원 ID (무로그인 작업은 서버에 기록하지 않음 — GA4로만 집계) |
+| `USER_ID` | BIGINT | **FK** → `USERS.USER_ID` | N | - | 작업을 실행한 회원 ID (Google Drive 연동을 활성화한 로그인 사용자만 기록 — Drive 미연동 · 무로그인 작업은 서버에 기록하지 않고 GA4로만 집계) |
 | `JOB_TYPE` | VARCHAR(30) | - | N | - | 작업 유형 — `MERGE`, `SPLIT`, `ROTATE`, `PDF_TO_IMG`, `IMG_TO_PDF`, `OCR` |
 | `SOURCE_FILE_NAME` | VARCHAR(255) | - | Y | `NULL` | 원본 파일 **이름만** 저장(경로 · 내용 · 원문 미저장) |
 | `PAGE_COUNT` | INT | - | Y | `NULL` | 처리한 페이지(또는 이미지) 수 |
 | `FILE_SIZE_BYTES` | BIGINT | - | Y | `NULL` | 원본 파일 크기(byte) |
-| `DRIVE_FILE_ID` | VARCHAR(255) | - | Y | `NULL` | Google Drive에 동기화된 결과 파일 ID (`drive.file` 스코프) |
-| `DRIVE_SYNCED_YN` | CHAR(1) | - | N | `'N'` | Drive 동기화 완료 여부 — `Y` / `N` |
+| `DRIVE_FILE_ID` | VARCHAR(255) | - | Y | `NULL` | Drive 동기화가 완료된 결과 파일 ID (`drive.file` 스코프). 동기화 완료 시 저장 |
+| `DRIVE_SYNCED_YN` | CHAR(1) | - | N | `'N'` | Drive 동기화 완료 여부 — `Y` / `N`. Drive 연동 활성 상태에서 동기화 대상 작업만 행을 생성하고, 동기화 완료 시 `'Y'`로 갱신 |
 | `STATUS` | VARCHAR(20) | - | N | `'PROCESSING'` | 처리 상태 — `PROCESSING`, `SUCCESS`, `FAILED` |
 | `DURATION_MS` | INT | - | Y | `NULL` | 처리 소요 시간(밀리초) |
 | `INPUT_DT` | DATETIME | - | N | `CURRENT_TIMESTAMP` | (공통) 등록일시 — 작업 실행 시각으로도 사용 |
