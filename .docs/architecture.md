@@ -1,0 +1,516 @@
+# 아키텍처 · 설계 결정
+
+`pdf-ocr-studio`의 프로젝트 구조 · 설정 · 아키텍처와 제품 설계 결정(ADR)을 모두 담는다. `README.md`에는 프로젝트 소개만 두고, 원래 `springboot-react-starter` README에 있던 상세 구조·설정·설명은 전부 이 문서로 옮겼다.
+
+> 출발점: `springboot-react-starter`(Spring Boot 4.2.1 · React 19.3 · Vite `outDir → static` 직결) 골격을 그대로 복사해 시작했다. 패키지(`com.example.starter`)와 Gradle 아티팩트명(`springboot-react-starter-backend`)은 아직 스타터 이름을 쓰고 있다 — 도메인 구현을 시작할 때 `com.example.pdfocrstudio` 등으로 일괄 변경한다(로드맵 참고).
+
+---
+
+## 0. 제품 개요와 범위
+
+- **목표**: 알PDF / vFlat Scan 같은 유료 도구의 대체 — **무료 PDF 변환 · 이미지 내보내기 + BYOK AI OCR 웹앱**
+- **범위 밖**: **스캔(카메라 촬영 · 원근 보정)** — 제외
+- **DAU 집계**: **Google Analytics 4 (GA4)** 이벤트 기반. 서버는 별도 집계 테이블을 두지 않는다.
+- **호스팅 구조 · PWA 적용 여부**: 구현 단계에서 결정 (현재 골격은 단일 서버 배포 — 아래 3-4 참고)
+
+### 0-1. 사용자 여정 — 로그인 없이 핵심 기능, 로그인하면 동기화
+
+| 구분 | 로그인 | 사용할 수 있는 것 |
+| --- | --- | --- |
+| 기본 사용자 | **불필요 (무로그인 즉시 사용)** | PDF 병합 · 분할 · 회전, PDF → 이미지, 이미지 → PDF, 이미지 내보내기, BYOK AI OCR |
+| 로그인 사용자 (선택) | Google OAuth 1회 | 위 기능 전부 + Google Drive 기기 간 동기화(`drive.file`), 작업 이력(`PROCESSING_LOGS`), 변환 · OCR 프리셋(`USER_PRESETS`) |
+
+- Flexcil이 "기본 사용은 가볍게, 로그인은 기기 간 동기화·개인 설정을 위한 선택 기능"으로 동작하는 것과 같은 구조다.
+- 로그인하지 않은 작업도 GA4 이벤트로만 집계하고, 서버 DB에는 남기지 않는다.
+
+---
+
+## 1. 제품 설계 결정 (ADR 요약)
+
+| ID | 결정 | 핵심 이유 | 주요 제약 · 결과 |
+| --- | --- | --- | --- |
+| ADR-001 | 기본 변환 · 내보내기 · BYOK OCR은 **무로그인 즉시 사용**, 로그인은 선택 | 유료 도구 대체재의 진입 장벽은 로그인 창이다. 로그인 없이 전부 동작해야 이탈하지 않는다 | 무로그인 작업 이력은 서버에 남지 않음(GA4로만 집계) |
+| ADR-002 | 로그인은 **Google OAuth 단일** · **서버 세션 Cookie**(`JSESSIONID`, HttpOnly) | Drive 동기화가 로그인의 목적이므로 Google 계정 하나면 충분하다. 세션 Cookie는 토큰을 브라우저 JS에 노출하지 않는다 | 다른 소셜 · 자체 이메일 로그인은 도입하지 않음. `OAUTH_ACCOUNTS`로 확장 여지는 열어 둠 |
+| ADR-003 | **BYOK API 키는 서버 · DB · KMS · Secret Manager에 저장하지 않음.** 기본은 브라우저 메모리/`sessionStorage`, 기기 간 동기화는 본인 Drive `drive.appdata` + **선택적 PIN E2EE**(Web Crypto AES-GCM) | 서버가 뚫려도 사용자 API 키가 아예 없다. KMS · Secret Manager는 비용도 붙고 "내 클라우드에 남의 유료 키가 모이는" 책임 구조가 서버 DB 저장과 같다 | PIN을 잊으면 키는 복구 불가(API 키 재발급으로 해결). 평문 동기화는 사용자가 PIN을 설정하지 않은 경우에만 |
+| ADR-004 | **개발자 GCP 프로젝트에서 Drive API를 1회만 활성화**. 일반 사용자는 API 활성화 없이 "로그인 → 권한 허용" 한 번으로 연동 | OAuth 클라이언트 · API 할당량 · 동의 화면은 개발자 프로젝트에 속하므로 사용자 쪽 설정이 0이다 | 스코프는 비민감(non-sensitive) 2종(`drive.file`, `drive.appdata`)만 사용. 개발 중 Testing 상태의 테스트 사용자(최대 100명) 승인은 7일 후 만료된다 |
+| ADR-005 | 모든 테이블에 **공통 감사 컬럼 6종** + **Soft Delete(`DEL_YN` `'N'`/`'Y'`, 물리 삭제 없음)** | 사내 시스템과 같은 감사 추적 · 복구 가능성. Hibernate `@SQLRestriction`/`@SQLDelete`로 일관되게 강제 | UK 컬럼과 Soft Delete가 충돌하는 재가입 · 재연결은 삭제 행 복원으로 처리(4-2 · ERD 문서 참고) |
+| ADR-006 | **서버 DB에 파일 원문 · 추출 텍스트 · API 키를 저장하지 않는다.** 서버 DB는 `USERS`, `OAUTH_ACCOUNTS`, `USER_PRESETS`, `PROCESSING_LOGS` 4개 테이블뿐 | 개인정보 · 유료 키 유출 시 영향 범위를 최소화한다 | 파일 동기화는 Google Drive(`drive.file`)에만. `PROCESSING_LOGS`는 메타데이터만 |
+| ADR-007 | DAU는 **GA4**로 집계. 호스팅 · PWA 여부는 후속 결정 | 별도 분석 저장소·테이블을 만들지 않는다 | GA4 스크립트 · 측정 ID는 프론트 환경 변수로 주입 |
+
+### 1-1. ADR-001 · 무로그인 즉시 사용 + 선택형 로그인
+
+- 대부분의 변환(병합 · 분할 · 회전 · PDF → 이미지 · 이미지 → PDF)은 브라우저 로컬 처리(`pdf-lib`, `pdfjs-dist`)로 설계해 서버 왕복 없이 동작할 수 있다.
+- 로그인의 역할은 **부가 가치**다: (1) Google Drive `drive.file`로 결과물 · 작업 공간을 기기 간 동기화, (2) 작업 메타 이력(`PROCESSING_LOGS`), (3) 자주 쓰는 변환 · OCR 설정 프리셋(`USER_PRESETS`).
+- 그래서 로그인 화면은 "강제 관문"이 아니라 "동기화를 켤 때 거치는 선택지"로 둔다(Flexcil 벤치마크).
+
+### 1-2. ADR-002 · 왜 Google OAuth 단일인가
+
+- 로그인의 실질적 목적이 **Google Drive 동기화**이므로, 제공자를 여러 개 두면 "어느 드라이브에 저장되는가"라는 복잡성만 늘어난다. Google 하나로 고정한다.
+- **스코프 최소화**:
+  | 스코프 | 용도 | Google 분류 |
+  | --- | --- | --- |
+  | `openid`, `email`, `profile` | 기본 프로필 · 이메일(회원 식별) | 기본(비민감) |
+  | `https://www.googleapis.com/auth/drive.file` | 앱이 만들었거나 사용자가 앱으로 연 파일만 접근 — 결과물 · 작업 파일 동기화 | **비민감(non-sensitive)** |
+  | `https://www.googleapis.com/auth/drive.appdata` | 앱 전용 숨김 폴더 — BYOK 키 · 기기 설정 동기화 | **비민감(non-sensitive)** |
+
+  두 Drive 스코프는 Google이 비민감 스코프로 분류하므로 restricted-scope 보안 평가 대상이 아니고, 이 스코프만 쓰면 공개 배포 시에도 앱 검증은 의무가 아니다(동의 화면에 앱 이름 · 로고를 표시하려면 가벼운 브랜드 검증만 별도). 전체 Drive(`drive`) · 읽기 전용 전체(`drive.readonly`) 같은 restricted 스코프는 **요청하지 않는다**.
+- **서버 세션 Cookie 방식**:
+  - OAuth 인가 코드 교환(Authorization Code Flow)은 서버가 수행하고, 브라우저에는 `JSESSIONID`(HttpOnly · Secure · SameSite=Lax)만 내려준다. Google 액세스 토큰은 브라우저 JS에 노출하지 않는다.
+  - 프론트엔드는 `GET /api/v1/auth/me`로 로그인 상태를 확인하고, 미인증이면 로그인 버튼만 노출한다(무로그인 기본 기능은 막지 않는다).
+  - 세션 저장소는 초기에는 서버 메모리(HttpSession) — 멀티 인스턴스로 확장할 때 **Spring Session JDBC**(`SPRING_SESSION`, `SPRING_SESSION_ATTRIBUTES`)로 전환한다. ERD 문서 하단 참고 섹션 참조.
+- **확장 여지**: 제공자 컬럼(`PROVIDER`)과 `(PROVIDER, PROVIDER_USER_ID)` UK를 두어 나중에 다른 OAuth 제공자를 붙일 수 있다. 현재 허용 값은 `GOOGLE` 뿐이다.
+- **로그인 계정과 연동 계정의 분리**: `USERS`(서비스 회원)와 `OAUTH_ACCOUNTS`(Google 연동 정보 · Drive 동기화 설정 · 부여된 스코프)를 나눈다. Google 연동을 해제해도 `USERS` 행은 Soft Delete 규칙 안에서 보존된다.
+
+### 1-3. ADR-003 · BYOK API 키 — 왜 서버 · KMS가 아니라 `drive.appdata` + PIN E2EE인가
+
+**결론**: BYOK API 키(OpenAI · Gemini 등 사용자 자신의 유료 API 키)는 **어떤 경우에도 서버 DB · Google Cloud KMS · Secret Manager에 저장하지 않는다.** 기본은 브라우저 메모리(탭을 닫으면 소멸), 원하면 `sessionStorage`, 기기 간 동기화를 원하면 **사용자 본인의 Google Drive 숨김 폴더(`drive.appdata`)** 에 저장하는데, **선택적 PIN(패스프레이즈) 기반 Web Crypto AES-GCM E2EE**를 기본 권장으로 한다.
+
+**검토한 대안과 기각 이유**
+
+| 대안 | 판단 | 이유 |
+| --- | --- | --- |
+| 서버 DB에 저장(암호화 포함) | ❌ 기각 | 서버가 뚫리면 사용자들의 유료 API 키가 한꺼번에 노출된다. "키는 서버에 저장하지 않는다"는 원칙 자체를 무너뜨린다 |
+| Google Cloud **KMS**에 `user-id: key` 저장 | ❌ 기각 | KMS는 값을 보관하는 저장소가 아니라 **암 · 복호화 연산만 해 주는 서비스**다. 실제 키를 넣으려면 **Secret Manager** 같은 저장소가 따로 필요하고, 시크릿 개수(≈ 사용자 수)만큼 과금이 붙는다. 무엇보다 **개발자 클라우드 계정에 남의 유료 키가 모이는 책임 구조**가 서버 DB 저장과 똑같다 |
+| 프론트 코드에 박힌 **앱 고정 키**로 암호화 | ❌ 기각 | 복호화 키가 프론트 번들에 그대로 노출되어 암호화 효과가 사실상 없다 |
+| 본인 Drive `drive.appdata`에 **평문** 저장 | △ 차선 | 서버 · 개발자 클라우드에는 키가 없다(핵심 이득). 다만 Drive 계정이 침해되면 키가 그대로 보인다. → PIN E2EE를 권장 옵션으로 |
+| 본인 Drive `drive.appdata` + **PIN E2EE (채택)** | ✅ 채택 | 서버에도, 개발자 클라우드에도, Google에도 키 평문이 남지 않는다. 다른 기기에서 Google 로그인만 하면 자동으로 불러와지고, 일반 드라이브 목록에는 안 보여 실수로 공유 · 삭제할 일이 적다 |
+
+**채택 방식의 세부 규칙**
+
+1. **기본값(로그인 없음)**: API 키는 브라우저 메모리(또는 `sessionStorage`)에만 둔다. 탭을 닫으면 사라진다. 로컬 영구 저장(`localStorage`)에 평문으로 두지 않는다.
+2. **기기 간 동기화(로그인 사용자, 선택)**: `drive.appdata` 앱 숨김 폴더의 단일 JSON(예: `pdf-ocr-studio/byok-keys.json`)에 저장. 사이트 영역(appDataFolder)은 해당 OAuth 클라이언트(우리 앱)만 접근한다.
+3. **PIN E2EE 권장 흐름**:
+   - 사용자가 PIN(패스프레이즈)을 정하면, Web Crypto API의 **PBKDF2**(또는 Argon2 등)로 솔트 + PIN → AES-GCM 256 키를 유도한다. (정확한 반복 횟수 등 파라미터는 구현 시 결정해 데이터에 함께 기록)
+   - 키 평문은 **AES-GCM**으로 암호화해 `{v, kdf, salt, iv, ciphertext}` 형태로 Drive에 올린다. 서버도, Google도 복호화할 수 없다.
+   - 새 기기에서는 PIN을 한 번 입력하면 복호화해 메모리로 로드한다. **PIN을 잊으면 복구할 수 없다** — API 키는 각 제공자에서 재발급받으면 되므로 잃는 것은 크지 않다.
+   - PIN을 설정하지 않은 사용자는 평문 동기화(차선)로 동작하며, UI에서 PIN 설정을 권장한다.
+4. **절대 하지 않는 것**: API 키를 요청 본문에 담아 서버로 보내 저장하거나 로그에 남기기. AI OCR 호출은 사용자의 브라우저에서 제공자 API로 직접 보내는 것을 기본으로 한다(필요 시 서버 프록시는 키를 저장하지 않고 즉시 폐기하는 무상태 통과만).
+
+### 1-4. ADR-004 · 개발자 GCP 1회 설정 구조 (사용자는 Drive API 활성화 불필요)
+
+OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **개발자(우석님)의 GCP 프로젝트**에 속한다. 그래서 일반 사용자는 GCP 콘솔을 열 이유가 전혀 없고, 앱에서 "Google로 로그인 → 드라이브 접근 허용"을 한 번 누르면 끝난다.
+
+**개발자 1회 설정 체크리스트**
+
+1. GCP 프로젝트 생성(예: `pdf-ocr-studio`) — Google Cloud Console
+2. **API 라이브러리 → Google Drive API** 사용 설정 (딱 한 번)
+3. OAuth 동의 화면(Google Auth Platform → Audience/Branding):
+   - User type: **External** (개인 계정 사용자 대상)
+   - 앱 이름 · 사용자 지원 이메일 · 개발자 연락처 이메일 · 앱 로고/도메인(선택)
+   - **개발 중에는 게시 상태 Testing** — 테스트 사용자로 등록한 Google 계정만 승인할 수 있다(최대 **100명**). Testing 상태에서는 기본 identity 스코프 외 스코프 승인이 **7일 후 만료**되므로, 개발 중에는 주기적으로 다시 로그인한다.
+   - 공개 배포 시: Publish app → In production. 비민감 스코프만 쓰므로 restricted-scope 보안 평가는 대상이 아니고, 앱 이름 · 로고 표시를 원하면 브랜드 검증만 신청한다.
+4. 데이터 액세스(Scopes) 등록: `openid`, `email`, `profile`, `https://www.googleapis.com/auth/drive.file`, `https://www.googleapis.com/auth/drive.appdata`
+5. **OAuth 2.0 클라이언트 ID(웹 애플리케이션)** 생성
+   - 승인된 JavaScript 원본: `http://localhost:5173`(로컬), `https://{운영도메인}`(운영)
+   - 승인된 리디렉션 URI: `http://localhost:8080/login/oauth2/code/google`(로컬), `https://{운영도메인}/login/oauth2/code/google`(운영)
+     - 리디렉션은 브라우저가 아니라 **백엔드(8080)** 로 돌아온다 — Vite 프록시(`/api`) 밖의 OAuth 콜백은 Spring Boot가 받는다는 점에 주의.
+6. 서버 환경 변수로만 주입(레포 커밋 금지, `.env*`는 `.gitignore` 대상):
+   - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`(기본 `{baseUrl}/login/oauth2/code/google`)
+   - 프론트: GA4 `VITE_GA_MEASUREMENT_ID` 등 공개 값만.
+   - **`GOOGLE_CLIENT_SECRET`은 서버에만 둔다.** 브라우저 번들 · 프론트 환경 변수에 넣지 않는다.
+
+**로그인 · 연동 흐름(계획)**
+
+```
+[브라우저] ── "Google로 로그인" 클릭 ──▶ GET /oauth2/authorization/google  (Spring Security OAuth2 Client)
+     │
+     ▼
+[Google 동의 화면]  계정 선택 → (최초 1회) Drive 접근 허용
+     │  redirect (code)
+     ▼
+[Spring Boot :8080] /login/oauth2/code/google
+     ├─ code → Google token endpoint (client_secret 은 서버에서만 사용)
+     ├─ id_token 검증 → sub (PROVIDER_USER_ID), email, name, picture
+     ├─ OAUTH_ACCOUNTS / USERS upsert  (Soft Delete 행 복원 포함, 4-2 참고)
+     ├─ USERS.LAST_LOGIN_DT 갱신, GRANTED_SCOPES 기록
+     └─ 서버 세션 생성 → JSESSIONID(HttpOnly · Secure · SameSite=Lax) Set-Cookie
+     │  redirect → 원래 경로(state.from) 또는 /
+     ▼
+[브라우저] GET /api/v1/auth/me → { user }  (프론트는 useAuth() 훅으로 확인)
+     └─ Drive 동기화: 브라우저 ↔ Google Drive API(drive.file · drive.appdata)  [서버는 파일을 보관하지 않음]
+```
+
+- Spring Security OAuth2 Client · Spring Session 등 새 의존성은 아직 `build.gradle`에 없다. 현재 골격의 `/api/v1/auth` 데모 세션 스켈레톤을 교체하며 추가한다(로드맵).
+
+### 1-5. ADR-005 · 공통 감사 컬럼 6종 + Soft Delete 규칙
+
+- 모든 테이블은 `BaseEntity`(`@MappedSuperclass`)를 상속해 아래 6개 컬럼을 반드시 가진다.
+
+| 컬럼 | 의미 | 채우는 방법 |
+| --- | --- | --- |
+| `INPUT_DT` | 등록일시 | `@CreatedDate` |
+| `INPUT_USER_ID` | 등록자 ID | `@CreatedBy` (`AuditorAware`) |
+| `TIME_STAMP` | 수정일시 | `@LastModifiedDate` |
+| `LAST_USER_ID` | 수정자 ID | `@LastModifiedBy` (`AuditorAware`) |
+| `DEL_YN` | 삭제 여부 (`N`/`Y`) | Soft Delete 플래그 (기본 `N`) |
+| `COMMENTS` | 비고 | 직접 설정 |
+
+- **Soft Delete 전용**: `DEL_YN`은 `'N'`(정상) / `'Y'`(삭제) 두 값만 쓰고 **물리 삭제(`DELETE`)는 하지 않는다.** 엔티티에 `@SQLRestriction("DEL_YN = 'N'")`과 `@SQLDelete(sql = "UPDATE ... SET DEL_YN = 'Y', TIME_STAMP = CURRENT_TIMESTAMP WHERE ... = ?")`를 붙여 Repository · JPQL 조회에서 삭제 행이 자동으로 빠지게 한다.
+- `INPUT_USER_ID` / `LAST_USER_ID`는 로그인 사용자 ID(세션 기준, Google 로그인 후에는 `USERS.USER_ID` 또는 `PROVIDER_USER_ID`)를 기록하고, 무로그인 · 배치 컨텍스트에서는 `'system'`을 기록한다.
+- **UK 컬럼과 Soft Delete의 충돌 규칙**: `EMAIL`(UK), `(PROVIDER, PROVIDER_USER_ID)`(UK)처럼 UNIQUE 제약이 걸린 값은 탈퇴 · 연동 해제 후에도 행이 남아 재가입 · 재연결 INSERT가 막힌다. 이때는 **삭제 행을 native query(`@SQLRestriction`은 native query에 적용되지 않음)로 조회해 `DEL_YN = 'N'`으로 복원**해 재사용한다(soft-deleted 행 revive). 자세한 내용은 [ERD 문서](spec/database/erd.md)의 "Soft Delete와 UNIQUE 제약" 절 참고.
+
+### 1-6. ADR-006 · 서버 DB에 무엇을 저장하고, 무엇을 저장하지 않는가
+
+| 구분 | 내용 |
+| --- | --- |
+| **서버 DB에 저장** | `USERS`(계정) · `OAUTH_ACCOUNTS`(Google 연동 상태 · 스코프) · `USER_PRESETS`(변환 · OCR 프리셋) · `PROCESSING_LOGS`(작업 메타 이력만) |
+| **서버 DB에 저장하지 않음** | **BYOK API 키**, 업로드한 파일 원문 · 원본 바이트, 변환 결과 파일, OCR 추출 텍스트, OAuth 토큰의 평문 로그 |
+| **파일이 가는 곳** | 사용자의 브라우저 메모리(로컬 처리) 또는 사용자 본인 Google Drive(`drive.file`) |
+| **API 키가 가는 곳** | 브라우저 메모리/`sessionStorage` → (선택) 사용자 본인 Drive `drive.appdata`(PIN E2EE) |
+| **집계** | GA4 (DAU 등 사용 지표). 서버 집계 테이블 없음 |
+
+- `PROCESSING_LOGS.SOURCE_FILE_NAME`은 파일 이름 문자열만 남기며(이력 표시용), 경로 · 내용 · 텍스트는 남기지 않는다. 원하면 이력에서도 파일명을 지울 수 있다.
+- 애플리케이션 로그 · 예외 메시지 · 감사 로그에도 API 키와 파일 내용을 남기지 않는다(마스킹 · 제외 규칙을 코드 리뷰 체크 항목으로).
+
+### 1-7. ADR-007 · DAU는 GA4, 호스팅 · PWA는 후속 결정
+
+- DAU · 기능 사용 이벤트(변환 종류별, OCR 성공/실패 등)는 **GA4**로 수집한다. 개인 식별 정보 · 파일명 · API 키는 이벤트 파라미터로 보내지 않는다.
+- 프론트 정적 자산은 현재 골격처럼 `npm run build` → `backend/src/main/resources/static` → 단일 `bootJar`로 서빙할 수 있다(아래 3-4). 실제 호스팅(VM · Cloud Run · 정적 호스팅 분리 등)과 PWA(오프라인 지원) 적용은 기능 구현 이후 결정한다.
+
+---
+
+## 2. 프로젝트 구조
+
+```
+pdf-ocr-studio/
+├── README.md                    # 프로젝트 소개만 (간결)
+├── .docs/                       # 상세 문서
+│   ├── architecture.md          # 이 문서 (구조 · 설정 · ADR)
+│   └── spec/
+│       ├── database/erd.md      # Mermaid ERD + 테이블 명세
+│       ├── api/README.md        # API 명세 자리
+│       └── auth/README.md       # 인증 명세 자리
+├── backend/                     # Spring Boot 4.2 (Gradle 9, Java 17)
+│   ├── build.gradle
+│   ├── gradlew / gradlew.bat
+│   └── src
+│       ├── main
+│       │   ├── java/com/example/starter
+│       │   │   ├── StarterApplication.java
+│       │   │   ├── config/              # WebConfig, WebDevConfig, SpaRoutingInterceptor,
+│       │   │   │                        # MultiDataSourceConfig, JpaAuditConfig, SwaggerConfig
+│       │   │   ├── common/
+│       │   │   │   ├── entity/BaseEntity.java
+│       │   │   │   ├── response/ApiResponse.java
+│       │   │   │   └── exception/       # ErrorCode, BusinessException, GlobalExceptionHandler
+│       │   │   └── domain/
+│       │   │       ├── auth/            # AuthController, AuthService, AuthSession, dto   (데모 세션 → Google OAuth 로 교체 예정)
+│       │   │       └── sample/          # Sample, SampleRepository, SampleService, SampleController, dto (예제 골격)
+│       │   └── resources/               # application.yml, application-dev.yml
+│       └── test
+│           ├── java/com/example/starter # SampleControllerTest, SampleServiceTest, SampleRepositoryTest
+│           └── resources/application-test.yml
+└── frontend/                    # React 19 + TypeScript + Vite
+    ├── vite.config.ts           # server.proxy: /api → http://localhost:8080, build.outDir → backend static
+    ├── index.html
+    └── src
+        ├── api/                 # client.ts(axios + 인터셉터), auth.ts, samples.ts
+        ├── hooks/               # queryKeys.ts, useAuth.ts, useSamples.ts (TanStack Query)
+        ├── layouts/             # AuthLayout.tsx (인증 가드)
+        ├── pages/               # LoginPage.tsx, SamplePage.tsx
+        ├── App.tsx              # React Router 라우팅
+        └── main.tsx             # QueryClientProvider + BrowserRouter
+```
+
+- 현재 코드의 `domain/sample`과 `LoginPage` 데모는 스타터에서 가져온 **골격 예제**다. `pdf-ocr-studio` 도메인(`convert`, `ocr`, `preset`, `history`, `drive`)을 추가하면서 교체 · 확장한다.
+
+---
+
+## 3. 요청 흐름
+
+### 3-1. 로컬 개발 (프록시 + 개발 CORS)
+
+```
+[브라우저] ──(http://localhost:5173)──▶ [Vite dev server]
+        │                                  │  /api/**  → proxy (changeOrigin: true)
+        │                                  ▼
+        └──── 정적 자산/HTML ◀──── [Vite]   [Spring Boot :8080]
+                                            ├─ /api/v1/**       → Controller → Service → Repository
+                                            ├─ /swagger-ui.html → Swagger UI
+                                            └─ WebDevConfig(@Profile("dev")): CORS 허용
+```
+
+- 브라우저는 **항상 5173(Vite) 같은 출처**로 요청하고, Vite가 `/api` 요청을 `http://localhost:8080`으로 프록시한다. 그래서 로컬 개발에서는 사실상 CORS가 필요 없다.
+- `WebDevConfig`는 `@Profile("dev")`에서만 활성화되며 `http://localhost:5173`, `http://127.0.0.1:5173` 출처를 허용한다. 프록시 없이 프론트를 띄우거나 다른 도구에서 8080을 직접 호출할 때를 위한 개발 편의 설정이다. **운영 환경에는 CORS 설정이 포함되지 않는다.**
+- OAuth 리디렉션 URI(`/login/oauth2/code/google`)는 Vite 프록시 대상(`/api`)이 아니므로 Spring Boot 8080으로 직접 돌아온다(1-4 참고).
+
+### 3-2. 단일 서버 배포 (SPA 포워딩)
+
+```
+[브라우저] ──(http://서버:8080)──▶ [Spring Boot jar (8080)]
+   │                                   ├─ /api/v1/**, /swagger-ui/**, /v3/api-docs/**  → API / 문서
+   │                                   ├─ /assets/**, 확장자가 있는 정적 파일           → static 리소스
+   │                                   └─ 그 외 GET 요청 (예: /, /samples, /login)
+   │                                        → SpaRoutingInterceptor: forward:/index.html
+   └──── index.html + JS/CSS ◀──────────────┘  (브라우저 URL 유지, 200 응답)
+                └─ React Router 가 화면 전환 담당
+```
+
+- `cd frontend && npm run build` → Vite `build.outDir` 설정으로 `backend/src/main/resources/static/`에 **직접 출력**(`emptyOutDir: true`로 이전 해시 파일 정리) → `cd backend && ./gradlew bootJar` → 별도 복사 없이 **jar 하나**에 정적 자산이 들어간다. (`backend/src/main/resources/static/`은 빌드 산출물이라 `.gitignore` 대상이다.)
+- 운영에서는 프론트와 API가 같은 출처(8080)라 **CORS 설정이 필요 없다.**
+- `SpaRoutingInterceptor`는 `GET` 요청 중 아래를 제외하고 `forward:/index.html` 처리한다.
+  - 제외 경로: `/api/**`, `/swagger-ui/**`, `/v3/api-docs/**`, `/actuator/**`, `/error`
+  - 제외 확장자: `.js`, `.mjs`, `.css`, `.png`, `.jpg`, `.svg`, `.ico`, `.json`, `.woff2`, `.html` 등 정적 확장자
+  - **redirect 대신 forward**를 쓰는 이유: 주소창 URL이 바뀌지 않고(예: `/samples` 그대로) 응답도 한 번(200)으로 끝나기 때문이다. `.html` 확장자도 제외 목록에 있어 포워딩된 요청이 다시 인터셉터를 타도 무한 루프가 나지 않는다.
+- `/assets/**`는 해시가 붙은 Vite 산출물이므로 1년 캐시(immutable), `index.html` 등 나머지는 `no-cache`로 설정했다.
+
+---
+
+## 4. 공통 골격 설계 (스타터에서 이어받은 내용)
+
+### 4-1. `BaseEntity` + JPA Auditing — 공통 감사 컬럼 6종
+
+| 컬럼 | 의미 | 채우는 방법 |
+| --- | --- | --- |
+| `INPUT_DT` | 등록일시 | `@CreatedDate` |
+| `INPUT_USER_ID` | 등록자 ID | `@CreatedBy` (`AuditorAware`) |
+| `TIME_STAMP` | 수정일시 | `@LastModifiedDate` |
+| `LAST_USER_ID` | 수정자 ID | `@LastModifiedBy` (`AuditorAware`) |
+| `DEL_YN` | 삭제 여부 (`N`/`Y`) | Soft Delete 플래그 (기본 `N`) |
+| `COMMENTS` | 비고 | 직접 설정 |
+
+- 실무(한국 SI/사내 시스템)에서 자주 쓰는 감사 컬럼 6종을 `@MappedSuperclass`로 한 곳에 모았다. 도메인 엔티티는 `BaseEntity`만 상속하면 된다.
+- `JpaAuditConfig`의 `AuditorAware<String>`은 현재 **HttpSession의 로그인 사용자**(`AUTH_USER`)를 꺼내고, 요청이 없는 배치/스케줄러 컨텍스트에서는 `"system"`을 기록한다. Google OAuth(Spring Security)로 옮기면 같은 빈에서 `SecurityContextHolder`를 조회하도록 바꾸면 된다(코드에 주석 예시 포함).
+- `@EnableJpaAuditing`은 `StarterApplication`이 아니라 별도 `@Configuration`(`JpaAuditConfig`)에 두었다. 메인 클래스에 두면 슬라이스 테스트(`@WebMvcTest` 등)에서 JPA 관련 빈이 없어 실패하는 흔한 문제를 피할 수 있다.
+
+### 4-2. Soft Delete — `@SQLRestriction` + `@SQLDelete` (`@Where`가 아닌 이유)
+
+```java
+@Entity
+@SQLRestriction("DEL_YN = 'N'")
+@SQLDelete(sql = "UPDATE SAMPLE SET DEL_YN = 'Y', TIME_STAMP = CURRENT_TIMESTAMP WHERE ID = ?")
+public class Sample extends BaseEntity { ... }
+```
+
+- **`@SQLRestriction`**: Hibernate 6.3부터 기존 `@Where`는 deprecated 되었고 `@SQLRestriction`이 공식 대체다(Hibernate 7.4 = Spring Boot 4.2). 모든 SELECT에 `DEL_YN = 'N'` 조건이 자동으로 붙어, Repository 파생 쿼리/JPQL 어디서든 삭제된 행이 조회되지 않는다.
+- **`@SQLDelete`**: `repository.delete(entity)` 호출 시 실제 `DELETE` 대신 `UPDATE ... SET DEL_YN = 'Y'`를 실행한다. 조회 쿼리를 하나하나 신경 쓰지 않아도 Soft Delete가 일관되게 동작한다.
+- **주의할 점**
+  - `@SQLRestriction`은 **native query에는 적용되지 않는다.** 삭제된 행까지 조회해야 하는 관리 화면 · UK 재사용(행 복원) 등에서는 native query 또는 별도 쿼리를 사용한다.
+  - `@SQLDelete`의 UPDATE 문에는 감사 컬럼 자동 갱신이 없다. 수정자까지 남기고 싶다면 `BaseEntity.softDelete()` + JPA 변경 감지를 쓰거나 UPDATE 문에 컬럼을 추가한다.
+  - 상속 관계에서 `@SQLRestriction`은 하위 엔티티에도 그대로 상속된다.
+
+### 4-3. 멀티 DataSource — Primary / Secondary 분리 스켈레톤
+
+- `MultiDataSourceConfig`에서 `spring.datasource.primary.*`, `spring.datasource.secondary.*` 설정으로 각각 `HikariDataSource`를 만든다. Primary에 `@Primary`를 붙여 JPA auto-configuration이 기본으로 Primary를 사용한다.
+- Secondary DataSource는 빈으로 등록만 해 두었고, 실제로 JPA/MyBatis를 연결할 때 필요한 절차(Secondary 전용 `EntityManagerFactory`/`JpaTransactionManager`/`@EnableJpaRepositories`, Primary 쪽 명시적 빈 정의, 트랜잭션 매니저 이름 지정)는 클래스 주석에 확장 가이드로 정리했다.
+- 두 DB를 한 트랜잭션으로 묶는 분산 트랜잭션은 범위 밖이다(Spring Boot 3에서 `ChainedTransactionManager` 제거됨).
+- `pdf-ocr-studio` 초기에는 Primary 하나(H2 로컬 → 운영 DB)만 쓴다. Secondary는 확장 여지로 남겨 둔다.
+
+### 4-4. 공통 응답 + 전역 예외
+
+- 모든 API는 `ApiResponse<T>`로 감싸 내려준다. 성공 시 `success: true, data, message: "OK"`, 실패 시 `success: false, data: null, message, code`.
+- 비즈니스 예외는 `BusinessException(ErrorCode)`를 던지면 `GlobalExceptionHandler`가 `ErrorCode`의 HTTP 상태와 코드로 변환한다.
+- `@Valid` 검증 실패(`MethodArgumentNotValidException`), `ConstraintViolationException`, JSON 파싱 실패(`HttpMessageNotReadableException`), 예상치 못한 예외(`Exception`)도 모두 같은 형식으로 변환한다.
+- 프론트의 Axios 응답 인터셉터(`src/api/client.ts`)도 이 형식을 전제로 에러를 `ApiError`로 정규화한다.
+
+### 4-5. API 버저닝 + Swagger
+
+- 모든 API 경로는 `/api/v1/**`로 시작한다. 향후 호환성 깨지는 변경이 있으면 `/api/v2`를 병행한다.
+- SpringDoc OpenAPI 3(`springdoc-openapi-starter-webmvc-ui:3.3.1`)로 Swagger UI를 `/swagger-ui.html`에서 제공한다. 컨트롤러에는 `@Tag`, `@Operation`, DTO에는 `@Schema`로 문서를 붙였다.
+
+### 4-6. 인증 스켈레톤 (현재: 세션 기반 데모 → Google OAuth로 교체 예정)
+
+- 현재 골격: `POST /api/v1/auth/login` → 세션에 로그인 사용자 저장, `GET /api/v1/auth/me` → 세션 사용자 반환(없으면 401), `POST /api/v1/auth/logout` → 세션 무효화. **데모 계정** `demo` / `demo1234` (`AuthService`의 placeholder).
+- `pdf-ocr-studio`에서는 이 자리를 **Google OAuth2 로그인 + 서버 세션**으로 교체한다(1-2 · 1-4). `UserRepository` + `PasswordEncoder` 대신 `USERS`/`OAUTH_ACCOUNTS` 리포지토리로 사용자를 upsert하고, API 계약(`/api/v1/auth/me`, `logout`)과 프론트 훅은 유지한다.
+- 프론트
+  - `useMe()`로 현재 사용자 조회 → `AuthLayout`이 로딩/미인증(→ `/login` 리다이렉트, 원래 경로는 `state.from`에 보관)/인증됨(`<Outlet context={{ user }} />`)을 처리한다.
+  - `useLogin()`은 성공 시 `queryKeys.auth.me()` 캐시를 채우고, `useLogout()`은 `queryClient.clear()`로 캐시를 비운다.
+  - 401 응답은 Axios 인터셉터가 `/login`으로 보낸다(로그인 요청 자체의 401은 제외해 "아이디/비밀번호 오류" 메시지를 그대로 보여준다).
+  - `pdf-ocr-studio`에서는 **기본 변환 · OCR 화면은 `AuthLayout` 밖(무로그인 접근)** 에 두고, 동기화 · 이력 · 프리셋 화면만 `AuthLayout` 아래에 둔다.
+- **주의(스켈레톤 범위)**: 현재 백엔드 API(`/api/v1/samples` 등)에는 서버 측 인증 가드가 없다. 화면은 `AuthLayout`으로 보호되지만, 운영에 나가기 전에는 Spring Security 등으로 API 접근을 반드시 보호해야 한다(로드맵 참고).
+
+### 4-7. TanStack Query — 키 분리와 무효화
+
+- `src/hooks/queryKeys.ts`에 `auth`, `samples` 키 팩토리를 모아 두었다. 무효화 범위를 한 곳에서 관리한다.
+  - 생성/삭제 성공 → `invalidateQueries({ queryKey: queryKeys.samples.all })`
+  - 수정 성공 → 목록(`lists()`) + 해당 상세(`detail(id)`)만 무효화
+- 커서 페이지네이션은 `useInfiniteQuery`로 구현했다. API의 `nextCursor`/`hasNext`를 `getNextPageParam`에 그대로 연결해 `fetchNextPage()`("더 보기")로 이어서 불러온다.
+
+### 4-8. 테스트 전략
+
+| 계층 | 도구 | 이유 |
+| --- | --- | --- |
+| Controller | `MockMvcBuilders.standaloneSetup` | `@WebMvcTest`보다 가볍고 빠르다. 컨트롤러 + `GlobalExceptionHandler`만 명시적으로 등록해 HTTP 계층(매핑·검증·직렬화·상태코드)만 검증한다. 시큐리티 필터·JPA·DataSource 등 무관한 컨텍스트가 끌려오지 않는다. |
+| Service | `mock()` + `new` 생성자 주입 | Spring 컨텍스트 없이 의존성을 직접 갈아끼워 비즈니스 규칙(커서 계산, size 정규화, 예외)만 빠르게 검증한다. |
+| Repository | `@DataJpaTest` + H2 | 엔티티 매핑, 감사 컬럼 자동 채움, `@SQLRestriction`/`@SQLDelete` 동작을 실제 SQL로 검증한다. `@Import(JpaAuditConfig.class)`로 Auditing을 활성화하며, Secondary DataSource용 **커스텀 테스트 애노테이션** 확장 방법은 `SampleRepositoryTest` 주석에 정리했다. |
+
+### 4-9. Spring Boot 4.2 · Gradle 9 · React 19 업그레이드 메모
+
+- **Spring Boot 4 모듈화**: `spring-boot-starter-web` → `spring-boot-starter-webmvc`로 이름이 바뀌었고, 테스트는 기술별 test starter(`spring-boot-starter-webmvc-test`, `spring-boot-starter-data-jpa-test`)를 쓴다. `@DataJpaTest`는 `org.springframework.boot.data.jpa.test.autoconfigure`, `DataSourceProperties`는 `org.springframework.boot.jdbc.autoconfigure` 패키지로 이동했다.
+- **Gradle 9.9.4 + 네이티브 BOM**: Spring Boot 4.2는 Gradle 8.14+ 또는 9.x를 요구한다. `io.spring.dependency-management` 플러그인은 Gradle 9.x를 지원하지 않아(1.1.7 = 8.x까지) 제거하고, `platform(SpringBootPlugin.BOM_COORDINATES)`로 Spring Boot BOM을 가져와 의존성 버전을 관리한다.
+- **Jackson 3**: Spring Boot 4의 기본 JSON 라이브러리는 Jackson 3(`tools.jackson`)다. 날짜/시간 직렬화 설정은 `spring.jackson.datatype.datetime.write-dates-as-timestamps`으로 옮겨졌다(기본값 `false` = ISO-8601 문자열).
+- **SpringDoc 3.3.x**: `springdoc-openapi-starter-webmvc-ui:3.3.1`은 Spring Boot 4.2.x 호환 라인이다(swagger-core 3.0 / Jackson 3).
+- **React 19.3**: `react`/`react-dom` `^19.3.0`, `@types/react` `^19.3.4`, `@types/react-dom` `^19.3.0`. 기존 컴포넌트·훅 코드는 변경 없이 typecheck/build를 통과한다.
+
+---
+
+## 5. 설정 (`application.yml` · 프로필)
+
+| 파일 | 내용 |
+| --- | --- |
+| `backend/src/main/resources/application.yml` | 공통 설정 — `server.port: 8080`, `forward-headers-strategy: framework`, `spring.profiles.default: dev`, Jackson 날짜 ISO-8601, `jpa.open-in-view: false`, `format_sql`, `default_batch_fetch_size: 100`, multipart `max-file-size: 10MB` / `max-request-size: 20MB`, springdoc 경로, 로그 레벨 |
+| `backend/src/main/resources/application-dev.yml` | 로컬 개발 — H2 인메모리 DB 2개(Primary `starter` / Secondary `starter-secondary`, `MODE=MySQL`), `ddl-auto: create-drop`, SQL 로그 |
+| `backend/src/test/resources/application-test.yml` | 테스트 — H2, 테스트 전용 프로필 |
+| 운영(`prod`) | 환경 변수로 주입. DB 접속 정보 · `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `SPRING_JPA_HIBERNATE_DDL_AUTO=validate` 등. **시크릿은 레포에 넣지 않는다** |
+
+- `spring.servlet.multipart.max-file-size: 10MB` — PDF · 이미지 업로드 한도를 정한다. 필요하면 운영 환경 변수로 조정한다.
+
+---
+
+## 6. 실행 방법
+
+### 사전 요구사항
+
+- JDK 17 이상 (Spring Boot 4.2 요구사항: Java 17 ~ 27)
+- Node.js 20.19 이상 (또는 22.12 이상, Vite 7 요구사항) · npm 포함
+- Gradle은 저장소에 포함된 wrapper(9.9.4)로 자동 다운로드된다.
+
+### 6-1. 백엔드 실행 (로컬 개발)
+
+```bash
+cd backend
+./gradlew bootRun
+```
+
+- 프로필을 지정하지 않으면 `spring.profiles.default: dev`로 동작한다. (H2 인메모리 DB 2개 + 개발용 CORS)
+- API 서버: <http://localhost:8080>
+- Swagger UI: <http://localhost:8080/swagger-ui.html>
+- API 문서 JSON: <http://localhost:8080/v3/api-docs>
+
+### 6-2. 프론트엔드 실행 (로컬 개발)
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+- <http://localhost:5173> 접속 → 현재 골격의 데모 계정 `demo` / `demo1234`로 로그인 (Google OAuth로 교체 예정)
+- `/api` 요청은 `vite.config.ts`의 `server.proxy`로 `http://localhost:8080`에 전달된다.
+- 프록시에서 `ECONNREFUSED ::1:8080` 오류가 나면(Node 17+가 `localhost`를 IPv6 `::1`로 먼저 해석하는 경우), `vite.config.ts`의 `target`을 `http://127.0.0.1:8080`으로 바꾼다.
+
+### 6-3. 테스트 / 빌드 검증
+
+```bash
+# 백엔드 테스트 (Controller / Service / Repository)
+cd backend
+./gradlew test
+
+# 프론트엔드 타입 체크 + 프로덕션 빌드
+cd frontend
+npm run typecheck
+npm run build
+```
+
+### 6-4. 단일 서버 배포 (frontend + backend 한 번에)
+
+```bash
+# 1) 프론트 빌드 — Vite 가 backend/src/main/resources/static 으로 직접 출력한다
+cd frontend
+npm run build
+
+# 2) 정적 리소스가 포함된 실행 가능한 jar 빌드 (별도 복사 태스크 없음)
+cd ../backend
+./gradlew bootJar
+
+# 3) 운영 프로필로 실행 (DB 접속 정보는 환경 변수 또는 application-prod.yml 로 주입)
+java -jar build/libs/springboot-react-starter-backend-0.1.0.jar --spring.profiles.active=prod
+```
+
+운영 환경 설정은 환경 변수로 주입할 수 있다. (예)
+
+```bash
+SPRING_PROFILES_ACTIVE=prod
+SPRING_DATASOURCE_PRIMARY_URL=jdbc:mysql://db-primary:3306/app?useSSL=false
+SPRING_DATASOURCE_PRIMARY_USERNAME=app
+SPRING_DATASOURCE_PRIMARY_PASSWORD=****
+SPRING_DATASOURCE_PRIMARY_DRIVER_CLASS_NAME=com.mysql.cj.jdbc.Driver
+SPRING_DATASOURCE_SECONDARY_URL=jdbc:mysql://db-secondary:3306/app
+SPRING_DATASOURCE_SECONDARY_USERNAME=app
+SPRING_DATASOURCE_SECONDARY_PASSWORD=****
+SPRING_JPA_HIBERNATE_DDL_AUTO=validate
+GOOGLE_CLIENT_ID=****.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=****
+```
+
+> 운영 DB 드라이버(예: `com.mysql:mysql-connector-j`)는 `backend/build.gradle`의 `runtimeOnly`에 추가한다. 레포에는 로컬/테스트용 `com.h2database:h2`만 들어 있다.
+
+---
+
+## 7. API 요약 (현재 골격)
+
+| 메서드 | 경로 | 설명 |
+| --- | --- | --- |
+| POST | `/api/v1/auth/login` | 로그인 (데모 세션 — Google OAuth로 교체 예정) |
+| POST | `/api/v1/auth/logout` | 로그아웃 (세션 무효화) |
+| GET | `/api/v1/auth/me` | 현재 로그인 사용자 (미인증 시 401) |
+| GET | `/api/v1/samples?cursor={nextCursor}&size=20` | 샘플 목록 (커서 페이지네이션, 예제) |
+| GET | `/api/v1/samples/{id}` | 샘플 단건 조회 |
+| POST | `/api/v1/samples` | 샘플 생성 (201) |
+| PUT | `/api/v1/samples/{id}` | 샘플 수정 |
+| DELETE | `/api/v1/samples/{id}` | 샘플 삭제 (Soft Delete) |
+
+> `pdf-ocr-studio` 도메인 API 명세는 `.docs/spec/api/README.md`, 인증 흐름은 `.docs/spec/auth/README.md`에 작성한다.
+
+**공통 응답 예시**
+
+```json
+{
+  "success": true,
+  "data": {
+    "content": [
+      { "id": 2, "title": "첫 번째 샘플", "content": "본문", "inputDt": "2026-01-01T12:00:00", "timeStamp": "2026-01-01T12:00:00" }
+    ],
+    "nextCursor": 2,
+    "hasNext": true,
+    "size": 20
+  },
+  "message": "OK",
+  "code": null,
+  "timestamp": "2026-01-01T12:00:00"
+}
+```
+
+**오류 응답 예시**
+
+```json
+{
+  "success": false,
+  "data": null,
+  "message": "샘플을 찾을 수 없습니다. id=999",
+  "code": "COMMON_404",
+  "timestamp": "2026-01-01T12:00:00"
+}
+```
+
+---
+
+## 8. 새로운 도메인 추가하기 (체크리스트)
+
+1. `domain/<name>/` 아래에 `Entity`(BaseEntity 상속 + `@SQLRestriction("DEL_YN = 'N'")` + `@SQLDelete`), `Repository`, `Service`, `Controller`, `dto/`를 만든다.
+2. 컨트롤러 경로는 `/api/v1/<name>`으로 시작하고 응답은 `ApiResponse.ok(...)`로 감싼다.
+3. 비즈니스 예외는 `ErrorCode`에 항목을 추가하고 `BusinessException`을 던진다. (`GlobalExceptionHandler`가 자동 변환)
+4. 테스트 3종(Controller standaloneSetup / Service mock()+new / Repository @DataJpaTest)을 같은 패턴으로 추가한다.
+5. 프론트: `src/api/<name>.ts` → `src/hooks/queryKeys.ts`에 키 추가 → `src/hooks/use<Name>.ts` 훅 → `src/pages/` 화면 → `src/App.tsx` 라우트 등록(무로그인 화면은 `AuthLayout` 밖, 로그인 필요 화면은 `AuthLayout` 하위).
+6. 새 테이블은 `.docs/spec/database/erd.md`에 **공통 감사 컬럼 6종**과 함께 반드시 반영한다.
+7. 로그 · 응답에 API 키 · 파일 원문을 남기지 않는지 리뷰 체크리스트로 확인한다.
+
+---
+
+## 9. 향후 로드맵
+
+- [ ] 패키지 · 아티팩트명을 `pdf-ocr-studio` 기준으로 정리 (`com.example.starter` → `com.example.pdfocrstudio`, `springboot-react-starter-backend` → `pdf-ocr-studio-backend`)
+- [ ] `USERS` · `OAUTH_ACCOUNTS` · `USER_PRESETS` · `PROCESSING_LOGS` 엔티티 · 리포지토리 · 서비스 구현
+- [ ] Spring Security OAuth2 Client + Google 로그인 · 서버 세션 Cookie, `AuditorAware`를 `SecurityContext` 연동으로 변경
+- [ ] Spring Session JDBC 도입 검토(멀티 인스턴스 배포 시)
+- [ ] PDF 변환 · 이미지 내보내기 도메인 (병합 · 분할 · 회전 · PDF → 이미지 · 이미지 → PDF)
+- [ ] BYOK AI OCR 도메인 + 키 보관(메모리/`sessionStorage` → `drive.appdata` + PIN E2EE)
+- [ ] Google Drive 동기화(`drive.file` · `drive.appdata`) 프론트 연동
+- [ ] GA4 이벤트(DAU · 기능별 사용) 연동
+- [ ] Secondary DataSource에 실제 JPA/MyBatis 연결 예제 추가(필요 시)
+- [ ] 공통 코드/페이징 외 검색 조건(QueryDSL) 예제 추가
+- [ ] `@ControllerAdvice` 기반 에러 코드 문서 자동화 및 OpenAPI에 보안 스킴 적용
+- [ ] Testcontainers(MySQL) 기반 Repository 통합 테스트 추가
+- [ ] GitHub Actions CI (`./gradlew test`, `npm run build`) 및 Dockerfile / docker-compose
+- [ ] 프론트 폼 검증(react-hook-form + zod), 다국어(i18n) 예제
+- [ ] 호스팅 방식 · PWA 적용 여부 결정
