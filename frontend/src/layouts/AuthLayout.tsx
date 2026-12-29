@@ -19,7 +19,7 @@ export default function AuthLayout() {
 
   if (isLoading) {
     return (
-      <div className="auth-loading" role="status">
+      <div className="auth-loading legacy-scope" role="status">
         인증 정보를 확인하는 중...
       </div>
     );

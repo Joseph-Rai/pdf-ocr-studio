@@ -73,7 +73,7 @@ export default function SamplePage() {
   };
 
   return (
-    <div className="app-shell">
+    <div className="app-shell legacy-scope">
       <header className="topbar">
         <h1>Spring Boot + React Starter</h1>
         <div className="topbar-user">

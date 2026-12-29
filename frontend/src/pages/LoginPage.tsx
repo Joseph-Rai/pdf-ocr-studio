@@ -17,7 +17,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const from = (location.state as LocationState | null)?.from?.pathname ?? '/';
+  const from = (location.state as LocationState | null)?.from?.pathname ?? '/samples';
 
   // 이미 로그인된 상태로 /login 에 오면 원래 경로로 보낸다.
   if (me) {
@@ -40,7 +40,7 @@ export default function LoginPage() {
   };
 
   return (
-    <main className="login-page">
+    <main className="login-page legacy-scope">
       <form className="card login-card" onSubmit={handleSubmit}>
         <h1>로그인</h1>
         <p className="muted">스타터 데모 계정: demo / demo1234</p>

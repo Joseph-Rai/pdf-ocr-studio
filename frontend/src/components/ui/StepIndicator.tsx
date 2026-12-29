@@ -1,0 +1,114 @@
+import { Check } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { STEPS, type StepKey } from '../../i18n/ko';
+import { usePdfWorkflowStore } from '../../store/usePdfWorkflowStore';
+import { cn } from '../../utils/cn';
+
+interface StepIndicatorProps {
+  current: StepKey;
+}
+
+export default function StepIndicator({ current }: StepIndicatorProps) {
+  const navigate = useNavigate();
+  const { mode, files, result } = usePdfWorkflowStore();
+  const currentIndex = STEPS.findIndex((step) => step.key === current);
+
+  const canReach = (key: StepKey): boolean => {
+    switch (key) {
+      case 'mode':
+        return true;
+      case 'upload':
+        return mode !== null;
+      case 'ocr':
+      case 'merge':
+        return mode !== null && files.length > 0;
+      case 'complete':
+        return result !== null;
+      default:
+        return false;
+    }
+  };
+
+  return (
+    <nav aria-label="진행 단계">
+      {/* 데스크톱: 전체 스텝 라벨 + 연결선 */}
+      <ol className="hidden items-center md:flex">
+        {STEPS.map((step, index) => {
+          const isCurrent = index === currentIndex;
+          const isDone = index < currentIndex;
+          const clickable = !isCurrent && canReach(step.key);
+          return (
+            <li key={step.key} className={cn('flex items-center', index < STEPS.length - 1 && 'flex-1')}>
+              <button
+                type="button"
+                disabled={!clickable}
+                aria-current={isCurrent ? 'step' : undefined}
+                onClick={() => navigate(step.path)}
+                className={cn(
+                  'flex items-center gap-2.5 rounded-lg py-1 pr-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+                  clickable ? 'group cursor-pointer' : 'cursor-default',
+                )}
+              >
+                <span
+                  className={cn(
+                    'flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold transition-colors',
+                    isDone && 'bg-blue-600 text-white',
+                    isCurrent && 'border-2 border-blue-600 bg-white text-blue-600 ring-4 ring-blue-100',
+                    !isDone && !isCurrent && 'border border-slate-200 bg-slate-50 text-slate-400',
+                  )}
+                >
+                  {isDone ? <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden /> : index + 1}
+                </span>
+                <span
+                  className={cn(
+                    'whitespace-nowrap text-sm font-semibold transition-colors',
+                    isCurrent && 'text-slate-900',
+                    isDone && 'text-slate-600 group-hover:text-blue-600',
+                    !isDone && !isCurrent && 'text-slate-400',
+                  )}
+                >
+                  {step.label}
+                </span>
+              </button>
+              {index < STEPS.length - 1 && (
+                <span
+                  aria-hidden
+                  className={cn(
+                    'mx-3 h-px flex-1 rounded-full transition-colors',
+                    index < currentIndex ? 'bg-blue-500' : 'bg-slate-200',
+                  )}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ol>
+
+      {/* 모바일: 컴팩트 스텝 + 세그먼트 진행 바 */}
+      <div className="md:hidden">
+        <div className="flex items-center justify-between">
+          <div className="flex items-baseline gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600">
+              Step {currentIndex + 1}
+            </span>
+            <span className="text-sm font-bold text-slate-900">{STEPS[currentIndex]?.label}</span>
+          </div>
+          <span className="text-xs font-semibold text-slate-400">
+            {currentIndex + 1} / {STEPS.length}
+          </span>
+        </div>
+        <div className="mt-2 flex gap-1" aria-hidden>
+          {STEPS.map((step, index) => (
+            <span
+              key={step.key}
+              className={cn(
+                'h-1.5 flex-1 rounded-full transition-colors',
+                index <= currentIndex ? 'bg-blue-600' : 'bg-slate-200',
+              )}
+            />
+          ))}
+        </div>
+      </div>
+    </nav>
+  );
+}
