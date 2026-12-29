@@ -358,22 +358,31 @@ pdf-ocr-studio/
 │       ├── database/erd.md      # Mermaid ERD + 테이블 명세
 │       ├── api/README.md        # API 명세 자리
 │       └── auth/README.md       # 인증 명세 자리
-├── backend/                     # Spring Boot 4.2 (Gradle 9, Java 17)
+├── backend/                     # Spring Boot 4.2.1 (Gradle 9.9.4, Java 17)
 │   ├── build.gradle
 │   ├── gradlew / gradlew.bat
 │   └── src
 │       ├── main
 │       │   ├── java/com/example/starter
 │       │   │   ├── StarterApplication.java
+│       │   │   ├── aop/                 # 표준 패키지 (빈 패키지 · .gitkeep)
 │       │   │   ├── config/              # WebConfig, WebDevConfig, SpaRoutingInterceptor,
 │       │   │   │                        # MultiDataSourceConfig, JpaAuditConfig, SwaggerConfig
-│       │   │   ├── common/
-│       │   │   │   ├── entity/BaseEntity.java
-│       │   │   │   ├── response/ApiResponse.java
-│       │   │   │   └── exception/       # ErrorCode, BusinessException, GlobalExceptionHandler
-│       │   │   └── domain/
-│       │   │       ├── auth/            # AuthController, AuthService, AuthSession, dto   (데모 세션 → Google OAuth 로 교체 예정)
-│       │   │       └── sample/          # Sample, SampleRepository, SampleService, SampleController, dto (예제 골격)
+│       │   │   ├── controller/api/      # 표준 패키지 (빈 패키지 · .gitkeep)
+│       │   │   ├── domain/
+│       │   │   │   ├── entity/          # 표준 패키지 (빈 패키지 · .gitkeep)
+│       │   │   │   ├── auth/            # AuthController, AuthService, AuthSession, dto   (데모 세션 → Google OAuth 로 교체 예정)
+│       │   │   │   └── sample/          # Sample, SampleRepository, SampleService, SampleController, dto (예제 골격)
+│       │   │   ├── error/               # 표준 패키지 (빈 패키지 · .gitkeep)
+│       │   │   ├── interceptor/         # 표준 패키지 (빈 패키지 · .gitkeep)
+│       │   │   ├── log/                 # 표준 패키지 (빈 패키지 · .gitkeep)
+│       │   │   ├── service/             # 표준 패키지 (빈 패키지 · .gitkeep)
+│       │   │   ├── client/              # 표준 패키지 (빈 패키지 · .gitkeep)
+│       │   │   ├── util/                # 표준 패키지 (빈 패키지 · .gitkeep)
+│       │   │   └── common/              # 스타터 공통 골격 (현행 유지 · 단계적 이관)
+│       │   │       ├── entity/BaseEntity.java
+│       │   │       ├── response/ApiResponse.java
+│       │   │       └── exception/       # ErrorCode, BusinessException, GlobalExceptionHandler
 │       │   └── resources/               # application.yml, application-dev.yml
 │       └── test
 │           ├── java/com/example/starter # SampleControllerTest, SampleServiceTest, SampleRepositoryTest
@@ -382,15 +391,109 @@ pdf-ocr-studio/
     ├── vite.config.ts           # server.proxy: /api → http://localhost:8080, build.outDir → backend static
     ├── index.html
     └── src
-        ├── api/                 # client.ts(axios + 인터셉터), auth.ts, samples.ts
+        ├── assets/              # 표준 폴더 (빈 폴더 · .gitkeep)
+        ├── components/          # 표준 폴더 (빈 폴더 · .gitkeep)
         ├── hooks/               # queryKeys.ts, useAuth.ts, useSamples.ts (TanStack Query)
-        ├── layouts/             # AuthLayout.tsx (인증 가드)
-        ├── pages/               # LoginPage.tsx, SamplePage.tsx
+        ├── i18n/                # 표준 폴더 (빈 폴더 · .gitkeep)
+        ├── routes/              # 표준 폴더 (빈 폴더 · .gitkeep)
+        ├── utils/               # 표준 폴더 (빈 폴더 · .gitkeep)
+        ├── api/                 # client.ts(axios + 인터셉터), auth.ts, samples.ts (스타터 · 현행 유지)
+        ├── layouts/             # AuthLayout.tsx (인증 가드) (스타터 · 현행 유지)
+        ├── pages/               # LoginPage.tsx, SamplePage.tsx (스타터 · 현행 유지)
         ├── App.tsx              # React Router 라우팅
         └── main.tsx             # QueryClientProvider + BrowserRouter
 ```
 
 - 현재 코드의 `domain/sample`과 `LoginPage` 데모는 스타터에서 가져온 **골격 예제**다. `pdf-ocr-studio` 도메인(`convert`, `ocr`, `preset`, `history`, `drive`)을 추가하면서 교체 · 확장한다.
+- 빈 표준 폴더는 Git이 빈 디렉터리를 추적하지 않으므로 각 폴더에 `.gitkeep`을 두었다. 실제 코드가 들어가면 `.gitkeep`은 지워도 된다.
+
+### 2-1. 프론트엔드 표준 폴더 구조 (`frontend/src/`)
+
+지정된 표준 폴더다. 비어 있더라도 먼저 만들어 두고(`.gitkeep`), 새 화면 · 기능은 이 폴더 경계 안에 배치한다. 스타터에서 이어받은 `api/`, `layouts/`, `pages/`는 이번 작업에서 이동 · 삭제하지 않고 **현행 유지**하며, 아래 두 번째 표에 역할을 함께 적어 오해가 없게 한다.
+
+**표준 폴더 (생성 완료)**
+
+| 폴더 | 역할 | 현재 상태 |
+| --- | --- | --- |
+| `assets/` | 이미지 · 아이콘 · 폰트(예: Searchable PDF용 `NotoSansKR` 서브셋) 등 빌드에 포함되는 정적 자원 | 빈 폴더 (`.gitkeep`) |
+| `components/` | 여러 화면에서 재사용하는 UI 컴포넌트. 기본 컴포넌트(버튼 · 모달 · 입력)와 도메인 조합 컴포넌트를 분리해 둔다 | 빈 폴더 (`.gitkeep`) |
+| `hooks/` | TanStack Query 훅 · 상태 관리 · 브라우저 API 래퍼 등 재사용 로직 | 사용 중 — `queryKeys.ts`, `useAuth.ts`, `useSamples.ts` |
+| `i18n/` | 다국어 메시지 리소스와 언어 설정. 화면 문자열은 키로 분리해 두고 언어 확장 시 여기에 연결한다 | 빈 폴더 (`.gitkeep`) |
+| `routes/` | 라우트 정의(경로 ↔ 화면 매핑, 인증 가드 라우트 구성). 현재 `App.tsx`에 있는 라우팅을 옮겨 온다 | 빈 폴더 (`.gitkeep`) |
+| `utils/` | 도메인과 무관한 순수 유틸 함수(형식 변환 · 파일 크기 · 다운로드 · 날짜 등) | 빈 폴더 (`.gitkeep`) |
+
+**스타터에서 이어받은 폴더 (현행 유지 · 전환 전)**
+
+| 폴더 | 역할 | 현재 상태 |
+| --- | --- | --- |
+| `api/` | Axios 인스턴스(`client.ts`, 요청/응답 인터셉터)와 서버 API 호출 함수(`auth.ts`, `samples.ts`) | 현행 유지 — 호출부를 새 구조로 옮길 때 단계적 이관 |
+| `layouts/` | 인증 가드 등 공통 레이아웃(`AuthLayout.tsx`) | 현행 유지 |
+| `pages/` | 라우트 단위 화면(`LoginPage.tsx`, `SamplePage.tsx`) | 현행 유지 |
+
+### 2-2. 백엔드 표준 폴더 구조 (`backend/src/main/java/com/example/starter/`)
+
+지정된 백엔드 표준 패키지다. 빈 패키지도 먼저 만들어 두고(`.gitkeep`), 새 도메인 · 기능은 이 패키지 경계에 배치한다. 스타터에서 이어받은 `common/`, `domain/auth/`, `domain/sample/`과 `config/`의 기존 파일은 이번 작업에서 이동 · 삭제하지 않고 **현행 유지**하며, 단계적 이관 대상으로 표시해 둔다.
+
+**표준 패키지 (생성 완료)**
+
+| 패키지 | 역할 | 현재 상태 |
+| --- | --- | --- |
+| `aop/` | Aspect 기반 공통 처리 — 실행 시간 측정, 메서드 로깅, 권한 · 감사 등 공통 부가 기능 | 빈 패키지 (`.gitkeep`) |
+| `config/` | Spring 설정 빈 — Web, DataSource, JPA Auditing, Swagger 등 | 사용 중 — `WebConfig`, `WebDevConfig`, `SpaRoutingInterceptor`, `MultiDataSourceConfig`, `JpaAuditConfig`, `SwaggerConfig` |
+| `controller/api/` | REST API 컨트롤러. `/api/v1/**` 엔드포인트의 요청 매핑 · 검증 · 응답 변환을 담당한다 | 빈 패키지 (`.gitkeep`) |
+| `domain/entity/` | JPA 엔티티(테이블 매핑). 모두 `BaseEntity`를 상속해 공통 감사 컬럼 6종과 Soft Delete를 따른다 | 빈 패키지 (`.gitkeep`) |
+| `error/` | 전역 예외 처리(`@RestControllerAdvice`), `ErrorCode`, 도메인 예외 클래스 | 빈 패키지 (`.gitkeep`) |
+| `interceptor/` | `HandlerInterceptor` 구현 — SPA 라우팅 포워딩, 인증 · 로깅 인터셉터 등 | 빈 패키지 (`.gitkeep`) |
+| `log/` | 요청 · 감사 로그 컴포넌트와 로깅 설정. API 키 · 파일 원문은 남기지 않는다(ADR-006) | 빈 패키지 (`.gitkeep`) |
+| `service/` | 비즈니스 로직과 트랜잭션 경계 | 빈 패키지 (`.gitkeep`) |
+| `client/` | 외부 서비스 연동 클라이언트 — Google OAuth · Drive API 등 | 빈 패키지 (`.gitkeep`) |
+| `util/` | 도메인 무관 공통 유틸리티 | 빈 패키지 (`.gitkeep`) |
+
+**스타터에서 이어받은 패키지 (현행 유지 · 단계적 이관 대상)**
+
+| 패키지 | 역할 | 현재 상태 |
+| --- | --- | --- |
+| `common/` | `entity/BaseEntity`, `response/ApiResponse`, `exception/`(`ErrorCode`, `BusinessException`, `GlobalExceptionHandler`) — 스타터 공통 골격 | 현행 유지 — 향후 `entity/BaseEntity` → `domain/entity/`, 예외 클래스 → `error/`로 이관 |
+| `domain/auth/` | 현재 세션 데모 인증(`AuthController`, `AuthService`, `AuthSession`, `dto/`). Google OAuth + Spring Security로 교체 예정 | 현행 유지 — 인증 구현 교체 시 `controller/api/`, `service/`, `client/` 경계로 이관 |
+| `domain/sample/` | 샘플 예제(`Sample`, `SampleRepository`, `SampleService`, `SampleController`, `dto/`) | 현행 유지 — 예제 골격(실제 도메인 추가 시 교체 · 확장) |
+
+**향후 배치 · 정리 방향 (이번 작업에서 이동하지 않음)**
+
+- `config/SpaRoutingInterceptor.java`는 `HandlerInterceptor` 구현이므로 향후 `interceptor/`로 이동한다. 지금은 `WebConfig`의 등록 코드와 함께 `config/`에 둔다.
+- `common/exception/`의 예외 클래스 3종은 `error/`로, `common/entity/BaseEntity.java`는 `domain/entity/`로 옮기는 방향으로 정리한다.
+- 기존 `AuthController` · `SampleController`는 지금 위치를 유지하고, 새로 만드는 컨트롤러부터 `controller/api/`에 둔다.
+
+### 2-3. 프레임워크 · 라이브러리 버전
+
+`backend/build.gradle` · `backend/gradle/wrapper/gradle-wrapper.properties` · `frontend/package.json` · `frontend/package-lock.json`에서 직접 확인한 값이다. 프론트는 `package.json`의 **선언 범위**와 `package-lock.json` 기준 **실제 설치 버전**을 함께 적는다(둘이 다르면 괄호로 표시).
+
+**백엔드**
+
+| 항목 | 버전 | 출처 · 비고 |
+| --- | --- | --- |
+| Spring Boot | **4.2.1** | `backend/build.gradle` — `org.springframework.boot` 플러그인 `4.2.1` |
+| Java | **17** | `backend/build.gradle` — Gradle toolchain `JavaLanguageVersion.of(17)` |
+| Gradle Wrapper | **9.9.4** | `backend/gradle/wrapper/gradle-wrapper.properties` — `gradle-9.9.4-bin.zip` |
+| springdoc-openapi (Swagger UI) | **3.3.1** | `backend/build.gradle` — `org.springdoc:springdoc-openapi-starter-webmvc-ui:3.3.1` |
+| Spring MVC · Validation · Data JPA | Spring Boot BOM(4.2.1) 관리 | `backend/build.gradle` — 버전 명시 없음. `platform(SpringBootPlugin.BOM_COORDINATES)`로 관리하며 `spring-boot-starter-webmvc`, `spring-boot-starter-validation`, `spring-boot-starter-data-jpa`를 사용 |
+| Lombok · H2(로컬/테스트) | Spring Boot BOM(4.2.1) 관리 | `backend/build.gradle` — 버전 명시 없음 |
+| 테스트 | Spring Boot BOM(4.2.1) 관리 | `spring-boot-starter-webmvc-test`, `spring-boot-starter-data-jpa-test`, `junit-platform-launcher` |
+
+**프론트엔드 (`frontend/package.json` / `frontend/package-lock.json`)**
+
+| 항목 | 선언 버전 | 실제 설치 버전 | 비고 |
+| --- | --- | --- | --- |
+| React / React DOM | `^19.3.0` | 19.3.1 / 19.3.1 | `react`, `react-dom` |
+| TypeScript | `~5.9.3` | 5.9.3 | |
+| Vite | `^7.3.8` | 7.3.8 | `build.outDir` → `backend/src/main/resources/static` |
+| React Router DOM | `^7.18.8` | 7.18.8 | |
+| TanStack Query (`@tanstack/react-query`) | `^5.59.16` | 5.108.11 | lockfile 기준 5.x 최신 설치 |
+| Axios | `^1.7.7` | 1.23.0 | lockfile 기준 1.x 최신 설치 |
+| `@vitejs/plugin-react` | `^5.2.0` | 5.2.0 | |
+| `@types/react` / `@types/react-dom` | `^19.3.4` / `^19.3.0` | 19.3.4 / 19.3.0 | |
+| Node.js (`engines`) | `^20.19.0 \|\| >=22.12.0` | — | Vite 7 요구사항 |
+
+> `^` · `~` 선언은 범위이므로 `npm install` 시점에 선언 범위 안의 최신 버전이 해석될 수 있다. 실제 설치 상태의 기준은 `frontend/package-lock.json`이다.
 
 ---
 
@@ -532,6 +635,8 @@ public class Sample extends BaseEntity { ... }
 | Repository | `@DataJpaTest` + H2 | 엔티티 매핑, 감사 컬럼 자동 채움, `@SQLRestriction`/`@SQLDelete` 동작을 실제 SQL로 검증한다. `@Import(JpaAuditConfig.class)`로 Auditing을 활성화하며, Secondary DataSource용 **커스텀 테스트 애노테이션** 확장 방법은 `SampleRepositoryTest` 주석에 정리했다. |
 
 ### 4-9. Spring Boot 4.2 · Gradle 9 · React 19 업그레이드 메모
+
+- 현재 선언 · 실제 설치 버전 전체 표는 2-3을 따른다.
 
 - **Spring Boot 4 모듈화**: `spring-boot-starter-web` → `spring-boot-starter-webmvc`로 이름이 바뀌었고, 테스트는 기술별 test starter(`spring-boot-starter-webmvc-test`, `spring-boot-starter-data-jpa-test`)를 쓴다. `@DataJpaTest`는 `org.springframework.boot.data.jpa.test.autoconfigure`, `DataSourceProperties`는 `org.springframework.boot.jdbc.autoconfigure` 패키지로 이동했다.
 - **Gradle 9.9.4 + 네이티브 BOM**: Spring Boot 4.2는 Gradle 8.14+ 또는 9.x를 요구한다. `io.spring.dependency-management` 플러그인은 Gradle 9.x를 지원하지 않아(1.1.7 = 8.x까지) 제거하고, `platform(SpringBootPlugin.BOM_COORDINATES)`로 Spring Boot BOM을 가져와 의존성 버전을 관리한다.
@@ -691,7 +796,7 @@ GOOGLE_CLIENT_SECRET=****
 2. 컨트롤러 경로는 `/api/v1/<name>`으로 시작하고 응답은 `ApiResponse.ok(...)`로 감싼다.
 3. 비즈니스 예외는 `ErrorCode`에 항목을 추가하고 `BusinessException`을 던진다. (`GlobalExceptionHandler`가 자동 변환)
 4. 테스트 3종(Controller standaloneSetup / Service mock()+new / Repository @DataJpaTest)을 같은 패턴으로 추가한다.
-5. 프론트: `src/api/<name>.ts` → `src/hooks/queryKeys.ts`에 키 추가 → `src/hooks/use<Name>.ts` 훅 → `src/pages/` 화면 → `src/App.tsx` 라우트 등록(무로그인 화면은 `AuthLayout` 밖, 로그인 필요 화면은 `AuthLayout` 하위).
+5. 프론트: `src/api/<name>.ts` → `src/hooks/queryKeys.ts`에 키 추가 → `src/hooks/use<Name>.ts` 훅 → `src/pages/` 화면 → `src/App.tsx` 라우트 등록(무로그인 화면은 `AuthLayout` 밖, 로그인 필요 화면은 `AuthLayout` 하위). 표준 폴더(`components/`, `routes/`, `utils/`, `i18n/`, `assets/`)는 2-1을 따른다.
 6. 새 테이블은 `.docs/spec/database/erd.md`에 **공통 감사 컬럼 6종**과 함께 반드시 반영한다.
 7. 로그 · 응답에 API 키 · 파일 원문을 남기지 않는지 리뷰 체크리스트로 확인한다.
 
