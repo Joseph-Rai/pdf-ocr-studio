@@ -22,6 +22,22 @@
   }
 }
 
+/*
+ * 대량 썸네일 그리드(수백~1,000장) 최적화: 화면 밖 타일의 레이아웃 · 페인트 비용을
+ * 건너뛴다. `auto` 키워드가 마지막으로 렌더링된 실제 높이를 기억하므로 스크롤바
+ * 흔들림을 줄인다. (초기 추정 높이는 타일 크기에 맞춘 값)
+ */
+.tile-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 150px;
+}
+
+@media (min-width: 768px) {
+  .tile-cv {
+    contain-intrinsic-size: auto 220px;
+  }
+}
+
 /* 워크플로 화면에서 가로 스크롤바를 숨길 때 사용 */
 .no-scrollbar {
   scrollbar-width: none;

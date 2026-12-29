@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import Button from '../ui/Button';
 import IconButton from '../ui/IconButton';
-import MobileActionBar from '../ui/MobileActionBar';
+import StickyActionBar from './StickyActionBar';
 import { usePdfWorkflowStore, type WorkflowFile } from '../../store/usePdfWorkflowStore';
 import { ko } from '../../i18n/ko';
 import { cn } from '../../utils/cn';
@@ -492,7 +492,7 @@ export default function UploadStep() {
 
   return (
     <>
-      <div className="mx-auto w-full max-w-4xl px-4 pb-28 pt-5 md:px-6 md:pb-12 md:pt-10">
+      <div className="mx-auto w-full max-w-4xl px-4 pb-16 pt-5 md:px-6 md:pb-16 md:pt-10">
         {/* 스텝 제목 */}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -518,6 +518,55 @@ export default function UploadStep() {
             <span className="text-blue-600">변경</span>
           </button>
         </div>
+
+        {/* 상단 고정 액션 바 — 대량 썸네일 스크롤 중에도 이전 · 파일 추가 · 다음 단계가 항상 상단에 남는다 */}
+        <StickyActionBar testId="upload-sticky-bar" className="mt-3 md:mt-5">
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label="이전"
+              data-testid="upload-prev-button"
+              className="w-9 shrink-0 px-0"
+              onClick={() => navigate('/')}
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden />
+            </Button>
+            <p
+              data-testid="upload-summary"
+              className="min-w-0 flex-1 truncate text-[12px] font-semibold text-slate-600 md:text-[13px]"
+            >
+              {files.length === 0
+                ? isImageMode
+                  ? '이미지를 첨부해 주세요'
+                  : 'PDF를 첨부해 주세요'
+                : `${isImageMode ? '이미지' : '페이지'} ${files.length}장 첨부됨${selecting ? ` · ${selectedIds.length}개 선택됨` : ''}`}
+            </p>
+            {files.length > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                data-testid="upload-add-files"
+                loading={busy}
+                onClick={() => inputRef.current?.click()}
+                icon={<FolderOpen className="h-3.5 w-3.5" aria-hidden />}
+                className="shrink-0"
+              >
+                파일 추가
+              </Button>
+            )}
+            <Button
+              size="sm"
+              data-testid="upload-next-button"
+              disabled={files.length === 0}
+              onClick={goNext}
+              className="shrink-0"
+            >
+              다음 단계
+              <ArrowRight className="h-4 w-4" aria-hidden />
+            </Button>
+          </div>
+        </StickyActionBar>
 
         <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm shadow-slate-200/60 md:mt-6 md:p-7">
           {/* 드롭존: 파일이 없을 때는 큰 안내, 있을 때는 컴팩트한 추가 바 */}
@@ -746,7 +795,7 @@ export default function UploadStep() {
                         onPointerDown={(event) => handleTilePointerDown(event, file.id)}
                         onContextMenu={(event) => event.preventDefault()}
                         className={cn(
-                          'relative select-none touch-manipulation',
+                          'tile-cv relative select-none touch-manipulation',
                           isDragSource && 'opacity-40',
                         )}
                       >
@@ -765,6 +814,8 @@ export default function UploadStep() {
                               <img
                                 src={file.previewUrl}
                                 alt={fileLabel(file)}
+                                loading="lazy"
+                                decoding="async"
                                 draggable={false}
                                 className={cn(
                                   'absolute inset-0 h-full w-full',
@@ -867,21 +918,6 @@ export default function UploadStep() {
             </div>
           )}
 
-          {/* 데스크톱 하단 버튼 */}
-          <div className="mt-6 hidden items-center justify-between border-t border-slate-100 pt-5 md:flex">
-            <Button variant="ghost" size="lg" onClick={() => navigate('/')} icon={<ArrowLeft className="h-4 w-4" aria-hidden />}>
-              이전
-            </Button>
-            <Button
-              size="lg"
-              disabled={files.length === 0}
-              onClick={goNext}
-              className="min-w-[152px]"
-            >
-              다음 단계
-              <ArrowRight className="h-4 w-4" aria-hidden />
-            </Button>
-          </div>
         </div>
       </div>
 
@@ -915,23 +951,6 @@ export default function UploadStep() {
           </span>
         </div>
       )}
-
-      {/* 모바일 하단 고정 CTA */}
-      <MobileActionBar>
-        <Button
-          variant="secondary"
-          size="lg"
-          aria-label="이전"
-          className="w-12 px-0"
-          onClick={() => navigate('/')}
-        >
-          <ArrowLeft className="h-5 w-5" aria-hidden />
-        </Button>
-        <Button size="lg" className="flex-1" disabled={files.length === 0} onClick={goNext}>
-          다음 단계
-          <ArrowRight className="h-4 w-4" aria-hidden />
-        </Button>
-      </MobileActionBar>
     </>
   );
 }

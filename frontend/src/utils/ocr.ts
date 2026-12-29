@@ -1,4 +1,5 @@
 import type { OcrLanguage, OcrPageResult } from '../store/usePdfWorkflowStore';
+import { TaskHttpError, type QueuedPostTask } from './taskQueue';
 
 export interface OcrLine {
   text: string;
@@ -20,7 +21,11 @@ const LANGUAGE_HINTS: Record<OcrLanguage, string[]> = {
   ja: ['ja'],
 };
 
-const VISION_ENDPOINT = 'https://vision.googleapis.com/v1/images:annotate';
+export const VISION_ENDPOINT = 'https://vision.googleapis.com/v1/images:annotate';
+/** 텍스트 인식 요청 1건의 제한 시간 (30초) */
+export const OCR_REQUEST_TIMEOUT_MS = 30_000;
+/** 동시에 처리할 최대 텍스트 인식 요청 수 (슬라이딩 윈도우) */
+export const OCR_MAX_CONCURRENCY = 5;
 
 interface VisionVertex {
   x?: number;
@@ -42,7 +47,7 @@ interface VisionResponse {
         }>;
       }>;
     };
-    error?: { message?: string };
+    error?: { code?: number; message?: string; status?: string };
   }>;
 }
 
@@ -76,44 +81,31 @@ function parseVisionResponse(response: VisionSingleResponse | undefined) {
   return { text, lines };
 }
 
-/**
- * 브라우저에서 Google Cloud Vision API 로 이미지를 직접 호출해 텍스트를 인식한다.
- * API 키와 파일 내용은 이 브라우저와 Google 사이에만 오간다(서버 경유 없음).
- */
-export async function recognizeImageBase64(
-  base64: string,
-  apiKey: string,
-  language: OcrLanguage,
-): Promise<{ text: string; lines: OcrLine[] }> {
-  const response = await fetch(`${VISION_ENDPOINT}?key=${encodeURIComponent(apiKey)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      requests: [
-        {
-          image: { content: base64 },
-          features: [{ type: 'DOCUMENT_TEXT_DETECTION' }],
-          imageContext: { languageHints: LANGUAGE_HINTS[language] },
-        },
-      ],
-    }),
+/** google.rpc.Code → HTTP 상태(비슷한 의미) 매핑. Vision 이 HTTP 200 안에 개별 이미지 오류를 담아 줄 때 사용한다. */
+const RPC_CODE_TO_HTTP: Record<number, number> = {
+  3: 400, // INVALID_ARGUMENT
+  4: 504, // DEADLINE_EXCEEDED
+  7: 403, // PERMISSION_DENIED
+  8: 429, // RESOURCE_EXHAUSTED
+  13: 500, // INTERNAL
+  14: 503, // UNAVAILABLE
+  16: 401, // UNAUTHENTICATED
+};
+
+function visionResponseError(response: VisionSingleResponse | undefined): TaskHttpError | null {
+  const error = response?.error;
+  if (!error || (!error.message && !error.status && error.code === undefined)) return null;
+  const message = error.message ?? 'Google Vision API가 이미지 인식에 실패했습니다.';
+  const httpStatus = typeof error.code === 'number' ? RPC_CODE_TO_HTTP[error.code] : undefined;
+  const head = [httpStatus !== undefined ? `HTTP ${httpStatus}` : 'HTTP 200', error.status]
+    .filter(Boolean)
+    .join(' · ');
+  return new TaskHttpError({
+    httpStatus,
+    apiStatus: error.status,
+    message,
+    rawMessage: `${head} — ${message}`,
   });
-
-  if (!response.ok) {
-    let message = `Google Vision API 요청에 실패했습니다. (HTTP ${response.status})`;
-    try {
-      const body = (await response.json()) as { error?: { message?: string } };
-      if (body.error?.message) message = body.error.message;
-    } catch {
-      // 응답 본문이 JSON 이 아니면 기본 메시지를 사용한다.
-    }
-    throw new Error(message);
-  }
-
-  const json = (await response.json()) as VisionResponse;
-  const first = json.responses?.[0];
-  if (first?.error?.message) throw new Error(first.error.message);
-  return parseVisionResponse(first);
 }
 
 async function blobToBase64(blob: Blob): Promise<string> {
@@ -128,35 +120,72 @@ async function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-export interface RunOcrOptions {
-  files: OcrInputFile[];
-  apiKey: string;
-  language: OcrLanguage;
-  onProgress?: (message: string) => void;
+/**
+ * 텍스트 인식 POST 요청 1건을 변수화한 태스크 객체.
+ * `key` = 파일 ID, `url` · `request`(fetch 설정) · `parseResponse` 를 그대로 TaskQueue 에 넣어
+ * 슬라이딩 윈도우로 실행하고, 재시도 시에는 이 객체를 그대로 다시 투입한다.
+ */
+export interface OcrQueuedTask extends QueuedPostTask<OcrPageResult> {
+  fileId: string;
+  fileName: string;
+  /** 1-based 표시 순서 */
+  order?: number;
 }
 
 /**
- * 첨부된 이미지 전체에 대해 텍스트 인식(OCR)을 실행한다. (이미지 1장 → 1건)
- * 텍스트 인식은 Image → PDF 모드의 선택 단계에서만 쓴다. PDF → Image 모드는 텍스트 인식 단계가 없다.
+ * 첨부 이미지 1장에 대한 텍스트 인식 POST 요청을 태스크 객체로 만든다.
+ * API 키는 이 브라우저와 Google 사이에만 오가며 서버 · 저장소에 남기지 않는다.
  */
-export async function runOcrOnFiles(options: RunOcrOptions): Promise<OcrPageResult[]> {
-  const { files, apiKey, language, onProgress } = options;
-  const results: OcrPageResult[] = [];
-
-  for (let i = 0; i < files.length; i += 1) {
-    const item = files[i];
-    onProgress?.(`이미지 ${i + 1}/${files.length} 인식 중…`);
-    const base64 = await blobToBase64(item.file);
-    const recognized = await recognizeImageBase64(base64, apiKey, language);
-    results.push({
-      fileId: item.id,
-      fileName: item.file.name,
-      pageIndex: 1,
-      text: recognized.text,
-      lines: recognized.lines,
-      width: item.width ?? 0,
-      height: item.height ?? 0,
-    });
+export async function createOcrTask(
+  item: OcrInputFile,
+  apiKey: string,
+  language: OcrLanguage,
+  signal?: AbortSignal,
+): Promise<OcrQueuedTask> {
+  if (signal?.aborted) {
+    throw new DOMException('텍스트 인식이 취소되었습니다.', 'AbortError');
   }
-  return results;
+  const base64 = await blobToBase64(item.file);
+  if (signal?.aborted) {
+    throw new DOMException('텍스트 인식이 취소되었습니다.', 'AbortError');
+  }
+
+  const request: Omit<RequestInit, 'signal'> = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      requests: [
+        {
+          image: { content: base64 },
+          features: [{ type: 'DOCUMENT_TEXT_DETECTION' }],
+          imageContext: { languageHints: LANGUAGE_HINTS[language] },
+        },
+      ],
+    }),
+  };
+
+  return {
+    key: item.id,
+    fileId: item.id,
+    fileName: item.file.name,
+    url: `${VISION_ENDPOINT}?key=${encodeURIComponent(apiKey)}`,
+    request,
+    timeoutMs: OCR_REQUEST_TIMEOUT_MS,
+    parseResponse: (json) => {
+      const data = json as VisionResponse;
+      const first = data.responses?.[0];
+      const responseError = visionResponseError(first);
+      if (responseError) throw responseError;
+      const recognized = parseVisionResponse(first);
+      return {
+        fileId: item.id,
+        fileName: item.file.name,
+        pageIndex: 1,
+        text: recognized.text,
+        lines: recognized.lines,
+        width: item.width ?? 0,
+        height: item.height ?? 0,
+      };
+    },
+  };
 }

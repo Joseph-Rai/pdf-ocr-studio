@@ -48,7 +48,7 @@ export const ko = {
     download: '다운로드',
     restart: '새 작업 시작',
     skip: '건너뛰고 다음으로',
-    runOcr: '텍스트 인식 실행 후 다음으로',
+    runOcr: '텍스트 인식 실행',
     merge: 'PDF 합치기',
     convert: 'ZIP 내보내기',
   },

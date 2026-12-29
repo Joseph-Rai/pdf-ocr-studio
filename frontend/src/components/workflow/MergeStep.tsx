@@ -14,7 +14,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import Button from '../ui/Button';
-import MobileActionBar from '../ui/MobileActionBar';
+import StickyActionBar from './StickyActionBar';
 import SegmentedControl, { type SegmentedOption } from '../ui/SegmentedControl';
 import {
   usePdfWorkflowStore,
@@ -117,13 +117,15 @@ function PagePreviewTile({ file, index }: { file: WorkflowFile; index: number })
       data-kind={file.kind}
       data-page-number={file.pageNumber ?? ''}
       data-source-name={isPdfPage ? file.sourceFileName ?? file.file.name : ''}
-      className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm shadow-slate-200/50"
+      className="tile-cv overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm shadow-slate-200/50"
     >
       <div className="relative aspect-[3/4] bg-slate-100">
         {file.previewUrl ? (
           <img
             src={file.previewUrl}
             alt={isPdfPage ? `${file.sourceFileName ?? file.file.name} ${file.pageNumber ?? 1}페이지` : file.file.name}
+            loading="lazy"
+            decoding="async"
             className={cn(
               'absolute inset-0 h-full w-full',
               isPdfPage ? 'bg-white object-contain' : 'object-cover',
@@ -282,7 +284,7 @@ export default function MergeStep() {
 
   return (
     <>
-      <div className="mx-auto w-full max-w-6xl px-4 pb-28 pt-5 md:px-6 md:pb-12 md:pt-10">
+      <div className="mx-auto w-full max-w-6xl px-4 pb-16 pt-5 md:px-6 md:pb-16 md:pt-10">
         <div>
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
             <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">
@@ -313,6 +315,45 @@ export default function MergeStep() {
               : '현재 순서대로 페이지를 확인하고 출력 형식 · 해상도와 압축 파일명을 지정한 뒤 ZIP으로 내보냅니다.'}
           </p>
         </div>
+
+        {/* 상단 고정 액션 바 — 이전 · 결과 요약 · 내보내기 버튼이 스크롤 중에도 항상 상단에 남는다 */}
+        <StickyActionBar testId="merge-sticky-bar" className="mt-3 md:mt-5">
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label="이전"
+              data-testid="merge-prev-button"
+              className="w-9 shrink-0 px-0"
+              disabled={running}
+              onClick={() => navigate(isImageMode ? '/ocr' : '/upload')}
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden />
+            </Button>
+            <p className="min-w-0 flex-1 truncate text-[12px] font-semibold text-slate-600 md:text-[13px]">
+              {isImageMode
+                ? `${files.length}장 → PDF 1개`
+                : `${files.length}페이지 → 이미지 + ZIP`}
+              <span className="hidden text-slate-400 sm:inline"> · {outputName}</span>
+            </p>
+            <Button
+              size="sm"
+              data-testid="merge-export-button"
+              loading={running}
+              onClick={() => void (isImageMode ? handleBuildPdf() : handleConvertImages())}
+              icon={isImageMode ? <Layers className="h-3.5 w-3.5" aria-hidden /> : <ImageIcon className="h-3.5 w-3.5" aria-hidden />}
+              className="shrink-0"
+            >
+              {running
+                ? isImageMode
+                  ? 'PDF 만드는 중…'
+                  : 'ZIP 만드는 중…'
+                : isImageMode
+                  ? ko.actions.merge
+                  : ko.actions.convert}
+            </Button>
+          </div>
+        </StickyActionBar>
 
         <div className="mt-4 grid gap-4 md:mt-6 md:grid-cols-[minmax(0,1fr)_340px] md:gap-5">
           {/* 왼쪽: 최종 페이지 미리보기 (읽기 전용 · 현재 순서) */}
@@ -528,59 +569,10 @@ export default function MergeStep() {
                   </div>
                 )}
               </div>
-              <Button
-                size="lg"
-                block
-                className="mt-4"
-                loading={running}
-                onClick={() => void (isImageMode ? handleBuildPdf() : handleConvertImages())}
-                icon={isImageMode ? <Layers className="h-4 w-4" aria-hidden /> : <ImageIcon className="h-4 w-4" aria-hidden />}
-              >
-                {running
-                  ? isImageMode
-                    ? 'PDF 만드는 중…'
-                    : 'ZIP 만드는 중…'
-                  : isImageMode
-                    ? ko.actions.merge
-                    : ko.actions.convert}
-              </Button>
-              <Button
-                variant="ghost"
-                block
-                className="mt-2"
-                disabled={running}
-                onClick={() => navigate(isImageMode ? '/ocr' : '/upload')}
-                icon={<ArrowLeft className="h-4 w-4" aria-hidden />}
-              >
-                이전
-              </Button>
             </div>
           </aside>
         </div>
       </div>
-
-      {/* 모바일 하단 고정 CTA */}
-      <MobileActionBar>
-        <Button
-          variant="secondary"
-          size="lg"
-          aria-label="이전"
-          className="w-12 px-0"
-          disabled={running}
-          onClick={() => navigate(isImageMode ? '/ocr' : '/upload')}
-        >
-          <ArrowLeft className="h-5 w-5" aria-hidden />
-        </Button>
-        <Button
-          size="lg"
-          className="flex-1"
-          loading={running}
-          onClick={() => void (isImageMode ? handleBuildPdf() : handleConvertImages())}
-          icon={isImageMode ? <Layers className="h-4 w-4" aria-hidden /> : <ImageIcon className="h-4 w-4" aria-hidden />}
-        >
-          {running ? (isImageMode ? 'PDF 만드는 중…' : 'ZIP 만드는 중…') : isImageMode ? ko.actions.merge : ko.actions.convert}
-        </Button>
-      </MobileActionBar>
     </>
   );
 }
