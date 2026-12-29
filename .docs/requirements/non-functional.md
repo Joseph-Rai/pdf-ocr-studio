@@ -29,6 +29,10 @@
 | --- | --- | --- | --- | --- |
 | `NFR-012` | PDF 라이브러리 | `pdfjs-dist`(읽기 · 렌더링)와 `pdf-lib`(생성 · 편집) 2종으로 역할을 나눠 브라우저에서 로컬 처리한다. | 확정 | ADR-010 |
 | `NFR-013` | 한글 폰트 · 지연 로딩 | Searchable PDF의 한글 텍스트 레이어는 `@pdf-lib/fontkit` + `NotoSansKR` 서브셋 폰트로 임베딩하고, 3단계 시점에 `lazy import`로 지연 로딩해 초기 번들 크기를 늘리지 않는다. | 확정 | ADR-010 |
+| `NFR-029` | 기본 번들 영향 0KB · 선택적 지연 로딩 | 스캔 보정 · 곡면 펴기(`UVDoc` ~30MB) · 손가락 지우기 모델(ONNX), OpenCV.js, `onnxruntime-web` WASM은 정적 import하지 않고 사용자가 해당 옵션을 **명시적으로 활성화할 때만** 외부 CDN에서 동적 로딩한다. 30MB급 모델을 포함한 모든 모델 다운로드 중 `모델 준비 중… (NN% · XX / XX MB)` 진행률 바 + **취소 가능** UI를 표시하고(`ReadableStream` 스트리밍 카운트 기반), 첫 다운로드 후 **Cache API / IndexedDB**에 영구 캐싱해 재방문 시 즉시 실행한다. | 확정 | ADR-013 ~ ADR-015, FR-047 |
+| `NFR-030` | 온디바이스 ONNX 추론 · 메인 스레드 보호 | 스캔 보정 · 곡면 펴기 · 손가락 지우기 추론은 **Web Worker**에서 `onnxruntime-web`으로 실행하고 **WebGPU 우선 · WASM 폴백**으로 메인 스레드 · UI 멈춤을 막는다. 이미지 · 모델 처리에 서버 업로드는 없다(100% 브라우저 온디바이스, ADR-006 유지). | 확정 | ADR-013 ~ ADR-015 |
+| `NFR-031` | 외부 모델 · WASM은 CDN 전용 로드 · 무결성 검증 | 모든 ONNX 모델 · WASM(`@aiif/docscan` DocAligner 2.4MB, OpenCV.js, `UVDoc` ~30MB, LaMa ONNX 등)은 **앱 정적 번들 · 서버에 포함하지 않고 반드시 외부 CDN**(예: jsDelivr 버전 고정 URL, Hugging Face CDN 등)에서 직접 다운로드한다. **SHA-256 해시 무결성 검증**(또는 핀 고정 버전 URL)을 적용하고, 다운로드 실패 · 검증 실패 시 사용자 안내와 재시도를 제공하며, 로드한 자산은 캐시한다. | 확정 | ADR-013 ~ ADR-015, FR-047 |
+| `NFR-032` | 외부 모델 · 라이브러리 라이선스 준수 | 채택하는 모델 · 라이브러리(`@aiif/docscan` Apache-2.0, `PaddlePaddle/UVDoc_onnx` Apache-2.0 등)의 라이선스를 확인해 문서에 기록하고, 상용 앱의 상표 · 코드 · 디자인은 복제하지 않는다. | 확정 | ADR-013 ~ ADR-015, NFR-026 |
 
 ## 4. 문서 · 작업 규칙
 
