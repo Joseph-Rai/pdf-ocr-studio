@@ -7,6 +7,7 @@ import {
 } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   Brush,
   Check,
   Crop,
@@ -14,6 +15,7 @@ import {
   Hand,
   Info,
   Loader2,
+  RefreshCw,
   RotateCcw,
   ScanLine,
   SlidersHorizontal,
@@ -22,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import Button from '../ui/Button';
+import ModelProgressBar from './ModelProgressBar';
 import { cn } from '../../utils/cn';
 import {
   applyScanFilter,
@@ -35,6 +38,14 @@ import {
   type ScanFilterMode,
 } from '../../utils/docScan';
 import { detectEdgeSkinMask, inpaintMask } from '../../utils/fingerMask';
+import type { ModelProgress } from '../../utils/modelLoader';
+import {
+  dewarpWithUvdoc,
+  loadUvdocSession,
+  UVDOC_MODEL_SIZE_BYTES,
+  type UvdocDewarpResult,
+} from '../../utils/uvdoc';
+import type { InferenceSession } from 'onnxruntime-web/wasm';
 
 export interface EnhanceSource {
   /** new: 카메라 촬영 직후 새 페이지로 추가 / replace: 기존 타일 이미지 교체 */
@@ -56,6 +67,9 @@ interface ScanEnhanceModalProps {
 
 type Phase = 'loading' | 'ready' | 'error';
 type BrushMode = 'add' | 'erase';
+type UvdocOutcome =
+  | { ok: true; result: UvdocDewarpResult }
+  | { ok: false; error: unknown };
 
 const WORK_MAX_SIDE = 1600;
 
@@ -87,11 +101,13 @@ function Switch({
   onChange,
   testId,
   label,
+  disabled = false,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   testId: string;
   label: string;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -99,10 +115,15 @@ function Switch({
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       data-testid={testId}
-      onClick={() => onChange(!checked)}
+      data-disabled={disabled ? 'true' : 'false'}
+      onClick={() => {
+        if (!disabled) onChange(!checked);
+      }}
       className={cn(
         'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+        disabled && 'cursor-not-allowed opacity-50',
         checked ? 'bg-blue-600' : 'bg-slate-300',
       )}
     >
@@ -152,10 +173,15 @@ function stampMaskLine(
 /**
  * 스캔 보정 · 손가락 지우기 모달.
  *
+ * 파이프라인 순서: ① 원본 → ② 기하 보정 (UVDoc ON이면 UVDoc만 / OFF면 4점 원근 보정)
+ *   → ③ 손가락 지우기 (감지 · 브러시 · 인페인팅) → ④ 그림자 제거 · 스캔 필터
+ *
  * - 원근 보정 토글 + 4모서리 드래그 핸들(자동 감지된 모서리 미세 조정)
+ * - 곡면 펴기 (UVDoc · 30MB, 선택 · 기본 OFF): 켤 때만 CDN에서 지연 로딩(`ModelProgressBar` + 취소),
+ *   ON이면 4점 원근 보정 · 모서리 다시 맞추기는 자동 우회(원본 → UVDoc만)
  * - 그림자 제거 토글 + 필터(원본 / 컬러 / 그레이 / 흑백)
  * - 손가락 지우기: 테두리 피부톤 자동 감지(0KB) → 붉은 마스크 미리보기 → 브러시 추가/지우개 →
- *   선택 영역 지우기(인페인팅) → 원본 되돌리기
+ *   선택 영역 지우기(인페인팅, 컬러 기하 보정본 기준) → 원본 되돌리기
  * - 저장 시 새 페이지로 추가(카메라 촬영) 또는 기존 이미지 교체
  * - 모든 처리는 100% 브라우저 온디바이스(서버 업로드 없음)
  */
@@ -170,6 +196,15 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const [perspectiveOn, setPerspectiveOn] = useState(true);
   // false(기본): 보정된 결과만 깔끔하게 표시(핸들 숨김) · true: 원본 이미지 위에서 4모서리 다시 맞추기
   const [adjustingCorners, setAdjustingCorners] = useState(false);
+  // 곡면 펴기 (UVDoc · 30MB) — 기본 OFF(0KB 다운로드), 켤 때만 외부 CDN 에서 지연 로딩한다.
+  const [uvdocOn, setUvdocOn] = useState(false);
+  const [uvdocReady, setUvdocReady] = useState(false);
+  const [uvdocPreparing, setUvdocPreparing] = useState(false);
+  const [uvdocProgress, setUvdocProgress] = useState<ModelProgress | null>(null);
+  const [uvdocRunning, setUvdocRunning] = useState(false);
+  const [uvdocElapsedMs, setUvdocElapsedMs] = useState<number | null>(null);
+  const [uvdocInferMs, setUvdocInferMs] = useState<number | null>(null);
+  const [uvdocError, setUvdocError] = useState<string | null>(null);
   const [removeShadow, setRemoveShadow] = useState(true);
   const [filterMode, setFilterMode] = useState<ScanFilterMode>('color');
   const [maskPixelCount, setMaskPixelCount] = useState(0);
@@ -180,6 +215,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const [saving, setSaving] = useState(false);
 
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  /** 기하 보정 이미지 (UVDoc 또는 4점 원근/원본) — 손가락 지우기 결과는 이 캔버스에 반영된다 */
   const geomCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const currentCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const autoCornersRef = useRef<DocCorners>(insetCorners(0.08));
@@ -190,8 +226,17 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const cornerDragRef = useRef<{ key: keyof DocCorners; pointerId: number } | null>(null);
   const brushRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
   const cornerAdjustBackupRef = useRef<{ corners: DocCorners; perspectiveOn: boolean } | null>(null);
-  /** 마지막으로 파이프라인에 적용한 옵션 키 — 모서리 조정만 다녀온 경우 결과(손가락 지우기 포함)를 유지한다 */
-  const appliedKeyRef = useRef<string | null>(null);
+  /** 마지막으로 파이프라인에 적용한 기하 보정 키 — 모서리 조정만 다녀온 경우 결과(손가락 지우기 포함)를 유지한다 */
+  const appliedGeomKeyRef = useRef<string | null>(null);
+  /** 마지막으로 적용한 그림자 · 필터 키 — 필터만 바뀌면 기하 보정본(손가락 지우기 포함)에 다시 필터만 입힌다 */
+  const appliedFilterKeyRef = useRef<string | null>(null);
+  /** UVDoc 세션 · 진행 중 다운로드 · 결과 캐시 */
+  const uvdocSessionRef = useRef<InferenceSession | null>(null);
+  const uvdocAbortRef = useRef<AbortController | null>(null);
+  const uvdocResultRef = useRef<HTMLCanvasElement | null>(null);
+  const uvdocPendingRef = useRef<Promise<UvdocOutcome> | null>(null);
+  /** 소스 이미지가 바뀌면 증가 — 이전 소스의 비동기 UVDoc 결과가 새 소스에 반영되지 않게 한다 */
+  const sourceTokenRef = useRef(0);
 
   // 최신 값을 rAF · 핸들러에서 읽기 위한 ref 동기화
   const cornersRef = useRef(corners);
@@ -204,6 +249,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   brushModeRef.current = brushMode;
   const brushSizeRef = useRef(brushSize);
   brushSizeRef.current = brushSize;
+  const uvdocOnRef = useRef(uvdocOn);
+  uvdocOnRef.current = uvdocOn;
+  const uvdocReadyRef = useRef(uvdocReady);
+  uvdocReadyRef.current = uvdocReady;
   const inpaintedRef = useRef(false);
 
   const drawOverlayNow = useCallback(() => {
@@ -316,9 +365,24 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     currentCanvasRef.current = null;
     geomCanvasRef.current = null;
     inpaintedRef.current = false;
-    appliedKeyRef.current = null;
+    appliedGeomKeyRef.current = null;
+    appliedFilterKeyRef.current = null;
     cornerAdjustBackupRef.current = null;
     setAdjustingCorners(false);
+    // 새 소스에는 곡면 펴기 기본 OFF — 세션(모델) 캐시는 유지되어 다시 켜면 즉시 적용된다.
+    sourceTokenRef.current += 1;
+    uvdocAbortRef.current?.abort();
+    uvdocAbortRef.current = null;
+    uvdocResultRef.current = null;
+    uvdocPendingRef.current = null;
+    setUvdocOn(false);
+    setUvdocPreparing(false);
+    setUvdocProgress(null);
+    setUvdocRunning(false);
+    setUvdocElapsedMs(null);
+    setUvdocInferMs(null);
+    setUvdocError(null);
+    setUvdocReady(uvdocSessionRef.current !== null);
 
     const url = URL.createObjectURL(source.file);
     let urlReleased = false;
@@ -405,41 +469,117 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const cornersKey = CORNER_KEYS.map(
     (key) => `${corners[key].x.toFixed(5)},${corners[key].y.toFixed(5)}`,
   ).join('|');
-  const optionsKey = `${perspectiveOn ? 1 : 0}|${removeShadow ? 1 : 0}|${filterMode}|${cornersKey}`;
+  const uvdocActive = uvdocOn && uvdocReady;
+  // ② 기하 보정 키: UVDoc ON 이면 UVDoc만(4점 원근 보정은 자동 우회), OFF 면 기존 4점 원근/원본
+  const geomKey = uvdocActive ? 'uvdoc' : `${perspectiveOn ? 'p' : 'o'}|${cornersKey}`;
+  // ④ 그림자 제거 · 스캔 필터 키
+  const filterKey = `${removeShadow ? 1 : 0}|${filterMode}`;
 
-  // 옵션(모서리 · 원근 · 그림자 · 필터)이 바뀌면 60ms 디바운스로 파이프라인 재실행
+  // 옵션이 바뀌면 60ms 디바운스로 파이프라인 재실행
+  // ② 기하 보정 (UVDoc 또는 4점 원근) → ③ 손가락 지우기(적용 시) → ④ 그림자 제거 · 스캔 필터
   useEffect(() => {
     if (phase !== 'ready') return;
     // 모서리 조정 중에는 원본 + 핸들만 보여 주고 결과 파이프라인은 돌리지 않는다.
     if (adjustingCorners) return;
+    let cancelled = false;
     const timer = window.setTimeout(() => {
-      const src = sourceCanvasRef.current;
-      if (!src) return;
-      if (appliedKeyRef.current === optionsKey && currentCanvasRef.current) {
-        // 옵션 변경 없이 모서리 조정에서 돌아온 경우 — 기존 결과(손가락 지우기 포함)를 그대로 다시 표시
-        renderResultToPreview(currentCanvasRef.current);
-        return;
+      void runPipeline(() => cancelled);
+    }, 60);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // runPipeline 은 geomKey · filterKey 로 옵션을 나타낸다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, adjustingCorners, geomKey, filterKey, renderResultToPreview]);
+
+  async function runPipeline(isCancelled: () => boolean) {
+    const src = sourceCanvasRef.current;
+    if (!src) return;
+    const geomChanged = appliedGeomKeyRef.current !== geomKey;
+    const filterChanged = appliedFilterKeyRef.current !== filterKey;
+    if (!geomChanged && !filterChanged && currentCanvasRef.current) {
+      // 옵션 변경 없이 모서리 조정에서 돌아온 경우 — 기존 결과(손가락 지우기 포함)를 그대로 다시 표시
+      renderResultToPreview(currentCanvasRef.current);
+      return;
+    }
+
+    let base: HTMLCanvasElement;
+    if (geomChanged) {
+      if (geomKey === 'uvdoc') {
+        // ② UVDoc 곡면 펴기 — 원본에 직접 적용 (앞에 4점 원근 보정을 넣지 않는다!)
+        const session = uvdocSessionRef.current;
+        if (!session) return;
+        let canvas = uvdocResultRef.current;
+        if (!canvas) {
+          let pending = uvdocPendingRef.current;
+          if (!pending) {
+            setUvdocRunning(true);
+            const runToken = sourceTokenRef.current;
+            pending = dewarpWithUvdoc(src, session)
+              .then((result) => {
+                if (sourceTokenRef.current === runToken) {
+                  uvdocResultRef.current = result.canvas;
+                  setUvdocElapsedMs(Math.round(result.elapsedMs));
+                  setUvdocInferMs(Math.round(result.inferenceMs));
+                }
+                return { ok: true as const, result };
+              })
+              .catch((error: unknown) => ({ ok: false as const, error }))
+              .finally(() => {
+                uvdocPendingRef.current = null;
+                setUvdocRunning(false);
+              });
+            uvdocPendingRef.current = pending;
+          }
+          const outcome = await pending;
+          if (!outcome.ok) {
+            if (!isCancelled()) {
+              setUvdocError('곡면 펴기 처리 중 문제가 발생했습니다. 다시 시도해 주세요.');
+            }
+            return;
+          }
+          canvas = outcome.result.canvas;
+          if (!isCancelled()) {
+            setMessage(
+              `곡면 펴기 적용 완료 (UVDoc · WASM 추론 ${Math.round(outcome.result.inferenceMs)}ms · 전체 ${Math.round(outcome.result.elapsedMs)}ms). 이제 손가락 감지·제거 → 그림자 제거·스캔 필터 순서로 이어집니다.`,
+            );
+          }
+        }
+        if (isCancelled()) return;
+        base = canvas;
+      } else {
+        base = perspectiveOn
+          ? warpPerspective(src, corners, WORK_MAX_SIDE)
+          : cloneCanvas(src);
       }
-      appliedKeyRef.current = optionsKey;
-      const base = perspectiveOn
-        ? warpPerspective(src, corners, WORK_MAX_SIDE)
-        : cloneCanvas(src);
+      if (isCancelled()) return;
       geomCanvasRef.current = base;
-      const filtered = applyScanFilter(base, { mode: filterMode, removeShadow });
-      currentCanvasRef.current = filtered;
+      appliedGeomKeyRef.current = geomKey;
+      appliedFilterKeyRef.current = null;
       if (inpaintedRef.current) {
         inpaintedRef.current = false;
-        setMessage('보정 옵션이 바뀌어 손가락 지우기 결과가 초기화되었습니다.');
+        setMessage('기하 보정 옵션이 바뀌어 손가락 지우기 결과가 초기화되었습니다.');
       }
       maskRef.current = null;
       setHasMask(false);
       setMaskPixelCount(0);
-      renderResultToPreview(filtered);
-    }, 60);
-    return () => window.clearTimeout(timer);
-  }, [phase, adjustingCorners, optionsKey, perspectiveOn, corners, removeShadow, filterMode, renderResultToPreview]);
+    } else {
+      const geom = geomCanvasRef.current;
+      if (!geom) return;
+      base = geom;
+    }
+
+    // ④ 그림자 제거 · 스캔 필터 (손가락 지우기까지 반영된 컬러 기하 보정본에 적용)
+    const filtered = applyScanFilter(base, { mode: filterMode, removeShadow });
+    if (isCancelled()) return;
+    appliedFilterKeyRef.current = filterKey;
+    currentCanvasRef.current = filtered;
+    renderResultToPreview(filtered);
+  }
 
   const handleOpenCornerAdjust = () => {
+    if (uvdocOnRef.current) return;
     if (adjustingCornersRef.current) return;
     cornerAdjustBackupRef.current = {
       corners: cornersRef.current,
@@ -478,6 +618,102 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     drawOverlayNow();
   };
 
+  const stopUvdocDownload = () => {
+    const controller = uvdocAbortRef.current;
+    uvdocAbortRef.current = null;
+    controller?.abort();
+  };
+
+  /**
+   * 곡면 펴기 (UVDoc) 토글.
+   * - ON: 모델이 없으면 외부 CDN에서 지연 로딩(`ModelProgressBar` + 취소) → 준비되면 자동으로
+   *   UVDoc → 손가락 지우기 → 그림자 제거·스캔 필터를 다시 그린다.
+   * - OFF / 다운로드 취소: 토글 자동 OFF, 기존 보정 상태(원근 · 모서리 · 그림자 · 필터)는 그대로 유지.
+   */
+  const handleToggleUvdoc = (next: boolean) => {
+    if (!next) {
+      const wasPreparing = uvdocPreparing;
+      stopUvdocDownload();
+      uvdocOnRef.current = false;
+      setUvdocOn(false);
+      setUvdocPreparing(false);
+      setUvdocProgress(null);
+      setUvdocError(null);
+      setUvdocRunning(false);
+      setMessage(
+        wasPreparing
+          ? '곡면 펴기 모델 다운로드를 취소했습니다. 기존 보정 설정은 그대로 유지됩니다.'
+          : uvdocSessionRef.current
+            ? '곡면 펴기(UVDoc)를 껐습니다. 4점 원근 보정으로 돌아가며 기존 설정은 그대로 유지됩니다.'
+            : '곡면 펴기(UVDoc)를 껐습니다. 기존 보정 설정은 그대로 유지됩니다.',
+      );
+      return;
+    }
+
+    setUvdocError(null);
+    uvdocOnRef.current = true;
+    setUvdocOn(true);
+    if (uvdocReadyRef.current && uvdocSessionRef.current) {
+      setMessage('곡면 펴기(UVDoc)를 켰습니다. 4점 원근 보정은 자동으로 건너뜁니다.');
+      return;
+    }
+    if (uvdocPreparing) return;
+
+    const controller = new AbortController();
+    uvdocAbortRef.current = controller;
+    setUvdocPreparing(true);
+    setUvdocProgress({
+      percent: 0,
+      loadedBytes: 0,
+      totalBytes: UVDOC_MODEL_SIZE_BYTES,
+      phase: 'downloading',
+    });
+    setMessage(
+      '곡면 펴기 모델을 준비하는 중… (첫 1회만 외부 CDN에서 31.7MB를 받아 브라우저에 저장합니다)',
+    );
+    void (async () => {
+      try {
+        const loaded = await loadUvdocSession({
+          signal: controller.signal,
+          onProgress: (progress) => {
+            if (uvdocAbortRef.current === controller) setUvdocProgress(progress);
+          },
+        });
+        if (controller.signal.aborted) return;
+        uvdocSessionRef.current = loaded;
+        uvdocReadyRef.current = true;
+        setUvdocReady(true);
+        setUvdocPreparing(false);
+        setUvdocProgress(null);
+        if (uvdocOnRef.current) {
+          setMessage('모델 준비 완료. 곡면 펴기를 자동으로 적용합니다…');
+        }
+      } catch (error) {
+        if (controller.signal.aborted || (error as { name?: string } | null)?.name === 'AbortError') {
+          if (uvdocAbortRef.current === controller) {
+            uvdocAbortRef.current = null;
+            uvdocOnRef.current = false;
+            setUvdocOn(false);
+            setUvdocPreparing(false);
+            setUvdocProgress(null);
+            setMessage(
+              '곡면 펴기 모델 다운로드를 취소했습니다. 기존 보정 설정은 그대로 유지됩니다.',
+            );
+          }
+          return;
+        }
+        if (uvdocAbortRef.current !== controller) return;
+        uvdocAbortRef.current = null;
+        setUvdocPreparing(false);
+        setUvdocProgress(null);
+        setUvdocError(
+          '곡면 펴기 모델을 준비하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+        );
+        setMessage('곡면 펴기 모델을 준비하지 못했습니다. 기존 보정 설정은 그대로 유지됩니다.');
+      }
+    })();
+  };
+
   const handleClose = useCallback(() => {
     onClose();
   }, [onClose]);
@@ -497,6 +733,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         window.cancelAnimationFrame(overlayRafRef.current);
         overlayRafRef.current = null;
       }
+      uvdocAbortRef.current?.abort();
+      uvdocAbortRef.current = null;
     };
   }, [handleClose]);
 
@@ -653,27 +891,39 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   };
 
   const handleApplyInpaint = () => {
-    const current = currentCanvasRef.current;
+    // ③ 손가락 지우기 — 컬러 기하 보정본(④ 그림자 제거 · 스캔 필터 전)에 인페인팅한 뒤
+    // ④ 그림자 제거 · 스캔 필터를 다시 입힌다.
+    const geom = geomCanvasRef.current;
     const mask = maskRef.current;
-    if (!current || !mask) return;
-    const cleaned = inpaintMask(current, mask);
-    currentCanvasRef.current = cleaned;
+    if (!geom || !mask) return;
+    const cleaned = inpaintMask(geom, mask);
+    geomCanvasRef.current = cleaned;
     inpaintedRef.current = true;
     maskRef.current = null;
     setHasMask(false);
     setMaskPixelCount(0);
-    renderResultToPreview(cleaned);
+    const filtered = applyScanFilter(cleaned, { mode: filterMode, removeShadow });
+    currentCanvasRef.current = filtered;
+    renderResultToPreview(filtered);
     setMessage('손가락 영역을 종이 배경으로 지웠습니다. 결과를 확인한 뒤 보정 결과 저장을 눌러 주세요.');
   };
 
   const handleResetOriginal = () => {
     const src = sourceCanvasRef.current;
     if (!src) return;
+    stopUvdocDownload();
+    uvdocOnRef.current = false;
+    setUvdocOn(false);
+    setUvdocPreparing(false);
+    setUvdocProgress(null);
+    setUvdocError(null);
+    setUvdocRunning(false);
     maskRef.current = null;
     setHasMask(false);
     setMaskPixelCount(0);
     inpaintedRef.current = false;
-    appliedKeyRef.current = null;
+    appliedGeomKeyRef.current = null;
+    appliedFilterKeyRef.current = null;
     cornerAdjustBackupRef.current = null;
     adjustingCornersRef.current = false;
     setAdjustingCorners(false);
@@ -775,6 +1025,11 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                     data-detected={detection?.detected ? 'true' : 'false'}
                     data-confidence={detection ? detection.confidence.toFixed(3) : '0'}
                     data-adjusting-corners={adjustingCorners ? 'true' : 'false'}
+                    data-uvdoc-on={uvdocOn ? 'true' : 'false'}
+                    data-uvdoc-ready={uvdocReady ? 'true' : 'false'}
+                    data-uvdoc-running={uvdocRunning ? 'true' : 'false'}
+                    data-uvdoc-elapsed-ms={uvdocElapsedMs !== null ? String(uvdocElapsedMs) : ''}
+                    data-uvdoc-infer-ms={uvdocInferMs !== null ? String(uvdocInferMs) : ''}
                     className="relative mx-auto w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-inner"
                     style={{
                       aspectRatio:
@@ -809,6 +1064,15 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                         모서리 조정 중 · 원본 이미지
                       </span>
                     )}
+                    {uvdocRunning && !adjustingCorners && (
+                      <span
+                        data-testid="uvdoc-running-badge"
+                        className="pointer-events-none absolute left-2 top-2 z-20 inline-flex items-center gap-1.5 rounded-full bg-indigo-600/90 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm"
+                      >
+                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+                        곡면 펴는 중… (브라우저 WASM)
+                      </span>
+                    )}
                     {adjustingCorners &&
                       CORNER_KEYS.map((key) => (
                         <button
@@ -835,7 +1099,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                       {previewSize.width}×{previewSize.height}px ·{' '}
                       {adjustingCorners
                         ? '원본 이미지 · 모서리 조정'
-                        : `${FILTER_LABEL[filterMode]}${removeShadow ? ' · 그림자 제거' : ''}${perspectiveOn ? ' · 원근 보정' : ''}`}
+                        : `${FILTER_LABEL[filterMode]}${removeShadow ? ' · 그림자 제거' : ''}${uvdocActive ? ' · 곡면 펴기 (UVDoc)' : perspectiveOn ? ' · 원근 보정' : ''}`}
                     </span>
                     <span className="inline-flex items-center gap-1 break-keep text-right">
                       <Info className="h-3 w-3 shrink-0" aria-hidden />
@@ -848,7 +1112,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
 
                 {/* 컨트롤 */}
                 <div className="flex min-w-0 flex-col gap-3">
-                  <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+                  <section
+                    data-testid="perspective-section"
+                    className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="flex items-center gap-1.5 text-[13px] font-bold text-slate-800">
                         <ScanLine className="h-4 w-4 text-blue-600" aria-hidden />
@@ -862,6 +1129,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                         onChange={setPerspectiveOn}
                         testId="toggle-perspective"
                         label="원근 보정"
+                        disabled={uvdocOn}
                       />
                     </div>
                     <div className="mt-2 flex items-center justify-between gap-2">
@@ -875,7 +1143,15 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                         4점 원근 변환
                       </span>
                     </div>
-                    {adjustingCorners ? (
+                    {uvdocOn ? (
+                      <p
+                        data-testid="uvdoc-bypass-notice"
+                        className="mt-2.5 break-keep rounded-lg bg-indigo-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-indigo-700 ring-1 ring-indigo-200"
+                      >
+                        UVDoc 사용 중 — 자동 크롭·원근 포함. 4점 원근 보정과 모서리 다시 맞추기는 자동으로
+                        건너뜁니다.
+                      </p>
+                    ) : adjustingCorners ? (
                       <div className="mt-2.5 space-y-2">
                         <p className="break-keep rounded-lg bg-blue-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-blue-700 ring-1 ring-blue-200">
                           원본 이미지 위의 파란 핸들 4개를 문서 모서리에 맞춘 뒤 적용하세요. 취소하면
@@ -924,7 +1200,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                         </p>
                       </div>
                     )}
-                    {!adjustingCorners && detection && !detection.detected && (
+                    {!uvdocOn && !adjustingCorners && detection && !detection.detected && (
                       <p
                         data-testid="detect-hint"
                         className="mt-1.5 break-keep rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-amber-700 ring-1 ring-amber-200"
@@ -932,6 +1208,98 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                         문서 모서리를 자동으로 찾지 못했습니다. 모서리 다시 맞추기를 눌러 파란 핸들
                         4개를 문서 영역에 맞춰 주세요.
                       </p>
+                    )}
+                  </section>
+
+                  <section
+                    data-testid="uvdoc-section"
+                    className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="flex flex-wrap items-center gap-1.5 text-[13px] font-bold text-slate-800">
+                        <BookOpen className="h-4 w-4 text-indigo-600" aria-hidden />
+                        곡면 펴기
+                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 ring-1 ring-indigo-200">
+                          UVDoc · 30MB
+                        </span>
+                      </h3>
+                      <Switch
+                        checked={uvdocOn}
+                        onChange={handleToggleUvdoc}
+                        testId="toggle-uvdoc"
+                        label="곡면 펴기 (UVDoc)"
+                      />
+                    </div>
+                    <p className="mt-2 break-keep text-[11.5px] leading-relaxed text-slate-500">
+                      책처럼 휘어진 글줄과 페이지 영역을 한 번에 폅니다. 첫 1회만 외부 CDN에서 31.7MB
+                      모델을 받아 브라우저에 저장합니다.
+                    </p>
+
+                    {uvdocPreparing && uvdocProgress && (
+                      <div className="mt-2.5 space-y-1.5">
+                        <ModelProgressBar
+                          percent={uvdocProgress.percent}
+                          loadedBytes={uvdocProgress.loadedBytes}
+                          totalBytes={uvdocProgress.totalBytes || UVDOC_MODEL_SIZE_BYTES}
+                          phase={uvdocProgress.phase}
+                          onCancel={() => handleToggleUvdoc(false)}
+                        />
+                        <p className="break-keep text-[11px] leading-snug text-slate-500">
+                          모델 준비가 끝나면{' '}
+                          <strong className="font-semibold text-slate-600">
+                            UVDoc → 손가락 지우기 → 그림자 제거·스캔 필터
+                          </strong>{' '}
+                          순서로 자동 적용됩니다. 취소하면 기존 보정 상태가 그대로 유지됩니다.
+                        </p>
+                      </div>
+                    )}
+
+                    {uvdocError && (
+                      <div
+                        data-testid="uvdoc-error"
+                        role="alert"
+                        className="mt-2.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-[11.5px] leading-relaxed text-red-700"
+                      >
+                        <p className="flex items-start gap-1.5 break-keep font-medium">
+                          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                          <span>{uvdocError}</span>
+                        </p>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <Button
+                            variant="soft"
+                            size="sm"
+                            data-testid="uvdoc-retry"
+                            onClick={() => handleToggleUvdoc(true)}
+                            icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
+                          >
+                            다시 시도
+                          </Button>
+                          <span className="break-keep text-[11px] text-red-600/80">
+                            토글을 끄면 기존 보정 설정으로 그대로 돌아갑니다.
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {uvdocActive ? (
+                      <p
+                        data-testid="uvdoc-status"
+                        className="mt-2.5 break-keep rounded-lg bg-indigo-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-indigo-700 ring-1 ring-indigo-200"
+                      >
+                        {uvdocRunning
+                          ? '곡면 펴는 중… (브라우저 WASM 추론 · 자동 크롭·원근 포함)'
+                          : uvdocInferMs !== null
+                            ? `곡면 펴기 적용 완료 · WASM 추론 ${uvdocInferMs}ms · 전체 ${uvdocElapsedMs}ms (자동 크롭·원근 포함)`
+                            : 'UVDoc 사용 중 — 자동 크롭·원근 포함'}
+                      </p>
+                    ) : (
+                      !uvdocPreparing &&
+                      !uvdocError &&
+                      uvdocReady && (
+                        <p data-testid="uvdoc-status" className="mt-2 text-[11px] text-slate-500">
+                          모델 준비 완료 · 다시 켜면 즉시 적용됩니다.
+                        </p>
+                      )
                     )}
                   </section>
 
