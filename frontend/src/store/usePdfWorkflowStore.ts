@@ -108,6 +108,8 @@ export interface WorkflowActions {
     onProgress?: (done: number, total: number) => void,
   ) => Promise<{ added: number; errors: string[] }>;
   removeFile: (id: string) => void;
+  /** 기존 항목(같은 순서 · id 유지)을 보정한 새 이미지 파일로 교체한다. */
+  replaceFile: (id: string, file: File) => Promise<boolean>;
   moveFilesTo: (ids: string[], targetId: string | null, before: boolean) => void;
   clearFiles: () => void;
   setApiKey: (value: string) => void;
@@ -183,6 +185,31 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
     const target = get().files.find((file) => file.id === id);
     if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
     set((state) => ({ files: state.files.filter((file) => file.id !== id) }));
+  },
+
+  replaceFile: async (id, file) => {
+    const mode = get().mode;
+    if (!mode) return false;
+    const target = get().files.find((item) => item.id === id);
+    if (!target) return false;
+    const { ready } = await prepareFiles([file], mode);
+    const replacement = ready[0];
+    if (!replacement) return false;
+    // 여전히 같은 위치에 항목이 있는지 다시 확인한다.
+    const stillThere = get().files.some((item) => item.id === id);
+    if (!stillThere) {
+      if (replacement.previewUrl) URL.revokeObjectURL(replacement.previewUrl);
+      return false;
+    }
+    set((state) => {
+      const index = state.files.findIndex((item) => item.id === id);
+      if (index < 0) return state;
+      const next = [...state.files];
+      next[index] = { ...replacement, id: target.id, kind: target.kind };
+      return { files: next };
+    });
+    if (target.previewUrl) URL.revokeObjectURL(target.previewUrl);
+    return true;
   },
 
   moveFilesTo: (ids, targetId, before) => {

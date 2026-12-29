@@ -10,6 +10,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  Camera,
   Check,
   CheckSquare,
   ChevronLeft,
@@ -19,6 +20,7 @@ import {
   Images,
   Info,
   Loader2,
+  Sparkles,
   Trash2,
   UploadCloud,
   X,
@@ -26,6 +28,8 @@ import {
 import Button from '../ui/Button';
 import IconButton from '../ui/IconButton';
 import StickyActionBar from './StickyActionBar';
+import ScanCameraModal, { type CapturedScan } from './ScanCameraModal';
+import ScanEnhanceModal, { type EnhanceSource } from './ScanEnhanceModal';
 import { usePdfWorkflowStore, type WorkflowFile } from '../../store/usePdfWorkflowStore';
 import { ko } from '../../i18n/ko';
 import { cn } from '../../utils/cn';
@@ -163,11 +167,14 @@ const TOOL_BUTTON =
 
 export default function UploadStep() {
   const navigate = useNavigate();
-  const { mode, files, attachFiles, removeFile, moveFilesTo, clearFiles } = usePdfWorkflowStore();
+  const { mode, files, attachFiles, removeFile, replaceFile, moveFilesTo, clearFiles } =
+    usePdfWorkflowStore();
   const [dragActive, setDragActive] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [enhanceSource, setEnhanceSource] = useState<EnhanceSource | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [selecting, setSelecting] = useState(false);
@@ -490,6 +497,38 @@ export default function UploadStep() {
   // PDF → Image 는 텍스트 인식 단계 없이 변환 설정으로 바로 넘어간다.
   const goNext = () => navigate(mode === 'pdf-to-image' ? '/merge' : '/ocr');
 
+  // 카메라 촬영 → 촬영본을 바로 스캔 보정 모달로 넘긴다(저장 시 새 페이지로 추가).
+  const handleCameraCaptured = (capture: CapturedScan) => {
+    setCameraOpen(false);
+    setEnhanceSource({
+      mode: 'new',
+      file: capture.file,
+      initialCorners: capture.corners,
+      initialDetected: capture.cornersDetected,
+      initialConfidence: capture.confidence,
+    });
+  };
+
+  const handleCameraPickFile = () => {
+    setCameraOpen(false);
+    window.setTimeout(() => inputRef.current?.click(), 0);
+  };
+
+  const openEnhanceForTile = (file: WorkflowFile) => {
+    if (!isImageMode || file.kind !== 'image') return;
+    setEnhanceSource({ mode: 'replace', file: file.file, fileId: file.id });
+  };
+
+  const handleEnhanceSave = async (savedFile: File, source: EnhanceSource) => {
+    if (source.mode === 'replace' && source.fileId) {
+      await replaceFile(source.fileId, savedFile);
+    } else {
+      const { errors: nextErrors } = await attachFiles([savedFile]);
+      if (nextErrors.length > 0) setErrors(nextErrors);
+    }
+    setEnhanceSource(null);
+  };
+
   return (
     <>
       <div className="mx-auto w-full max-w-4xl px-4 pb-16 pt-5 md:px-6 md:pb-16 md:pt-10">
@@ -542,6 +581,21 @@ export default function UploadStep() {
                   : 'PDF를 첨부해 주세요'
                 : `${isImageMode ? '이미지' : '페이지'} ${files.length}장 첨부됨${selecting ? ` · ${selectedIds.length}개 선택됨` : ''}`}
             </p>
+            {isImageMode && (
+              <Button
+                variant="soft"
+                size="sm"
+                aria-label="카메라 스캔"
+                title="카메라 스캔"
+                data-testid="upload-camera-button"
+                onClick={() => setCameraOpen(true)}
+                icon={<Camera className="h-3.5 w-3.5" aria-hidden />}
+                className="shrink-0 px-2 sm:px-3"
+              >
+                <span className="hidden sm:inline">카메라 스캔</span>
+                <span className="sm:hidden">카메라</span>
+              </Button>
+            )}
             {files.length > 0 && (
               <Button
                 variant="secondary"
@@ -854,6 +908,22 @@ export default function UploadStep() {
                             >
                               <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />
                             </button>
+                            {/* 스캔 보정 (Image → PDF 이미지 타일 전용) */}
+                            {isImageMode && !isPdfPage && (
+                              <button
+                                type="button"
+                                aria-label={`${fileLabel(file)} 스캔 보정`}
+                                data-testid="tile-enhance"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  openEnhanceForTile(file);
+                                }}
+                                className="absolute bottom-1.5 left-1.5 inline-flex h-6 items-center gap-1 rounded-full border border-slate-200 bg-white/95 px-2 text-[10.5px] font-semibold text-blue-700 shadow-sm transition-colors hover:border-blue-300 hover:bg-blue-50"
+                              >
+                                <Sparkles className="h-3 w-3" aria-hidden />
+                                보정
+                              </button>
+                            )}
                             {/* 개별 삭제 */}
                             <button
                               type="button"
@@ -920,6 +990,24 @@ export default function UploadStep() {
 
         </div>
       </div>
+
+      {/* 실시간 가이드 카메라 모달 (Image → PDF 전용) */}
+      {cameraOpen && isImageMode && (
+        <ScanCameraModal
+          onClose={() => setCameraOpen(false)}
+          onCaptured={handleCameraCaptured}
+          onPickFile={handleCameraPickFile}
+        />
+      )}
+
+      {/* 스캔 보정 · 손가락 지우기 모달 */}
+      {enhanceSource && (
+        <ScanEnhanceModal
+          source={enhanceSource}
+          onClose={() => setEnhanceSource(null)}
+          onSave={handleEnhanceSave}
+        />
+      )}
 
       {/* 드래그 중 손가락을 따라다니는 스택 카드 프리뷰 */}
       {dragState && dragFiles.length > 0 && (
