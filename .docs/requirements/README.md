@@ -6,9 +6,9 @@
 
 | 문서 | 내용 |
 | --- | --- |
-| [functional.md](functional.md) | 기능 요구사항 (`FR-001` ~ `FR-043`) |
+| [functional.md](functional.md) | 기능 요구사항 (`FR-001` ~ `FR-044`) |
 | [non-functional.md](non-functional.md) | 비기능 · 아키텍처 · 운영 요구사항 (`NFR-001` ~ `NFR-028`) |
-| [.list.md](.list.md) | 요구사항 목록(인덱스) — AGENTS.md 3절의 `.docs/requirements/.list.md` 형식 예시 (`LOGGING-001` 샘플 1행) |
+| [.list.md](.list.md) | 요구사항 목록(인덱스) — AGENTS.md 3절의 `.docs/requirements/.list.md` 형식 (`WORKFLOW-001` · `LOGGING-001` 샘플) |
 | [sample.md](sample.md) | 요구사항 상세 명세 작성 샘플 — 실제 기능이 아니므로 요구사항 목록에 등록하지 않는다 |
 
 ## 상태 범례
@@ -35,8 +35,8 @@
 
 | 구분 | 개수 | ID |
 | --- | --- | --- |
-| 기능 요구사항 합계 | 43 | `FR-001` ~ `FR-043` |
-| ├ 확정 | 37 | — |
+| 기능 요구사항 합계 | 44 | `FR-001` ~ `FR-044` |
+| ├ 확정 | 38 | — |
 | ├ 보류 | 1 | `FR-004` |
 | ├ 후속 결정 | 4 | `FR-020`, `FR-039`, `FR-040`, `FR-041` |
 | └ 확인 필요 | 1 | `FR-042` |
@@ -66,4 +66,6 @@
 | --- | --- |
 | 2026-12-28 | 최초 작성 — 2026-12-28 대화(02:39 ~ 19:47)와 `.docs/architecture.md` · `.docs/spec/database/erd.md` 기준으로 요구사항 정리 |
 | 2026-12-28 | `PROCESSING_LOGS`를 **Google Drive 연동 활성(`DRIVE_SYNC_ENABLED = 'Y'`) 시에만 기록**으로 확정 반영 (`FR-032`, `FR-033`, `FR-035`) |
+| 2026-12-29 | `FR-044`(5단계 변환 워크플로 UI) · `WORKFLOW-001` 추가 — Tailwind CSS 웹 · 모바일 반응형 5단계 화면 |
+| 2026-12-29 | `FR-044` · `WORKFLOW-001` 보강 — 2단계 바둑판 그리드 · 길게 눌러 다중 선택 묶음 드래그 정렬, 4단계 내보내기 파일명 지정, 모바일 완료 화면 중복 버튼 제거 |
 | 2026-12-28 | `USER_PRESETS.DEFAULT_OCR_PROMPT` 제거 반영 (`FR-031`) |

@@ -391,16 +391,18 @@ pdf-ocr-studio/
     ├── vite.config.ts           # server.proxy: /api → http://localhost:8080, build.outDir → backend static
     ├── index.html
     └── src
-        ├── assets/              # 표준 폴더 (빈 폴더 · .gitkeep)
-        ├── components/          # 표준 폴더 (빈 폴더 · .gitkeep)
-        ├── hooks/               # queryKeys.ts, useAuth.ts, useSamples.ts (TanStack Query)
-        ├── i18n/                # 표준 폴더 (빈 폴더 · .gitkeep)
-        ├── routes/              # 표준 폴더 (빈 폴더 · .gitkeep)
-        ├── utils/               # 표준 폴더 (빈 폴더 · .gitkeep)
+        ├── assets/              # fonts/NotoSansKR-subset.ttf (OCR 텍스트 레이어용 한글 서브셋 폰트 · OCR 시 지연 로딩)
+        ├── components/          # ui/ (Button, IconButton, Logo, AppHeader, StepIndicator, SegmentedControl, MobileActionBar)
+        │                        # workflow/ (ModeStep, UploadStep, OcrStep, MergeStep, CompleteStep, PdfPreview)
+        ├── hooks/               # queryKeys.ts, useAuth.ts, useSamples.ts (TanStack Query 훅)
+        ├── i18n/                # ko.ts (스텝 메타데이터 · 공통 문구)
+        ├── store/               # usePdfWorkflowStore.ts (5단계 워크플로 전역 상태 — Zustand, 메모리 전용)
+        ├── routes/              # AppRoutes.tsx, WorkflowLayout.tsx (스텝 공통 레이아웃)
+        ├── utils/               # cn.ts, format.ts, download.ts, zip.ts, imageFiles.ts, pdfjs.ts, pdfToImages.ts, pdfEngine.ts, ocr.ts
         ├── api/                 # client.ts(axios + 인터셉터), auth.ts, samples.ts (스타터 · 현행 유지)
         ├── layouts/             # AuthLayout.tsx (인증 가드) (스타터 · 현행 유지)
         ├── pages/               # LoginPage.tsx, SamplePage.tsx (스타터 · 현행 유지)
-        ├── App.tsx              # React Router 라우팅
+        ├── App.tsx              # AppRoutes 렌더
         └── main.tsx             # QueryClientProvider + BrowserRouter
 ```
 
@@ -415,12 +417,13 @@ pdf-ocr-studio/
 
 | 폴더 | 역할 | 현재 상태 |
 | --- | --- | --- |
-| `assets/` | 이미지 · 아이콘 · 폰트(예: Searchable PDF용 `NotoSansKR` 서브셋) 등 빌드에 포함되는 정적 자원 | 빈 폴더 (`.gitkeep`) |
-| `components/` | 여러 화면에서 재사용하는 UI 컴포넌트. 기본 컴포넌트(버튼 · 모달 · 입력)와 도메인 조합 컴포넌트를 분리해 둔다 | 빈 폴더 (`.gitkeep`) |
-| `hooks/` | TanStack Query 훅 · 상태 관리 · 브라우저 API 래퍼 등 재사용 로직 | 사용 중 — `queryKeys.ts`, `useAuth.ts`, `useSamples.ts` |
-| `i18n/` | 다국어 메시지 리소스와 언어 설정. 화면 문자열은 키로 분리해 두고 언어 확장 시 여기에 연결한다 | 빈 폴더 (`.gitkeep`) |
-| `routes/` | 라우트 정의(경로 ↔ 화면 매핑, 인증 가드 라우트 구성). 현재 `App.tsx`에 있는 라우팅을 옮겨 온다 | 빈 폴더 (`.gitkeep`) |
-| `utils/` | 도메인과 무관한 순수 유틸 함수(형식 변환 · 파일 크기 · 다운로드 · 날짜 등) | 빈 폴더 (`.gitkeep`) |
+| `assets/` | 이미지 · 아이콘 · 폰트(예: Searchable PDF용 `NotoSansKR` 서브셋) 등 빌드에 포함되는 정적 자원 | 사용 중 — `fonts/NotoSansKR-subset.ttf` (한글 전체 음절 + 라틴 서브셋, 2.4MB, OCR 시에만 지연 로딩) |
+| `components/` | 여러 화면에서 재사용하는 UI 컴포넌트. 기본 컴포넌트(버튼 · 모달 · 입력)와 도메인 조합 컴포넌트를 분리해 둔다 | 사용 중 — `ui/` 기본 컴포넌트 7종, `workflow/` 5단계 스텝 컴포넌트 5종 + `PdfPreview` |
+| `hooks/` | TanStack Query 훅 · 브라우저 API 래퍼 등 재사용 로직 | 사용 중 — `queryKeys.ts`, `useAuth.ts`, `useSamples.ts` |
+| `i18n/` | 다국어 메시지 리소스와 언어 설정. 화면 문자열은 키로 분리해 두고 언어 확장 시 여기에 연결한다 | 사용 중 — `ko.ts` (스텝 메타데이터 · 공통 액션 문구 · 경로→스텝 매핑) |
+| `store/` | 여러 페이지(라우트)에 걸친 전역 클라이언트 상태 관리 — Zustand store | 사용 중 — `usePdfWorkflowStore.ts` (5단계 PDF 변환 · OCR 워크플로 상태 · 액션, persist 미사용 · 메모리 전용) |
+| `routes/` | 라우트 정의(경로 ↔ 화면 매핑, 인증 가드 라우트 구성). 현재 `App.tsx`에 있는 라우팅을 옮겨 온다 | 사용 중 — `AppRoutes.tsx`, `WorkflowLayout.tsx` (스텝 공통 레이아웃) |
+| `utils/` | 도메인과 무관한 순수 유틸 함수(형식 변환 · 파일 크기 · 다운로드 · 날짜 등) | 사용 중 — `cn.ts`, `format.ts`, `download.ts`, `zip.ts`, `imageFiles.ts`, `pdfjs.ts`, `pdfToImages.ts`, `pdfEngine.ts`, `ocr.ts` |
 
 **스타터에서 이어받은 폴더 (현행 유지 · 전환 전)**
 
@@ -429,6 +432,17 @@ pdf-ocr-studio/
 | `api/` | Axios 인스턴스(`client.ts`, 요청/응답 인터셉터)와 서버 API 호출 함수(`auth.ts`, `samples.ts`) | 현행 유지 — 호출부를 새 구조로 옮길 때 단계적 이관 |
 | `layouts/` | 인증 가드 등 공통 레이아웃(`AuthLayout.tsx`) | 현행 유지 |
 | `pages/` | 라우트 단위 화면(`LoginPage.tsx`, `SamplePage.tsx`) | 현행 유지 |
+
+**5단계 PDF 변환 · OCR 워크플로 UI (2026-12-29 추가, `FR-044` · `WORKFLOW-001`)**
+
+- **라우트**: `/`(작업 선택, 무로그인 진입) → `/upload` → `/ocr` → `/merge` → `/complete`. 다섯 라우트 모두 `WorkflowLayout`(레퍼런스 레이아웃 라우트) 아래에 두어, 스텝을 옮겨 다녀도 전역 상태(작업 유형 · 첨부 파일 · OCR 설정 · 변환 옵션 · 결과)가 유지된다. 파일과 API 키는 브라우저 메모리에만 두고 저장소 · 서버에 남기지 않는다.
+- **상태 관리 (Zustand)**: 여러 페이지에 걸친 워크플로 상태는 `src/store/usePdfWorkflowStore.ts` 의 Zustand store(`usePdfWorkflowStore`)가 보관한다. 이전의 React Context(`WorkflowProvider` + `useReducer`)는 Zustand 로 전환해 제거했고, `WorkflowLayout` 은 Provider 래퍼 없이 `Outlet` 만 렌더한다. 상태(`mode` · `files` · `ocrEnabled` · `ocrApiKey` · `ocrLanguage` · `ocrPages` · `pdfOptions` · `imageOptions` · `result`)와 액션(`setMode` · `attachFiles` · `removeFile` · `moveFile` · `moveFilesTo` · `clearFiles` · `setApiKey` · `setOcrLanguage` · `applyOcr` · `skipOcr` · `setPdfOptions` · `setImageOptions` · `setResult` · `reset`)을 한 store 에 둔다. 첨부 파일 미리보기와 생성 결과 이미지의 ObjectURL 은 파일 삭제 · 전체 비우기 · `setResult` · `reset` · 작업 유형 변경 시 `URL.revokeObjectURL` 로 해제한다. **`persist` 미들웨어는 사용하지 않는다** — OCR API 키(`ocrApiKey`)와 파일은 브라우저 저장소(`localStorage` · `sessionStorage`)에 남기지 않는 메모리 전용이다.
+- **스타터 경로 유지**: `/login`, `/samples`(`AuthLayout` 보호)는 그대로 둔다. 스타터 화면 스타일은 Tailwind preflight 와 충돌하지 않도록 `index.css` 에서 `.legacy-scope` 아래로 스코프를 좁혔다.
+- **스타일**: Tailwind CSS v4 (`@tailwindcss/vite` 플러그인 + `index.css` 의 `@import "tailwindcss"`, CSS-first 설정) · `lucide-react` 아이콘. 데스크톱은 중앙 카드 + 상단 스텝 바, 모바일(`md` 미만)은 컴팩트 헤더 · 세그먼트 진행 바 · 하단 고정 CTA 바(`MobileActionBar`)를 사용한다.
+- **2단계 파일 첨부(이미지 모드)**: 반응형 바둑판 그리드(`grid-cols-2` → `sm:grid-cols-3` → `md:grid-cols-4`) 타일(순서 배지 · 선택 체크 · 개별 삭제 · 파일명/용량)로 표시한다. 순서 변경은 Pointer Events 기반으로, 모바일은 길게 눌러(380ms) 선택 모드 진입 → 탭으로 다중 선택 → 선택 카드 다시 길게 눌러(320ms) 묶음 드래그(플로팅 스택 프리뷰 · 삽입선 · 대상 강조) → 드롭 시 상대 순서를 유지한 채 이동한다. 데스크톱은 마우스 드래그와 체크 · Shift/Ctrl 클릭 묶음 드래그, 선택 툴바(`N개 선택됨` · 전체 선택 · 앞/뒤 이동 · 선택 삭제 · 완료)를 제공한다. 상태는 `usePdfWorkflowStore` 의 `moveFilesTo`(ids · targetId · before) 액션으로 반영하고, `PDF → Image` 모드는 PDF 목록 카드(순서 화살표 · 삭제)를 유지한다.
+- **4단계 변환 설정 · 내보내기 파일명**: 페이지 순서 조작은 2단계로 일원화하고, 최종 페이지 미리보기 요약(`순서 바꾸기` → `/upload`) · 출력 옵션 · 내보내기 파일명 입력란을 둔다. 파일명은 `utils/format.ts` 의 `sanitizeFileNamePart` · `finalizeFileNamePart` 로 금지 문자(`\ / : * ? " < > |`) · 제어 문자를 제거하고 빈 값이면 기본값(`PDF_OCR_Studio_YYYYMMDD-HHmmss` · `{원본명}_images`)으로 폴백하며 확장자(`.pdf` / `.zip`)는 고정 표시한다. 입력한 이름은 `WorkflowResult.fileName` 으로 전달되어 `CompleteStep` 다운로드 파일명에 그대로 쓰이고, 파일은 브라우저 기본 다운로드 경로에 저장된다.
+- **실제 처리(브라우저 로컬)**: Image → PDF 는 `pdf-lib` 로 페이지 크기(A4 · Letter · 원본 비율) · 방향 · 여백을 적용해 병합(`utils/pdfEngine.ts`, OCR 시 `@pdf-lib/fontkit` + 서브셋 폰트로 투명 텍스트 레이어). PDF → Image 는 `pdfjs-dist` 로 페이지를 캔버스에 렌더링(`utils/pdfToImages.ts`, 1x=1.5배 · 2x=3배)하고 무압축 ZIP 생성기(`utils/zip.ts`)로 묶는다. OCR 은 사용자 API 키로 브라우저에서 Google Cloud Vision `DOCUMENT_TEXT_DETECTION` 을 직접 호출(`utils/ocr.ts`)한다.
+- **완료 화면**: 생성된 PDF 는 `pdf.js` 로 다시 렌더링한 페이지 썸네일로 미리보기하고, 지정한 파일명으로 실제 Blob 다운로드 · `새 작업 시작` 을 제공한다. 데스크톱은 결과 카드 안, 모바일(`md` 미만)은 하단 고정 바에만 버튼을 표시해 중복을 없앴다.
 
 ### 2-2. 백엔드 표준 폴더 구조 (`backend/src/main/java/com/example/starter/`)
 
@@ -490,6 +504,11 @@ pdf-ocr-studio/
 | TanStack Query (`@tanstack/react-query`) | `^5.59.16` | 5.108.11 | lockfile 기준 5.x 최신 설치 |
 | Axios | `^1.7.7` | 1.23.0 | lockfile 기준 1.x 최신 설치 |
 | `@vitejs/plugin-react` | `^5.2.0` | 5.2.0 | |
+| Tailwind CSS / `@tailwindcss/vite` | `^4.3.5` / `^4.3.5` | 4.3.5 / 4.3.5 | Tailwind v4 CSS-first, `index.css` 의 `@import "tailwindcss"` |
+| `lucide-react` | `^1.96.0` | 1.96.0 | 아이콘 |
+| `zustand` | `^5.1.1` | 5.1.1 | 여러 라우트에 걸친 워크플로 전역 상태 (`src/store/usePdfWorkflowStore.ts`, persist 미사용 · 메모리 전용) |
+| `pdf-lib` / `@pdf-lib/fontkit` | `^1.17.1` / `^1.1.1` | 1.17.1 / 1.1.1 | Image → PDF 생성 · 한글 OCR 텍스트 레이어 |
+| `pdfjs-dist` | `^6.5.438` | 6.5.438 | PDF → Image · PDF 미리보기 (보안 패치된 v6로 설치) |
 | `@types/react` / `@types/react-dom` | `^19.3.4` / `^19.3.0` | 19.3.4 / 19.3.0 | |
 | Node.js (`engines`) | `^20.19.0 \|\| >=22.12.0` | — | Vite 7 요구사항 |
 
