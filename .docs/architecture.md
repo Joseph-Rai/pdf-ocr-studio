@@ -45,7 +45,7 @@
 | ADR-012 | CI/CD는 **GitHub Actions `ubuntu-24.04-arm` 네이티브 ARM64 러너 → GHCR(`ghcr.io/joseph-rai/pdf-ocr-studio`, `linux/arm64`) → SSH(`appleboy/ssh-action`) → `podman compose up -d`** | Public 저장소는 Actions · ARM 러너 · GHCR이 무료다. VM에서 직접 빌드하지 않고 네이티브 ARM 러너에서 이미지를 구워 내려받으므로 QEMU 에뮬레이션 없이 빠르고 VM 부하가 없다 | `main` push · `workflow_dispatch` 트리거. Secrets(`ORACLE_HOST` · `ORACLE_USER` · `ORACLE_SSH_KEY` · `ORACLE_PORT`) 등록 필요. 워크플로 · Dockerfile · compose 파일은 아직 미생성(구현 시 추가) |
 | ADR-013 | **선택형 온디바이스 스캔 보정** — 문서 4모서리 자동 감지 → 원근 보정(기울기 펴기) → 배경 나눗셈 기반 **그림자 제거** → 컬러/그레이/흑백 필터. `@aiif/docscan`(Apache-2.0, DocAligner `lcnet100` 2.4MB + OpenCV.js ~9MB) + 경량 OpenCV.js(`chaxus/leaf` 참고, 압축 ~0.53MB · LAB L채널 조명 보정) | 사용자가 옵션을 **명시적으로 활성화할 때만** 모델 · WASM을 내려받아 **기본 번들 영향 0KB**. **모든 ONNX 모델 · WASM은 앱 정적 번들 · 서버에 포함하지 않고 외부 CDN(jsDelivr 버전 고정 URL · Hugging Face CDN 등)에서 직접 다운로드**하고 SHA-256 무결성 검증(또는 핀 고정 버전 URL) · 실패 시 안내/재시도. 다운로드 중 `모델 준비 중… (NN% · XX / XX MB)` 진행률 바 + 취소 UI(`ReadableStream` 스트리밍 카운트), Cache API / IndexedDB 영구 캐시 완료 후 즉시 실행. Web Worker + `onnxruntime-web`(WebGPU 우선 · WASM 폴백), 100% 브라우저 온디바이스(서버 업로드 없음) | 4점 평면 호모그래피 기준이라 곡면 펴기는 별도 모델로 보완한다(ADR-015, FR-049) |
 | ADR-014 | **손가락 지우기 — 2단계 파이프라인**: ① 자동 초안 마스크 — 1차 **테두리 피부톤 휴리스틱(0KB)**(바깥 10~15% 밴드 · 외곽 변에 닿은 연결 영역 · YCbCr+HSV + 종이 배경색 대비) + 보조/대체 **MediaPipe Hand Landmarker**(수 MB, CDN 지연 로딩) + 사용자 브러시 보정(추가/빼기) → ② 인페인팅(경량 `OpenCV.js inpaint()` / 고화질 지연 로딩 **LaMa ONNX** 수십 MB+) | 인페인팅 모델 혼자서는 손가락이 어디 있는지 모르므로 마스크 생성 단계가 반드시 선행되어야 하고, 가장자리 피부톤 휴리스틱은 모델 0KB로 대부분의 사진을 처리한다. 엄지 끝 · 손끝 그림자 · 모션 블러는 자동 감지가 놓칠 수 있어 브러시 보정이 필요하다 | 항상 초안 마스크 미리보기 → 브러시 보정 → 인페인팅 순서. 노란 조명 · 인물 사진 표지 오탐 가능. 모델은 외부 CDN 전용 + `모델 준비 중… (NN% · XX / XX MB)` + 취소(ADR-013 동일 원칙). 생성형 이미지 편집 API는 비용(1K 장당 $0.0336 · 1,000장 $33.6, Paid 전용)과 문서 숫자 · 한글 왜곡(환각) 위험으로 메인 엔진에서 제외(참고 ADR로만 기록). 구 `gemini-2.5-flash-image`는 2027-03-15 종료 예정이라 배제. 삼성 갤럭시 AI 객체 지우기/생성형 편집은 외부 공개 API가 없어 연동 불가 |
-| ADR-015 | **`UVDoc` 온디바이스 곡면 펴기**(선택) — `PaddlePaddle/UVDoc_onnx`(Apache-2.0, 약 **30MB** ONNX)를 `onnxruntime-web` + Web Worker로 100% 온디바이스 실행. 4점 평면 호모그래피와 달리 **페이지 3D 곡면을 예측해 휘어진 글줄 자체를 편다** | 4모서리 보정만으로는 해결되지 않는 책 곡면을 별도 유료 API 없이 브라우저에서 처리한다. CDN 전용 + SHA-256 + `모델 준비 중… (NN% · XX / XX MB)` + 취소(ADR-013 동일 원칙) | PC WASM 기준 장당 약 1초(저사양 모바일은 더 느림). **양면 펼친 책보다 한 페이지씩 촬영했을 때 결과 우수**, 심한 접힘은 부분 보정 수준. 표 · 서식 · 줄노트는 AI 없이 선 편차 기반 **`chaxus/leaf`**(~0.53MB gzipped OpenCV.js)가 30MB 다운로드 없이 더 정확할 수 있다 |
+| ADR-015 | **`UVDoc` 온디바이스 곡면 펴기**(선택) — `kittypdf/UVDoc-ONNX` `uvdoc-grid-v1.onnx`(Apache-2.0, **31,682,817 B** · SHA-256 `a3b1cbf9…56979ae6` 고정, `PaddlePaddle/UVDoc_onnx` 그리드 출력 파생)를 `onnxruntime-web` WASM으로 100% 온디바이스 실행. 4점 평면 호모그래피와 달리 **페이지 3D 곡면을 예측해 휘어진 글줄 자체를 편다**. 파이프라인은 **`원본 → UVDoc → 손가락 지우기 → 그림자 제거 · 스캔 필터`**(UVDoc ON이면 4점 원근 보정 · 모서리 다시 맞추기 자동 우회) | 4모서리 보정만으로는 해결되지 않는 책 곡면을 별도 유료 API 없이 브라우저에서 처리한다. CDN 전용 + SHA-256 + `모델 준비 중… (NN% · XX / XX MB)` + 취소(ADR-013 동일 원칙). 실측상 `4점 → UVDoc`은 과교정(−6.7px)·좌우 5% 잘림으로 금지 | 실측(2026-12-30, Chromium WASM): 추론 약 0.94~1.0초/장 · 전체 약 1.0~1.1초. 14줄 글줄 최대 y편차 13.98 → 10.36px, 처짐(sagitta) 12.3 → −1.9px. **양면 펼친 책보다 한 페이지씩 촬영했을 때 결과 우수**, 심한 접힘은 부분 보정 수준. 표 · 서식 · 줄노트는 AI 없이 선 편차 기반 **`chaxus/leaf`**(~0.53MB gzipped OpenCV.js)가 30MB 다운로드 없이 더 정확할 수 있다 |
 | ADR-016 | **실시간 문서 가이드 카메라 — 향후 확장**(1차 MVP 범위 밖) — `navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })` + `<video>` 위 투명 `<canvas>` 오버레이. Web Worker가 100~200ms마다 저해상도 프레임을 검출해 **반투명 문서 영역 네모 커버**를 표시하고, 셔터 촬영 시 **원본 고해상도 프레임**을 캡처해 원근 보정 + 그림자 제거 | 촬영 시점에 스캔 영역을 보여 주는 가이드는 `getUserMedia()` 실시간 프리뷰가 필수다. 검출은 ADR-013의 DocAligner · OpenCV.js를 재사용한다 | **HTTPS 필수**(`localhost` 제외) · 카메라 권한 허용 팝업. 1차 MVP는 첨부 이미지 후처리(FR-045 ~ FR-049)만 하며, 촬영 UI는 FR-050으로 향후 확장한다 |
 
 ### 1-1. ADR-001 · 무로그인 즉시 사용 + 선택형 로그인
@@ -409,18 +409,29 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 
 ### 1-15. ADR-015 · `UVDoc` 온디바이스 곡면 펴기 — 휘어진 글줄 보정(선택)
 
-**결론**: 4점 평면 호모그래피(ADR-013)로 펴지지 않는 **책 페이지 곡면(휘어진 글줄)**은 선택 옵션으로 **`UVDoc`** 모델을 온디바이스 실행해 보정한다(`FR-049`). 후보 모델은 **`PaddlePaddle/UVDoc_onnx`**(Apache-2.0, 약 **30MB** ONNX)이며, 브라우저 `onnxruntime-web` + Web Worker에서 100% 온디바이스로 실행한다. 4점 평면 호모그래피와 달리 **페이지의 3D 곡면을 예측해 휘어진 글줄 자체를 펴는** 기능이다.
+**결론**: 4점 평면 호모그래피(ADR-013)로 펴지지 않는 **책 페이지 곡면(휘어진 글줄)**은 선택 옵션으로 **`UVDoc`** 모델을 온디바이스 실행해 보정한다(`FR-049`). 모델은 **`kittypdf/UVDoc-ONNX` `uvdoc-grid-v1.onnx`**(Apache-2.0, **31,682,817 B**, SHA-256 `a3b1cbf9ca5216c39cd53cb63af8fbe91414e74d0f0adb1a6f1ba38f56979ae6`, `PaddlePaddle/UVDoc_onnx` 그리드 출력 파생 · 커밋 `42582ad9999324065899ab53787012784a5d4f26` 고정 URL)을 브라우저 `onnxruntime-web` WASM으로 100% 온디바이스 실행한다. 4점 평면 호모그래피와 달리 **페이지의 3D 곡면을 예측해 휘어진 글줄 자체를 펴는** 기능이다.
 
 **동작 원칙**
 
-- **선택 옵션**: 사용자가 `곡면 펴기` 옵션을 명시적으로 켤 때만 동작한다. 4모서리 원근 보정 뒤에 적용 → 그림자 제거 → 스캔 필터 순서로 이어진다.
-- **CDN 전용 · 지연 로딩**: `UVDoc` ONNX(~30MB)를 비롯한 모델은 앱 정적 번들 · 서버에 포함하지 않고 **외부 CDN**(jsDelivr 버전 고정 URL · Hugging Face CDN 등)에서 직접 다운로드한다. 버전 고정 URL 또는 SHA-256 무결성 검증, 실패 시 안내 / 재시도.
-- **진행 UI**: 30MB급 모델이므로 다운로드 중 **`모델 준비 중… (NN% · XX / XX MB)` 진행률 바 + 취소 가능** UI를 필수로 표시한다(`ReadableStream` 스트리밍 카운트 기반). 첫 다운로드 후 Cache API / IndexedDB에 영구 캐싱해 재방문 시 즉시 실행한다.
-- **Web Worker + `onnxruntime-web`**: WebGPU 우선 · WASM 폴백, 100% 브라우저 온디바이스(서버 업로드 없음).
+- **파이프라인 순서 (실측 검증)**: **`원본 → UVDoc → 손가락 지우기 → 그림자 제거 · 스캔 필터`**. UVDoc ON이면 4점 원근 보정 · 모서리 다시 맞추기는 자동 우회하고(UI에 "UVDoc 사용 중 — 자동 크롭·원근 포함" 안내), OFF이면 기존 4점 원근 보정 + 모서리 다시 맞추기가 그대로 동작한다. **`4점 원근 보정 → UVDoc` 순서는 금지** — 실측에서 처짐 −6.7px 과교정 + 좌우 약 5% 잘림이 확인됐다(원본에 직접 적용하면 페이지 자동 크롭 · 모서리 오차 ≤ 약 12px · 처짐 0 수준).
+- **입출력 규격**: 입력 `[1, 3, 712, 488]` float32 NCHW **BGR 0..1**(align_corners=true bilinear), 출력 `[1, 2, 45, 31]` 정규화 좌표 그리드(ch0=x, ch1=y, `[-1, 1]`, align_corners=true). 출력 캔버스는 원본 프레임이 아니라 **그리드가 매핑하는 페이지 bbox 크기**(업스케일 방지, 최대 변 1600px 캡)로 계산하고, 그리드를 align_corners=true bilinear 업샘플 후 원본 고해상도 이미지를 bilinear 리샘플링한다.
+- **선택 옵션 · 기본 OFF**: 사용자가 `곡면 펴기 (UVDoc · 30MB)` 옵션을 명시적으로 켤 때만 모델을 내려받는다(기본 0KB 다운로드).
+- **CDN 전용 · 지연 로딩**: 모델은 앱 정적 번들 · 서버에 포함하지 않고 **Hugging Face CDN(커밋 고정 URL)** 에서 `modelLoader.fetchModelWithProgress` 로 내려받아 **Cache API 영구 캐시 + `ReadableStream` 진행률 + SHA-256 무결성 검증 + `AbortSignal` 취소**를 적용한다. `onnxruntime-web` WASM 런타임은 동적 import로 지연 로딩하고 `.wasm` 은 **jsDelivr 버전 고정 CDN**(`ort.env.wasm.wasmPaths = https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/`, 정적 빌드에 미포함 · 단일 스레드 `numThreads = 1`)에서 받는다.
+- **진행 UI**: 다운로드 중 **`모델 준비 중… (NN% · XX / XX MB)` 진행률 바 + 취소** UI를 표시한다(`ModelProgressBar`). 취소 시 토글 자동 OFF · 기존 보정 상태 유지, 실패 시 안내 + 다시 시도 버튼.
+
+**실측 검증 (2026-12-30, Chromium + `onnxruntime-web` 1.31.1 WASM)**
+
+| 항목 | 실측치 |
+| --- | --- |
+| 모델 | `kittypdf/UVDoc-ONNX` `uvdoc-grid-v1.onnx` · 31,682,817 B · SHA-256 `a3b1cbf9…56979ae6` (Hugging Face CDN 200 · jsDelivr WASM 로드 성공) |
+| 추론 시간 | **WASM 추론 0.94~1.0초/장 · 전체(전처리+추론+리샘플) 1.0~1.1초** (실제 CDN 첫 로드 포함 wall 약 1.5초) · 캐시 세션 재적용 0.12초 |
+| 출력 크기 | 원본 1200×1600 → **979×1351** (그리드 페이지 bbox · Python 기준 결과와 동일 치수) |
+| 글줄 곡률 (14줄) | 원본 최대 y편차 13.98 / 처짐 12.3px → 기존 4점+그림자 14.5 / 12.5px → **UVDoc+그림자 제거(컬러) 10.36 / −1.9px** · 흑백 10.18 / −2.0px |
+| Python 기준 대비 | 브라우저 원시 UVDoc 출력 vs Python onnxruntime `uvdoc_from_original_native.png` 평균 절대차 0.92/255 (오프셋 0 · 59.6% 완전 동일) |
 
 **한계 및 권장**
 
-- **성능**: PC WASM 기준 장당 약 **1초**(저사양 모바일은 더 느림).
+- **성능**: PC WASM 기준 장당 약 **1초**(위 실측), 저사양 모바일은 더 느림.
 - **촬영 권장**: **양면 펼친 책보다 한 페이지씩 촬영했을 때 결과가 우수**하다. 심하게 접힌 부분은 **부분 보정 수준**에 그친다.
 - **경량 보완**: 표 · 서식 · 줄노트는 AI 모델 없이 선 편차 기반 **`chaxus/leaf`**(~0.53MB gzipped OpenCV.js)가 30MB 다운로드 없이 더 정확할 수 있다 — 선이 뚜렷한 문서를 위한 경량 대안으로 둔다.
 
