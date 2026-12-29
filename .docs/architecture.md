@@ -393,12 +393,12 @@ pdf-ocr-studio/
     └── src
         ├── assets/              # fonts/NotoSansKR-subset.ttf (OCR 텍스트 레이어용 한글 서브셋 폰트 · OCR 시 지연 로딩)
         ├── components/          # ui/ (Button, IconButton, Logo, AppHeader, StepIndicator, SegmentedControl, MobileActionBar)
-        │                        # workflow/ (ModeStep, UploadStep, OcrStep, MergeStep, CompleteStep, PdfPreview)
+        │                        # workflow/ (ModeStep, UploadStep, OcrStep, MergeStep, CompleteStep, PdfPreview, TextRecognitionSpinner)
         ├── hooks/               # queryKeys.ts, useAuth.ts, useSamples.ts (TanStack Query 훅)
         ├── i18n/                # ko.ts (스텝 메타데이터 · 공통 문구)
         ├── store/               # usePdfWorkflowStore.ts (PDF 변환 · 텍스트 인식 워크플로 전역 상태 — Image → PDF 5단계 · PDF → Image 4단계, Zustand, 메모리 전용)
         ├── routes/              # AppRoutes.tsx, WorkflowLayout.tsx (스텝 공통 레이아웃)
-        ├── utils/               # cn.ts, format.ts, download.ts, zip.ts, imageFiles.ts, pdfjs.ts, pdfToImages.ts, pdfEngine.ts, ocr.ts
+        ├── utils/               # cn.ts, format.ts, download.ts, zip.ts, imageFiles.ts, pdfjs.ts, pdfToImages.ts, pdfEngine.ts, ocr.ts, taskQueue.ts, ocrError.ts
         ├── api/                 # client.ts(axios + 인터셉터), auth.ts, samples.ts (스타터 · 현행 유지)
         ├── layouts/             # AuthLayout.tsx (인증 가드) (스타터 · 현행 유지)
         ├── pages/               # LoginPage.tsx, SamplePage.tsx (스타터 · 현행 유지)
@@ -418,12 +418,12 @@ pdf-ocr-studio/
 | 폴더 | 역할 | 현재 상태 |
 | --- | --- | --- |
 | `assets/` | 이미지 · 아이콘 · 폰트(예: Searchable PDF용 `NotoSansKR` 서브셋) 등 빌드에 포함되는 정적 자원 | 사용 중 — `fonts/NotoSansKR-subset.ttf` (한글 전체 음절 + 라틴 서브셋, 2.4MB, OCR 시에만 지연 로딩) |
-| `components/` | 여러 화면에서 재사용하는 UI 컴포넌트. 기본 컴포넌트(버튼 · 모달 · 입력)와 도메인 조합 컴포넌트를 분리해 둔다 | 사용 중 — `ui/` 기본 컴포넌트 7종, `workflow/` 스텝 컴포넌트 5종(Image → PDF 5단계 · PDF → Image 4단계) + `PdfPreview` |
+| `components/` | 여러 화면에서 재사용하는 UI 컴포넌트. 기본 컴포넌트(버튼 · 모달 · 입력)와 도메인 조합 컴포넌트를 분리해 둔다 | 사용 중 — `ui/` 기본 컴포넌트 7종, `workflow/` 스텝 컴포넌트 5종(Image → PDF 5단계 · PDF → Image 4단계) + `PdfPreview` + `TextRecognitionSpinner`(텍스트 인식 `T` 원형 스피너) |
 | `hooks/` | TanStack Query 훅 · 브라우저 API 래퍼 등 재사용 로직 | 사용 중 — `queryKeys.ts`, `useAuth.ts`, `useSamples.ts` |
 | `i18n/` | 다국어 메시지 리소스와 언어 설정. 화면 문자열은 키로 분리해 두고 언어 확장 시 여기에 연결한다 | 사용 중 — `ko.ts` (스텝 메타데이터 · 공통 액션 문구 · 경로→스텝 매핑) |
 | `store/` | 여러 페이지(라우트)에 걸친 전역 클라이언트 상태 관리 — Zustand store | 사용 중 — `usePdfWorkflowStore.ts` (PDF 변환 · 텍스트 인식 워크플로 상태 · 액션, persist 미사용 · 메모리 전용) |
 | `routes/` | 라우트 정의(경로 ↔ 화면 매핑, 인증 가드 라우트 구성). 현재 `App.tsx`에 있는 라우팅을 옮겨 온다 | 사용 중 — `AppRoutes.tsx`, `WorkflowLayout.tsx` (스텝 공통 레이아웃) |
-| `utils/` | 도메인과 무관한 순수 유틸 함수(형식 변환 · 파일 크기 · 다운로드 · 날짜 등) | 사용 중 — `cn.ts`, `format.ts`, `download.ts`, `zip.ts`, `imageFiles.ts`, `pdfjs.ts`, `pdfToImages.ts`, `pdfEngine.ts`, `ocr.ts` |
+| `utils/` | 도메인과 무관한 순수 유틸 함수(형식 변환 · 파일 크기 · 다운로드 · 날짜 등) | 사용 중 — `cn.ts`, `format.ts`, `download.ts`, `zip.ts`, `imageFiles.ts`, `pdfjs.ts`, `pdfToImages.ts`, `pdfEngine.ts`, `ocr.ts`, `taskQueue.ts`(5병렬 슬라이딩 윈도우 태스크 큐), `ocrError.ts`(텍스트 인식 오류 진단 분류) |
 
 **스타터에서 이어받은 폴더 (현행 유지 · 전환 전)**
 
@@ -444,6 +444,12 @@ pdf-ocr-studio/
 - **실제 처리(브라우저 로컬)**: Image → PDF 는 `pdf-lib` 로 페이지 크기(A4 · Letter · 원본 비율) · 방향 · 여백을 적용해 병합(`utils/pdfEngine.ts`, OCR 시 `@pdf-lib/fontkit` + 서브셋 폰트로 투명 텍스트 레이어). PDF → Image 는 내보낼 때 현재 순서의 페이지 항목에서 `sourceFile` + `pageNumber` 를 고해상도로 다시 렌더링(`utils/pdfToImages.ts` 의 `renderPdfPageRefsToImages` — 같은 원본 PDF 문서는 한 번만 열어 재사용, 1x=1.5배 · 2x=3배)해 `page-01`, `page-02` … 순번 파일명으로 무압축 ZIP 생성기(`utils/zip.ts`)에 묶는다. 진행률은 `N / M 페이지 변환 중…` 으로 표시한다. 텍스트 인식(OCR)은 Image → PDF 모드의 선택 단계에서만 쓰며, 사용자 API 키로 브라우저에서 Google Cloud Vision `DOCUMENT_TEXT_DETECTION` 을 직접 호출(`utils/ocr.ts`)해 단어 Bounding Box 위치에 투명 텍스트 레이어를 얹은 Searchable PDF 를 만든다. PDF → Image 모드에는 텍스트 인식 단계가 없고, `MergeStep` 의 텍스트 인식 상태 배지 · 최종 페이지 요약/결과 카드의 텍스트 인식 항목과 `CompleteStep` 의 텍스트 인식 행도 숨긴다.
 - **완료 화면**: 생성된 PDF 는 `pdf.js` 로 다시 렌더링한 페이지 썸네일로 미리보기하고, 지정한 파일명으로 실제 Blob 다운로드 · `새 작업 시작` 을 제공한다. 데스크톱은 결과 카드 안, 모바일(`md` 미만)은 하단 고정 바에만 버튼을 표시해 중복을 없앴다. 결과 카드의 텍스트 인식 행은 Image → PDF 결과에만 표시한다.
 - **화면 표기 `텍스트 인식`**: 사용자에게 보이는 문구에서는 `OCR` 대신 `텍스트 인식` 이라고 쓴다(스텝 라벨 · 제목 · 배지 · 버튼 · 안내 · 상태/결과 라벨 · 검증 메시지 · `ModeStep` 특징 칩 `텍스트 인식 (선택)`). 브랜드명 `PDF OCR Studio`(로고 · PDF 메타데이터) · 기본 파일명 `PDF_OCR_Studio_YYYYMMDD-HHmmss` · URL `/ocr` · 코드 식별자(`OcrStep`, `ocr.ts` 등)는 그대로 둔다.
+- **텍스트 인식 태스크 큐 · `T` 스피너 · 오류 진단 · 선택 재시도 (2026-12-29 추가, `WORKFLOW-001`)**:
+  - **태스크 큐(`utils/taskQueue.ts`)**: 텍스트 인식 POST 요청을 `{ key, url, request, timeoutMs?, parseResponse }` 형태의 `QueuedPostTask`(텍스트 인식은 `OcrQueuedTask` — `key`=파일 ID) 객체로 변수화해 큐(`tasksByKey`)에 적재하는 범용 `TaskQueue` 를 둔다. `concurrency` 기본 **5** 의 슬라이딩 윈도우로, 1개가 끝나는 즉시(성공·실패 무관) 대기 중인 다음 태스크를 바로 시작한다(`Promise.all` 청크 방식 금지). 태스크 상태 변화는 `onTaskUpdate(key, { status: 'queued' | 'running' | 'success' | 'error', error?, attempt?, result? })` 로 알리고, `retryFailed(keys?)` 는 지정한 key의 실패 태스크 **원본 객체를 그대로** 다시 큐에 투입한다(이미 성공한 태스크는 재호출하지 않음). `cancel()` · 외부 `AbortSignal` 로 페이지 이탈 · 언마운트 시 진행 중 요청과 대기 태스크를 안전하게 중단한다. API 키가 담긴 URL 이 태스크 객체에 있으므로 브라우저 메모리에서만 다루고 저장소 · 서버에 남기지 않는다(`persist` 미사용).
+  - **요청 타임아웃(`utils/ocr.ts`)**: `createOcrTask(item, apiKey, language, signal?)` 이 Vision API POST 태스크(`OcrQueuedTask`)를 만들고, 큐가 `fetch(url, { ...request, signal })` 로 실행한다. `AbortController` 기반 **30초 타임아웃**을 적용하며 `parseVisionResponse` 로직은 그대로 유지한다.
+  - **오류 진단(`utils/ocrError.ts`)**: 모든 실패를 `{ code, label, message, hint, httpStatus?, rawMessage?, retryable }` 구조로 분류한다 — `network`(`!navigator.onLine` · `TypeError` → `네트워크 오류`), `timeout`(`AbortError` → `응답 시간 초과`), `rate_limit`(HTTP `429` · `RESOURCE_EXHAUSTED`/`quotaExceeded` → `요청 한도 초과`), `auth`(HTTP `401`/`403` · `API_KEY_INVALID`/`PERMISSION_DENIED` → `API 키 · 권한 오류`), `bad_request`(HTTP `400`/`413` → `이미지 · 요청 오류`), `server`(HTTP `500`~`504` → `Google 서버 오류`), `unknown` → `알 수 없는 오류`. 각 코드마다 한국어 원인 설명과 구체적 해결 안내를 제공하고, 원본 HTTP 상태와 Google 응답 `error.message` 를 `rawMessage` 에 보존한다.
+  - **`T` 원형 스피너(`components/workflow/TextRecognitionSpinner.tsx`)**: 가운데 `T` 타이포그래피 원형 배지 + 외곽 원형 테두리 링. `queued` 는 무채색(slate) · 회전 없음, `running` 은 녹색(emerald) `T` + 반투명 녹색 트랙 + 녹색 원호 테두리 회전(`animate-spin`), `error` 는 빨간색(red) `T` + 빨간 테두리 · 회전 없음.
+  - **`OcrStep` 라이브 바둑판 · 진행 요약 · 실패 상세 · 선택 재시도**: 실행을 시작하면 반응형 바둑판(`grid-cols-2 sm:grid-cols-3 md:grid-cols-4`)에 이미지별 상태 오버레이를 표시한다 — `queued` 연한 반투명 커버 + 무채색 `T` + `대기 중`, `running` 반투명 커버 + 녹색 회전 `T` + `인식 중…`, `success` 커버가 완전히 벗겨진 원본 + 우상단 작은 녹색 체크 배지, `error` 붉은 틴트 커버 + 빨간 `T` + 오류 라벨 배지(타일 클릭 시 아래 실패 상세 카드 강조). 상단 요약 바는 `전체 N · 진행 중 a · 대기 b · 완료 c · 실패 d` + 진행률 바(완료·실패·진행 색 구분) + `최대 5개 병렬` 안내를 보여 준다. 실패가 1건 이상일 때만 실패 상세 진단 패널(순서/파일명 · 오류 라벨 · HTTP 상태 · 원인 설명 · 해결 안내 · 접이식 원본 API 메시지)을 표시한다. `실패 항목 재시도 (N)` 은 실패한 항목만 모은 바둑판을 열어 **기본 전체 선택** 상태로 보여 주고, 타일 클릭 · `전체 선택`/`전체 해제` 로 고른 항목만 `선택한 M개 다시 시작` 으로 큐에 재투입한다(선택하지 않은 실패 항목은 실패 상태 유지, 이미 성공한 항목은 재호출하지 않음). 전 항목 성공 시 자동 이동하지 않고 `다음 단계` 버튼을 활성화하며, 실패가 남으면 `성공한 N장으로 다음 단계`(또는 텍스트 인식 없이 다음 단계)도 제공한다. 성공 결과는 기존 `applyOcr` 로 `ocrPages` 에 반영되어 Step 4(`MergeStep`)의 Searchable PDF 생성과 이어진다.
 
 ### 2-2. 백엔드 표준 폴더 구조 (`backend/src/main/java/com/example/starter/`)
 
