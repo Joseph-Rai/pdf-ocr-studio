@@ -1,5 +1,4 @@
-import type { OcrLanguage, OcrPageResult, WorkflowMode } from '../store/usePdfWorkflowStore';
-import { renderPdfFileToImages } from './pdfToImages';
+import type { OcrLanguage, OcrPageResult } from '../store/usePdfWorkflowStore';
 
 export interface OcrLine {
   text: string;
@@ -10,7 +9,6 @@ export interface OcrLine {
 export interface OcrInputFile {
   id: string;
   file: File;
-  kind: 'image' | 'pdf';
   width?: number;
   height?: number;
 }
@@ -132,58 +130,33 @@ async function blobToBase64(blob: Blob): Promise<string> {
 
 export interface RunOcrOptions {
   files: OcrInputFile[];
-  mode: WorkflowMode;
   apiKey: string;
   language: OcrLanguage;
   onProgress?: (message: string) => void;
 }
 
-/** 첨부된 파일 전체에 대해 OCR 을 실행한다. (이미지 → 이미지별 1건, PDF → 페이지별 1건) */
+/**
+ * 첨부된 이미지 전체에 대해 텍스트 인식(OCR)을 실행한다. (이미지 1장 → 1건)
+ * 텍스트 인식은 Image → PDF 모드의 선택 단계에서만 쓴다. PDF → Image 모드는 텍스트 인식 단계가 없다.
+ */
 export async function runOcrOnFiles(options: RunOcrOptions): Promise<OcrPageResult[]> {
-  const { files, mode, apiKey, language, onProgress } = options;
+  const { files, apiKey, language, onProgress } = options;
   const results: OcrPageResult[] = [];
 
-  if (mode === 'image-to-pdf') {
-    for (let i = 0; i < files.length; i += 1) {
-      const item = files[i];
-      onProgress?.(`이미지 ${i + 1}/${files.length} 인식 중…`);
-      const base64 = await blobToBase64(item.file);
-      const recognized = await recognizeImageBase64(base64, apiKey, language);
-      results.push({
-        fileId: item.id,
-        fileName: item.file.name,
-        pageIndex: 1,
-        text: recognized.text,
-        lines: recognized.lines,
-        width: item.width ?? 0,
-        height: item.height ?? 0,
-      });
-    }
-    return results;
-  }
-
-  // PDF → Image 모드: 각 PDF 페이지를 이미지로 렌더링한 뒤 인식한다.
-  for (const pdf of files) {
-    onProgress?.(`${pdf.file.name} 페이지 준비 중…`);
-    const pages = await renderPdfFileToImages(pdf.file, { format: 'png', scale: 1 });
-    for (const page of pages) {
-      onProgress?.(`${pdf.file.name} · ${page.pageIndex}/${pages.length} 페이지 인식 중…`);
-      try {
-        const base64 = await blobToBase64(page.blob);
-        const recognized = await recognizeImageBase64(base64, apiKey, language);
-        results.push({
-          fileId: pdf.id,
-          fileName: pdf.file.name,
-          pageIndex: page.pageIndex,
-          text: recognized.text,
-          lines: recognized.lines,
-          width: page.width,
-          height: page.height,
-        });
-      } finally {
-        URL.revokeObjectURL(page.url);
-      }
-    }
+  for (let i = 0; i < files.length; i += 1) {
+    const item = files[i];
+    onProgress?.(`이미지 ${i + 1}/${files.length} 인식 중…`);
+    const base64 = await blobToBase64(item.file);
+    const recognized = await recognizeImageBase64(base64, apiKey, language);
+    results.push({
+      fileId: item.id,
+      fileName: item.file.name,
+      pageIndex: 1,
+      text: recognized.text,
+      lines: recognized.lines,
+      width: item.width ?? 0,
+      height: item.height ?? 0,
+    });
   }
   return results;
 }

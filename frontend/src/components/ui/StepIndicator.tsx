@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { STEPS, type StepKey } from '../../i18n/ko';
+import { stepsForMode, type StepKey } from '../../i18n/ko';
 import { usePdfWorkflowStore } from '../../store/usePdfWorkflowStore';
 import { cn } from '../../utils/cn';
 
@@ -11,7 +11,10 @@ interface StepIndicatorProps {
 export default function StepIndicator({ current }: StepIndicatorProps) {
   const navigate = useNavigate();
   const { mode, files, result } = usePdfWorkflowStore();
-  const currentIndex = STEPS.findIndex((step) => step.key === current);
+  // PDF → Image 는 텍스트 인식 단계 없는 4단계, Image → PDF 는 5단계로 표시한다.
+  const steps = stepsForMode(mode);
+  const foundIndex = steps.findIndex((step) => step.key === current);
+  const currentIndex = foundIndex >= 0 ? foundIndex : 0;
 
   const canReach = (key: StepKey): boolean => {
     switch (key) {
@@ -33,12 +36,12 @@ export default function StepIndicator({ current }: StepIndicatorProps) {
     <nav aria-label="진행 단계">
       {/* 데스크톱: 전체 스텝 라벨 + 연결선 */}
       <ol className="hidden items-center md:flex">
-        {STEPS.map((step, index) => {
+        {steps.map((step, index) => {
           const isCurrent = index === currentIndex;
           const isDone = index < currentIndex;
           const clickable = !isCurrent && canReach(step.key);
           return (
-            <li key={step.key} className={cn('flex items-center', index < STEPS.length - 1 && 'flex-1')}>
+            <li key={step.key} className={cn('flex items-center', index < steps.length - 1 && 'flex-1')}>
               <button
                 type="button"
                 disabled={!clickable}
@@ -70,7 +73,7 @@ export default function StepIndicator({ current }: StepIndicatorProps) {
                   {step.label}
                 </span>
               </button>
-              {index < STEPS.length - 1 && (
+              {index < steps.length - 1 && (
                 <span
                   aria-hidden
                   className={cn(
@@ -91,14 +94,14 @@ export default function StepIndicator({ current }: StepIndicatorProps) {
             <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600">
               Step {currentIndex + 1}
             </span>
-            <span className="text-sm font-bold text-slate-900">{STEPS[currentIndex]?.label}</span>
+            <span className="text-sm font-bold text-slate-900">{steps[currentIndex]?.label}</span>
           </div>
           <span className="text-xs font-semibold text-slate-400">
-            {currentIndex + 1} / {STEPS.length}
+            {currentIndex + 1} / {steps.length}
           </span>
         </div>
         <div className="mt-2 flex gap-1" aria-hidden>
-          {STEPS.map((step, index) => (
+          {steps.map((step, index) => (
             <span
               key={step.key}
               className={cn(

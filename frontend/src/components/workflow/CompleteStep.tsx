@@ -47,6 +47,8 @@ export default function CompleteStep() {
   if (!result) return <Navigate to="/" replace />;
 
   const isPdf = result.kind === 'pdf';
+  // 텍스트 인식은 Image → PDF 모드 전용이다. PDF → Image 결과 카드에서는 인식 행을 숨긴다.
+  const showOcr = result.mode === 'image-to-pdf';
 
   const handleDownload = () => {
     downloadBlob(result.blob, result.fileName);
@@ -76,7 +78,7 @@ export default function CompleteStep() {
               {result.ocrApplied && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700">
                   <Sparkles className="h-3 w-3" aria-hidden />
-                  {isPdf ? 'Searchable PDF' : 'OCR 텍스트 포함'}
+                  {isPdf ? 'Searchable PDF' : '텍스트 인식 포함'}
                 </span>
               )}
             </div>
@@ -166,20 +168,22 @@ export default function CompleteStep() {
                 <SummaryRow icon={<Clock className="h-4 w-4" aria-hidden />} label="처리 시간">
                   {formatDuration(result.durationMs)}
                 </SummaryRow>
-                <SummaryRow
-                  icon={
-                    result.ocrApplied ? (
-                      <Sparkles className="h-4 w-4" aria-hidden />
-                    ) : (
-                      <ScanLine className="h-4 w-4" aria-hidden />
-                    )
-                  }
-                  label="OCR"
-                >
-                  {result.ocrApplied
-                    ? `${isPdf ? 'Searchable PDF 적용' : '텍스트(.txt) 포함'} · ${result.ocrPages.length}페이지`
-                    : '건너뜀'}
-                </SummaryRow>
+                {showOcr && (
+                  <SummaryRow
+                    icon={
+                      result.ocrApplied ? (
+                        <Sparkles className="h-4 w-4" aria-hidden />
+                      ) : (
+                        <ScanLine className="h-4 w-4" aria-hidden />
+                      )
+                    }
+                    label="텍스트 인식"
+                  >
+                    {result.ocrApplied
+                      ? `${isPdf ? 'Searchable PDF 적용' : '텍스트(.txt) 포함'} · ${result.ocrPages.length}페이지`
+                      : '건너뜀'}
+                  </SummaryRow>
+                )}
               </dl>
 
               {/* 모바일에서는 하단 고정 바에만 버튼을 둔다 */}

@@ -27,11 +27,11 @@ import {
   type WorkflowMode,
 } from '../../store/usePdfWorkflowStore';
 import { ko } from '../../i18n/ko';
+import { cn } from '../../utils/cn';
 import {
   baseName,
   fileStamp,
   finalizeFileNamePart,
-  formatBytes,
   middleTruncate,
   sanitizeFileNamePart,
 } from '../../utils/format';
@@ -64,13 +64,19 @@ const SCALE_OPTIONS: Array<SegmentedOption<'1' | '2'>> = [
   { value: '2', label: '2x', hint: '216 DPI' },
 ];
 
+/** 첫 번째 PDF(페이지 항목의 원본 파일) 이름 — PDF → Image 기본 압축 파일명에 쓴다. */
+function firstSourceBaseName(files: WorkflowFile[]): string {
+  const first = files[0];
+  if (!first) return 'PDF';
+  const sourceName =
+    first.kind === 'pdf-page' ? first.sourceFileName ?? first.file.name : first.file.name;
+  return baseName(sourceName) || 'PDF';
+}
+
 /** 내보내기 파일명의 기본값(확장자 제외) */
 function defaultBaseName(mode: WorkflowMode | null, files: WorkflowFile[]): string {
   const stamp = fileStamp();
-  if (mode === 'pdf-to-image') {
-    if (files.length === 1) return `${baseName(files[0].file.name)}_images`;
-    return `PDF_OCR_Studio_${stamp}_images`;
-  }
+  if (mode === 'pdf-to-image') return `${firstSourceBaseName(files)}_images`;
   return `PDF_OCR_Studio_${stamp}`;
 }
 
@@ -98,29 +104,45 @@ function InlineError({ message }: { message: string }) {
 
 /** 최종 페이지 순서를 보여 주는 읽기 전용 썸네일 */
 function PagePreviewTile({ file, index }: { file: WorkflowFile; index: number }) {
+  const isPdfPage = file.kind === 'pdf-page';
+  const caption = isPdfPage
+    ? `원본 p.${file.pageNumber ?? 1}`
+    : middleTruncate(file.file.name, 18);
+  const title = isPdfPage
+    ? `${file.sourceFileName ?? file.file.name} · 원본 ${file.pageNumber ?? 1}페이지`
+    : file.file.name;
   return (
-    <li className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm shadow-slate-200/50">
+    <li
+      data-testid="merge-preview-tile"
+      data-kind={file.kind}
+      data-page-number={file.pageNumber ?? ''}
+      data-source-name={isPdfPage ? file.sourceFileName ?? file.file.name : ''}
+      className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm shadow-slate-200/50"
+    >
       <div className="relative aspect-[3/4] bg-slate-100">
         {file.previewUrl ? (
           <img
             src={file.previewUrl}
-            alt={file.file.name}
-            className="absolute inset-0 h-full w-full object-cover"
+            alt={isPdfPage ? `${file.sourceFileName ?? file.file.name} ${file.pageNumber ?? 1}페이지` : file.file.name}
+            className={cn(
+              'absolute inset-0 h-full w-full',
+              isPdfPage ? 'bg-white object-contain' : 'object-cover',
+            )}
           />
         ) : (
           <span className="absolute inset-0 flex items-center justify-center">
             <FileText className="h-6 w-6 text-red-400" aria-hidden />
           </span>
         )}
-        <span className="absolute left-1.5 top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white shadow ring-2 ring-white">
+        <span
+          data-testid="merge-order-badge"
+          className="absolute left-1.5 top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white shadow ring-2 ring-white"
+        >
           {index + 1}
         </span>
       </div>
-      <p
-        className="truncate px-1.5 py-1 text-[10.5px] font-medium text-slate-500"
-        title={file.file.name}
-      >
-        {middleTruncate(file.file.name, 18)}
+      <p className="truncate px-1.5 py-1 text-[10.5px] font-medium text-slate-500" title={title}>
+        {caption}
       </p>
     </li>
   );
@@ -153,8 +175,10 @@ export default function MergeStep() {
   const extension = isImageMode ? '.pdf' : '.zip';
   const finalBase = finalizeFileNamePart(fileNameInput, defaultBase, extension);
   const outputName = `${finalBase}${extension}`;
-  const ocrActive = ocrEnabled && ocrPages.length > 0;
-  const pdfPageTotal = files.reduce((sum, file) => sum + (file.pageCount ?? 0), 0);
+  // 텍스트 인식은 Image → PDF 모드의 선택 단계에서만 쓴다.
+  const ocrActive = isImageMode && ocrEnabled && ocrPages.length > 0;
+  const formatLabel = imageOptions.format.toUpperCase();
+  const scaleLabel = imageOptions.scale === 2 ? '2x · 216 DPI' : '1x · 108 DPI';
 
   const handleBuildPdf = async () => {
     if (running) return;
@@ -198,49 +222,41 @@ export default function MergeStep() {
     setError(null);
     const started = performance.now();
     try {
-      const { renderPdfFileToImages } = await import('../../utils/pdfToImages');
+      const { renderPdfPageRefsToImages } = await import('../../utils/pdfToImages');
       const { createZip } = await import('../../utils/zip');
-      const totalPages = files.reduce((sum, file) => sum + (file.pageCount ?? 1), 0);
-      const images: GeneratedImage[] = [];
-      let pageOffset = 0;
+      const totalPages = files.length;
+      const pageRefs = files.map((file) => ({
+        file: file.sourceFile ?? file.file,
+        // 방어적으로, 페이지 번호가 없는 항목은 1페이지로 간주한다.
+        pageNumber: file.pageNumber ?? 1,
+      }));
 
-      for (let fileIndex = 0; fileIndex < files.length; fileIndex += 1) {
-        const workflowFile = files[fileIndex];
-        const rendered = await renderPdfFileToImages(
-          workflowFile.file,
-          { format: imageOptions.format, scale: imageOptions.scale },
-          (done) => setProgress(`페이지 변환 중 ${pageOffset + done}/${totalPages}`),
-        );
-        pageOffset += rendered.length;
-        for (const page of rendered) {
-          const prefix = files.length > 1 ? `${baseName(workflowFile.file.name)}_` : '';
-          images.push({
-            id: `${workflowFile.id}-${page.pageIndex}`,
-            name: `${prefix}page-${String(page.pageIndex).padStart(2, '0')}.${imageOptions.format}`,
-            blob: page.blob,
-            url: page.url,
-            width: page.width,
-            height: page.height,
-            pageIndex: page.pageIndex,
-            sourceName: workflowFile.file.name,
-          });
-        }
-      }
+      setProgress(`0 / ${totalPages} 페이지 변환 중…`);
+      const rendered = await renderPdfPageRefsToImages(
+        pageRefs,
+        { format: imageOptions.format, scale: imageOptions.scale },
+        (done, total) => setProgress(`${done} / ${total} 페이지 변환 중…`),
+      );
+
+      // 현재 사용자가 정한 순서 그대로 page-01, page-02 … 로 이름을 붙인다.
+      const images: GeneratedImage[] = rendered.map((page, index) => {
+        const source = files[index];
+        return {
+          id: `${source.id}-out-${index + 1}`,
+          name: `page-${String(index + 1).padStart(2, '0')}.${imageOptions.format}`,
+          blob: page.blob,
+          url: page.url,
+          width: page.width,
+          height: page.height,
+          pageIndex: source.pageNumber ?? page.pageIndex,
+          sourceName: source.sourceFileName ?? source.file.name,
+        };
+      });
 
       setProgress('ZIP 파일로 묶는 중…');
       const zipEntries: Array<{ name: string; data: Blob | Uint8Array | string }> = images.map(
         (image) => ({ name: image.name, data: image.blob }),
       );
-      if (ocrActive) {
-        for (const page of ocrPages) {
-          const source = files.find((file) => file.id === page.fileId);
-          const prefix = source ? baseName(source.file.name) : 'ocr';
-          zipEntries.push({
-            name: `ocr/${prefix}_page-${String(page.pageIndex).padStart(2, '0')}.txt`,
-            data: page.text,
-          });
-        }
-      }
       const zipBlob = await createZip(zipEntries);
 
       setResult({
@@ -252,8 +268,8 @@ export default function MergeStep() {
         pageCount: images.length,
         totalBytes: images.reduce((sum, image) => sum + image.blob.size, 0),
         durationMs: performance.now() - started,
-        ocrApplied: ocrActive,
-        ocrPages: ocrActive ? ocrPages : [],
+        ocrApplied: false,
+        ocrPages: [],
       });
       navigate('/complete');
     } catch (caught) {
@@ -272,57 +288,65 @@ export default function MergeStep() {
             <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">
               {isImageMode ? 'PDF 합치기' : 'PDF → 이미지 변환'}
             </h1>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 shadow-sm md:px-3 md:py-1.5 md:text-xs">
-              {ocrActive ? (
-                <>
-                  <Sparkles className="h-3.5 w-3.5 text-blue-600" aria-hidden />
-                  OCR 적용 · {ocrPages.length}페이지
-                </>
-              ) : (
-                <>
-                  <ScanLine className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                  OCR 건너뜀
-                </>
-              )}
-            </span>
+            {isImageMode && (
+              <span
+                data-testid="ocr-status-badge"
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 shadow-sm md:px-3 md:py-1.5 md:text-xs"
+              >
+                {ocrActive ? (
+                  <>
+                    <Sparkles className="h-3.5 w-3.5 text-blue-600" aria-hidden />
+                    텍스트 인식 적용 · {ocrPages.length}페이지
+                  </>
+                ) : (
+                  <>
+                    <ScanLine className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+                    텍스트 인식 건너뜀
+                  </>
+                )}
+              </span>
+            )}
           </div>
           <p className="mt-1 break-keep text-[13px] text-slate-500 md:text-sm">
             {isImageMode
               ? '최종 페이지와 용지 설정을 확인하고 내보낼 파일명을 지정한 뒤 하나의 PDF로 합칩니다.'
-              : '출력 형식과 해상도를 고르고 내보낼 파일명을 지정한 뒤 페이지별 이미지로 변환합니다.'}
+              : '현재 순서대로 페이지를 확인하고 출력 형식 · 해상도와 압축 파일명을 지정한 뒤 ZIP으로 내보냅니다.'}
           </p>
         </div>
 
         <div className="mt-4 grid gap-4 md:mt-6 md:grid-cols-[minmax(0,1fr)_340px] md:gap-5">
-          {/* 왼쪽: 최종 페이지 미리보기 · 변환 대상 */}
+          {/* 왼쪽: 최종 페이지 미리보기 (읽기 전용 · 현재 순서) */}
           <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:p-6">
-            {isImageMode ? (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-semibold text-slate-800">최종 페이지 미리보기</h2>
-                    <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-600">
-                      총 {files.length}페이지
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/upload')}
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 shadow-sm transition-colors hover:border-blue-200 hover:text-blue-600"
-                  >
-                    <GripVertical className="h-3.5 w-3.5 text-blue-600" aria-hidden />
-                    순서 바꾸기
-                  </button>
-                </div>
-                <ul
-                  data-testid="merge-preview-grid"
-                  className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:mt-4 md:gap-2.5 lg:grid-cols-5"
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-slate-800">최종 페이지 미리보기</h2>
+                <span
+                  data-testid="merge-preview-count"
+                  className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-600"
                 >
-                  {files.map((file, index) => (
-                    <PagePreviewTile key={file.id} file={file} index={index} />
-                  ))}
-                </ul>
-                <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-3.5 py-2.5 text-[11px] text-slate-500 md:text-xs">
+                  총 {files.length}페이지
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/upload')}
+                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 shadow-sm transition-colors hover:border-blue-200 hover:text-blue-600"
+              >
+                <GripVertical className="h-3.5 w-3.5 text-blue-600" aria-hidden />
+                순서 바꾸기
+              </button>
+            </div>
+            <ul
+              data-testid="merge-preview-grid"
+              className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:mt-4 md:gap-2.5 lg:grid-cols-5"
+            >
+              {files.map((file, index) => (
+                <PagePreviewTile key={file.id} file={file} index={index} />
+              ))}
+            </ul>
+            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-3.5 py-2.5 text-[11px] text-slate-500 md:text-xs">
+              {isImageMode ? (
+                <>
                   <span>
                     <strong className="font-semibold text-slate-700">{files.length}장</strong>의 이미지
                   </span>
@@ -349,57 +373,28 @@ export default function MergeStep() {
                   </span>
                   <span className="text-slate-300">|</span>
                   <span>여백 {pdfOptions.margin === 'none' ? '없음' : pdfOptions.margin === 'narrow' ? '좁게' : '보통'}</span>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-800">변환 대상 PDF</h2>
-                  <span className="text-[11px] text-slate-400 md:text-xs">
-                    총 {pdfPageTotal}페이지
+                </>
+              ) : (
+                <>
+                  <span>
+                    <strong className="font-semibold text-slate-700">{files.length}장</strong>의 이미지
                   </span>
-                </div>
-                <ul className="mt-3 space-y-2.5 md:mt-4">
-                  {files.map((file, index) => (
-                    <li
-                      key={file.id}
-                      className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
-                    >
-                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-500 ring-1 ring-red-100">
-                        <FileText className="h-5 w-5" aria-hidden />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[13px] font-semibold text-slate-800 md:text-sm" title={file.file.name}>
-                          {file.file.name}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-slate-500 md:text-xs">
-                          {file.pageCount ?? '?'}페이지 · {formatBytes(file.file.size)}
-                        </p>
-                      </div>
-                      <span className="rounded-md bg-white px-2 py-1 text-[11px] font-semibold text-slate-500 ring-1 ring-slate-200">
-                        #{index + 1}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-4 flex items-center gap-3 rounded-xl border border-blue-100 bg-blue-50/70 px-3.5 py-3">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-blue-600 ring-1 ring-blue-100">
-                    <ImageIcon className="h-4 w-4" aria-hidden />
+                  <span className="text-slate-300">|</span>
+                  <span>
+                    포맷 <strong className="font-semibold text-slate-700">{formatLabel}</strong>
                   </span>
-                  <p className="text-[12px] leading-relaxed text-slate-600 md:text-[13px]">
-                    페이지마다{' '}
-                    <strong className="font-semibold text-slate-800">
-                      {imageOptions.format.toUpperCase()} 이미지
-                    </strong>
-                    로 변환하고, ZIP 파일 하나로 묶어 다운로드합니다.
-                  </p>
-                </div>
-              </>
-            )}
+                  <span className="text-slate-300">|</span>
+                  <span>
+                    해상도 <strong className="font-semibold text-slate-700">{scaleLabel}</strong>
+                  </span>
+                </>
+              )}
+            </div>
             {error && <InlineError message={error} />}
             {running && progress && (
               <div
                 role="status"
+                data-testid="export-progress"
                 className="mt-4 flex items-center gap-2.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-[13px] font-medium text-blue-700"
               >
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
@@ -415,7 +410,7 @@ export default function MergeStep() {
                 htmlFor="export-filename"
                 className="block text-[13px] font-semibold text-slate-700"
               >
-                내보내기 파일명
+                {isImageMode ? '내보내기 파일명' : '압축 파일명'}
               </label>
               <div className="mt-2 flex items-stretch overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/20">
                 <input
@@ -512,7 +507,7 @@ export default function MergeStep() {
                   <span className="font-semibold text-slate-800">
                     {isImageMode
                       ? `${files.length}장 → PDF 1개`
-                      : `${pdfPageTotal}페이지 → 이미지 + ZIP`}
+                      : `${files.length}페이지 → 이미지 + ZIP`}
                   </span>
                 </div>
                 <div className="flex items-start justify-between gap-3">
@@ -524,12 +519,14 @@ export default function MergeStep() {
                     {outputName}
                   </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">OCR</span>
-                  <span className={ocrActive ? 'font-semibold text-blue-600' : 'font-medium text-slate-500'}>
-                    {ocrActive ? '적용됨' : '건너뜀'}
-                  </span>
-                </div>
+                {isImageMode && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">텍스트 인식</span>
+                    <span className={ocrActive ? 'font-semibold text-blue-600' : 'font-medium text-slate-500'}>
+                      {ocrActive ? '적용됨' : '건너뜀'}
+                    </span>
+                  </div>
+                )}
               </div>
               <Button
                 size="lg"
@@ -542,7 +539,7 @@ export default function MergeStep() {
                 {running
                   ? isImageMode
                     ? 'PDF 만드는 중…'
-                    : '이미지 변환 중…'
+                    : 'ZIP 만드는 중…'
                   : isImageMode
                     ? ko.actions.merge
                     : ko.actions.convert}
@@ -552,7 +549,7 @@ export default function MergeStep() {
                 block
                 className="mt-2"
                 disabled={running}
-                onClick={() => navigate('/ocr')}
+                onClick={() => navigate(isImageMode ? '/ocr' : '/upload')}
                 icon={<ArrowLeft className="h-4 w-4" aria-hidden />}
               >
                 이전
@@ -570,7 +567,7 @@ export default function MergeStep() {
           aria-label="이전"
           className="w-12 px-0"
           disabled={running}
-          onClick={() => navigate('/ocr')}
+          onClick={() => navigate(isImageMode ? '/ocr' : '/upload')}
         >
           <ArrowLeft className="h-5 w-5" aria-hidden />
         </Button>
@@ -581,7 +578,7 @@ export default function MergeStep() {
           onClick={() => void (isImageMode ? handleBuildPdf() : handleConvertImages())}
           icon={isImageMode ? <Layers className="h-4 w-4" aria-hidden /> : <ImageIcon className="h-4 w-4" aria-hidden />}
         >
-          {running ? (isImageMode ? 'PDF 만드는 중…' : '변환 중…') : isImageMode ? ko.actions.merge : ko.actions.convert}
+          {running ? (isImageMode ? 'PDF 만드는 중…' : 'ZIP 만드는 중…') : isImageMode ? ko.actions.merge : ko.actions.convert}
         </Button>
       </MobileActionBar>
     </>

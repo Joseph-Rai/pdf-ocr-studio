@@ -4,6 +4,8 @@
  */
 export type StepKey = 'mode' | 'upload' | 'ocr' | 'merge' | 'complete';
 
+export type StepMode = 'image-to-pdf' | 'pdf-to-image' | null;
+
 export interface StepMeta {
   key: StepKey;
   path: string;
@@ -11,13 +13,22 @@ export interface StepMeta {
   shortLabel: string;
 }
 
+/** Image → PDF: 텍스트 인식 단계를 포함한 5단계 */
 export const STEPS: StepMeta[] = [
   { key: 'mode', path: '/', label: '작업 선택', shortLabel: '작업' },
   { key: 'upload', path: '/upload', label: '파일 첨부', shortLabel: '첨부' },
-  { key: 'ocr', path: '/ocr', label: 'OCR 인식', shortLabel: 'OCR' },
+  { key: 'ocr', path: '/ocr', label: '텍스트 인식', shortLabel: '인식' },
   { key: 'merge', path: '/merge', label: '변환 설정', shortLabel: '설정' },
   { key: 'complete', path: '/complete', label: '완료', shortLabel: '완료' },
 ];
+
+/** PDF → Image: 텍스트 인식 단계 없이 4단계 */
+export const PDF_TO_IMAGE_STEPS: StepMeta[] = STEPS.filter((step) => step.key !== 'ocr');
+
+/** 작업 유형에 맞는 스텝 목록을 돌려준다. 작업 유형을 고르기 전에는 기본 5단계를 보여 준다. */
+export function stepsForMode(mode: StepMode): StepMeta[] {
+  return mode === 'pdf-to-image' ? PDF_TO_IMAGE_STEPS : STEPS;
+}
 
 /** 현재 URL 경로에 해당하는 스텝 키를 돌려준다. */
 export function stepFromPath(pathname: string): StepKey {
@@ -37,9 +48,9 @@ export const ko = {
     download: '다운로드',
     restart: '새 작업 시작',
     skip: '건너뛰고 다음으로',
-    runOcr: 'OCR 실행 후 다음으로',
+    runOcr: '텍스트 인식 실행 후 다음으로',
     merge: 'PDF 합치기',
-    convert: '이미지 변환',
+    convert: 'ZIP 내보내기',
   },
   mode: {
     'image-to-pdf': 'Image → PDF',

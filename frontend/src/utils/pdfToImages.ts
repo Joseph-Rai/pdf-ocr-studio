@@ -1,3 +1,4 @@
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { loadPdfDocument } from './pdfjs';
 
 /**
@@ -6,13 +7,24 @@ import { loadPdfDocument } from './pdfjs';
  */
 export const RENDER_SCALE = { 1: 1.5, 2: 3 } as const;
 
+/** 2단계 바둑판 타일에 쓰는 썸네일의 최대 변(px) · 최대 배율 (메모리 절약용) */
+export const THUMBNAIL_MAX_DIM = 480;
+export const THUMBNAIL_MAX_SCALE = 0.8;
+
 export type RenderScale = keyof typeof RENDER_SCALE;
 export type RenderFormat = 'png' | 'jpg';
 
 export interface RenderedPdfPage {
+  /** 원본 PDF 의 1-based 페이지 번호 */
   pageIndex: number;
   blob: Blob;
   url: string;
+  width: number;
+  height: number;
+}
+
+export interface RenderedPdfImage {
+  blob: Blob;
   width: number;
   height: number;
 }
@@ -22,59 +34,158 @@ export interface RenderOptions {
   scale: RenderScale;
 }
 
-/** PDF 한 개의 모든 페이지를 이미지로 렌더링한다. */
-export async function renderPdfFileToImages(
+export interface PdfPageRef {
+  file: File;
+  /** 원본 PDF 의 1-based 페이지 번호 */
+  pageNumber: number;
+}
+
+export interface PdfPageThumbnail {
+  /** 원본 PDF 의 1-based 페이지 번호 */
+  pageNumber: number;
+  totalPages: number;
+  previewUrl: string;
+  /** 원본 페이지의 1배율(px) 크기 — 페이지 비율 판단 · 정보 표시용 */
+  width: number;
+  height: number;
+  /** 썸네일 이미지 크기(바이트) */
+  size: number;
+  thumbWidth: number;
+  thumbHeight: number;
+}
+
+export interface ThumbnailOptions {
+  onPage?: (done: number, total: number) => void;
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (created) => (created ? resolve(created) : reject(new Error('이미지 변환에 실패했습니다.'))),
+      mime,
+      quality,
+    );
+  });
+}
+
+/**
+ * PDF 페이지 하나를 주어진 배율로 캔버스에 렌더링해 이미지 Blob 으로 돌려준다.
+ * 같은 문서를 공유하는 호출자(pdf-page 항목들)를 위해 렌더링이 끝나면 해당 페이지 리소스만 정리한다.
+ */
+export async function renderPdfPageToImage(
+  page: PDFPageProxy,
+  scale: number,
+  format: RenderFormat,
+  quality = 0.92,
+): Promise<RenderedPdfImage> {
+  const viewport = page.getViewport({ scale });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(viewport.width));
+  canvas.height = Math.max(1, Math.round(viewport.height));
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('이미지를 그릴 캔버스를 만들 수 없습니다.');
+
+    if (format === 'jpg') {
+      // JPG 는 투명을 지원하지 않으므로 흰 배경을 먼저 채운다.
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+
+    await page.render({ canvas, viewport }).promise;
+
+    const blob = await canvasToBlob(canvas, format === 'jpg' ? 'image/jpeg' : 'image/png', quality);
+    return { blob, width: canvas.width, height: canvas.height };
+  } finally {
+    page.cleanup();
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+/**
+ * 2단계(PDF → Image) 첨부 직후 바둑판 타일에 펼칠 페이지별 썸네일을 만든다.
+ * 최대 변 480px · 최대 배율 0.8 로 빠르게 렌더링하고, 내보내기 때는 원본 File + 페이지 번호로
+ * 1x / 2x 해상도에 맞춰 다시 렌더링한다.
+ */
+export async function renderPdfThumbnails(
   file: File,
-  options: RenderOptions,
-  onPage?: (done: number, total: number) => void,
-): Promise<RenderedPdfPage[]> {
+  options: ThumbnailOptions = {},
+): Promise<PdfPageThumbnail[]> {
   const doc = await loadPdfDocument(await file.arrayBuffer());
   const total = doc.numPages;
-  const scale = RENDER_SCALE[options.scale];
-  const mime = options.format === 'jpg' ? 'image/jpeg' : 'image/png';
-  const result: RenderedPdfPage[] = [];
+  const thumbs: PdfPageThumbnail[] = [];
 
   try {
     for (let pageNumber = 1; pageNumber <= total; pageNumber += 1) {
       const page = await doc.getPage(pageNumber);
-      const viewport = page.getViewport({ scale });
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(viewport.width));
-      canvas.height = Math.max(1, Math.round(viewport.height));
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('이미지를 그릴 캔버스를 만들 수 없습니다.');
+      const base = page.getViewport({ scale: 1 });
+      const longest = Math.max(base.width, base.height);
+      const scale = Math.min(THUMBNAIL_MAX_SCALE, THUMBNAIL_MAX_DIM / longest);
+      const rendered = await renderPdfPageToImage(page, scale, 'jpg', 0.82);
 
-      if (options.format === 'jpg') {
-        // JPG 는 투명을 지원하지 않으므로 흰 배경을 먼저 채운다.
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-      }
-
-      await page.render({ canvas, viewport }).promise;
-
-      const blob = await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob(
-          (created) => (created ? resolve(created) : reject(new Error('이미지 변환에 실패했습니다.'))),
-          mime,
-          0.92,
-        );
+      thumbs.push({
+        pageNumber,
+        totalPages: total,
+        previewUrl: URL.createObjectURL(rendered.blob),
+        width: Math.round(base.width),
+        height: Math.round(base.height),
+        size: rendered.blob.size,
+        thumbWidth: rendered.width,
+        thumbHeight: rendered.height,
       });
 
-      result.push({
-        pageIndex: pageNumber,
-        blob,
-        url: URL.createObjectURL(blob),
-        width: canvas.width,
-        height: canvas.height,
-      });
-
-      page.cleanup();
-      canvas.width = 0;
-      canvas.height = 0;
-      onPage?.(pageNumber, total);
+      options.onPage?.(pageNumber, total);
     }
+  } catch (error) {
+    // 중간에 실패하면 이미 만든 썸네일 ObjectURL 을 모두 해제한다.
+    for (const thumb of thumbs) URL.revokeObjectURL(thumb.previewUrl);
+    throw error;
   } finally {
     await doc.loadingTask.destroy();
+  }
+
+  return thumbs;
+}
+
+/**
+ * 페이지 항목(원본 PDF + 원본 페이지 번호)들을 **주어진 순서 그대로** 고해상도 렌더링한다.
+ * 같은 원본 PDF 에 속한 페이지들은 문서를 한 번만 열어 재사용하고, 끝나면 모두 정리한다.
+ */
+export async function renderPdfPageRefsToImages(
+  items: PdfPageRef[],
+  options: RenderOptions,
+  onPage?: (done: number, total: number) => void,
+): Promise<RenderedPdfPage[]> {
+  const docs = new Map<File, PDFDocumentProxy>();
+  const scale = RENDER_SCALE[options.scale];
+  const result: RenderedPdfPage[] = [];
+
+  try {
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      let doc = docs.get(item.file);
+      if (!doc) {
+        doc = await loadPdfDocument(await item.file.arrayBuffer());
+        docs.set(item.file, doc);
+      }
+
+      const page = await doc.getPage(item.pageNumber);
+      const rendered = await renderPdfPageToImage(page, scale, options.format);
+      result.push({
+        pageIndex: item.pageNumber,
+        blob: rendered.blob,
+        url: URL.createObjectURL(rendered.blob),
+        width: rendered.width,
+        height: rendered.height,
+      });
+      onPage?.(index + 1, items.length);
+    }
+  } catch (error) {
+    for (const page of result) URL.revokeObjectURL(page.url);
+    throw error;
+  } finally {
+    for (const doc of docs.values()) await doc.loadingTask.destroy();
   }
 
   return result;

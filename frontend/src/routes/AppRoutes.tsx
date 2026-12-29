@@ -12,7 +12,7 @@ import WorkflowLayout from './WorkflowLayout';
 export default function AppRoutes() {
   return (
     <Routes>
-      {/* 무로그인 PDF 변환 · OCR 5단계 워크플로 */}
+      {/* 무로그인 PDF 변환 워크플로 — Image → PDF 5단계 · PDF → Image 4단계(텍스트 인식 없음) */}
       <Route element={<WorkflowLayout />}>
         <Route path="/" element={<ModeStep />} />
         <Route path="/upload" element={<UploadStep />} />

@@ -12,14 +12,13 @@ import {
   ArrowRight,
   Check,
   CheckSquare,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   FileText,
   FolderOpen,
   Images,
   Info,
+  Loader2,
   Trash2,
   UploadCloud,
   X,
@@ -139,10 +138,23 @@ function computeDrop(
   };
 }
 
+function sourceName(file: WorkflowFile): string {
+  return file.kind === 'pdf-page' ? file.sourceFileName ?? file.file.name : file.file.name;
+}
+
+function fileLabel(file: WorkflowFile): string {
+  return file.kind === 'pdf-page'
+    ? `${sourceName(file)} ${file.pageNumber ?? 1}페이지`
+    : file.file.name;
+}
+
 function fileMeta(file: WorkflowFile): string {
+  if (file.kind === 'pdf-page') {
+    const total = file.sourcePageCount ? ` / ${file.sourcePageCount}` : '';
+    return `원본 p.${file.pageNumber ?? 1}${total}`;
+  }
   const parts: string[] = [formatBytes(file.file.size)];
-  if (file.kind === 'image' && file.width && file.height) parts.push(`${file.width}×${file.height}`);
-  if (file.kind === 'pdf' && file.pageCount) parts.push(`${file.pageCount}페이지`);
+  if (file.width && file.height) parts.push(`${file.width}×${file.height}`);
   return parts.join(' · ');
 }
 
@@ -151,10 +163,11 @@ const TOOL_BUTTON =
 
 export default function UploadStep() {
   const navigate = useNavigate();
-  const { mode, files, attachFiles, removeFile, moveFile, moveFilesTo, clearFiles } = usePdfWorkflowStore();
+  const { mode, files, attachFiles, removeFile, moveFilesTo, clearFiles } = usePdfWorkflowStore();
   const [dragActive, setDragActive] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [selecting, setSelecting] = useState(false);
@@ -418,11 +431,15 @@ export default function UploadStep() {
     if (incoming.length === 0) return;
     setBusy(true);
     setErrors([]);
+    setImportProgress(mode === 'pdf-to-image' ? { done: 0, total: 0 } : null);
     try {
-      const { errors: nextErrors } = await attachFiles(incoming);
+      const { errors: nextErrors } = await attachFiles(incoming, (done, total) => {
+        setImportProgress({ done, total });
+      });
       setErrors(nextErrors);
     } finally {
       setBusy(false);
+      setImportProgress(null);
       if (inputRef.current) inputRef.current.value = '';
     }
   };
@@ -470,7 +487,8 @@ export default function UploadStep() {
     }
   };
 
-  const goNext = () => navigate('/ocr');
+  // PDF → Image 는 텍스트 인식 단계 없이 변환 설정으로 바로 넘어간다.
+  const goNext = () => navigate(mode === 'pdf-to-image' ? '/merge' : '/ocr');
 
   return (
     <>
@@ -587,6 +605,22 @@ export default function UploadStep() {
             onChange={(event) => void handleIncoming(event.target.files)}
           />
 
+          {/* PDF 페이지 썸네일 렌더링 진행 상태 */}
+          {mode === 'pdf-to-image' && busy && (
+            <div
+              role="status"
+              data-testid="import-progress"
+              className="mt-4 flex items-center gap-2.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-[13px] font-medium text-blue-700"
+            >
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
+              <span className="min-w-0 truncate">
+                {importProgress && importProgress.total > 0
+                  ? `페이지 불러오는 중… ${importProgress.done} / ${importProgress.total}`
+                  : '페이지 불러오는 중…'}
+              </span>
+            </div>
+          )}
+
           {/* 오류 안내 */}
           {errors.length > 0 && (
             <div
@@ -617,8 +651,11 @@ export default function UploadStep() {
             <div className="mt-5 md:mt-7">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                  첨부된 파일
-                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-600">
+                  {isImageMode ? '첨부된 이미지' : '변환할 페이지'}
+                  <span
+                    data-testid="tile-count"
+                    className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-600"
+                  >
                     {files.length}
                   </span>
                 </h2>
@@ -631,249 +668,202 @@ export default function UploadStep() {
                 </button>
               </div>
 
-              {isImageMode ? (
-                <>
-                  {/* 선택 모드 툴바 */}
-                  {selecting && (
-                    <div
-                      data-testid="selection-toolbar"
-                      className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl border border-blue-200 bg-blue-50/80 px-2.5 py-2"
+              {/* 선택 모드 툴바 */}
+              {selecting && (
+                <div
+                  data-testid="selection-toolbar"
+                  className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl border border-blue-200 bg-blue-50/80 px-2.5 py-2"
+                >
+                  <span className="mr-auto inline-flex items-center gap-1.5 text-[12.5px] font-bold text-blue-700">
+                    <CheckSquare className="h-3.5 w-3.5" aria-hidden />
+                    {selectedIds.length}개 선택됨
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button type="button" onClick={selectAll} className={TOOL_BUTTON}>
+                      전체 선택
+                    </button>
+                    <IconButton
+                      label="선택 항목 앞으로 이동"
+                      size="sm"
+                      disabled={!canMoveBack}
+                      onClick={() => moveSelection(-1)}
                     >
-                      <span className="mr-auto inline-flex items-center gap-1.5 text-[12.5px] font-bold text-blue-700">
-                        <CheckSquare className="h-3.5 w-3.5" aria-hidden />
-                        {selectedIds.length}개 선택됨
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1">
-                        <button type="button" onClick={selectAll} className={TOOL_BUTTON}>
-                          전체 선택
-                        </button>
-                        <IconButton
-                          label="선택 항목 앞으로 이동"
-                          size="sm"
-                          disabled={!canMoveBack}
-                          onClick={() => moveSelection(-1)}
-                        >
-                          <ChevronLeft className="h-4 w-4" aria-hidden />
-                        </IconButton>
-                        <IconButton
-                          label="선택 항목 뒤로 이동"
-                          size="sm"
-                          disabled={!canMoveForward}
-                          onClick={() => moveSelection(1)}
-                        >
-                          <ChevronRight className="h-4 w-4" aria-hidden />
-                        </IconButton>
-                        <button
-                          type="button"
-                          onClick={removeSelected}
-                          className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11.5px] font-semibold text-red-600 transition-colors hover:border-red-200 hover:bg-red-50"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                          선택 삭제
-                        </button>
-                        <button
-                          type="button"
-                          onClick={clearSelection}
-                          className="inline-flex h-7 items-center gap-1 rounded-lg border border-blue-200 bg-white px-2.5 text-[11.5px] font-semibold text-blue-700 transition-colors hover:bg-blue-100"
-                        >
-                          완료
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                      <ChevronLeft className="h-4 w-4" aria-hidden />
+                    </IconButton>
+                    <IconButton
+                      label="선택 항목 뒤로 이동"
+                      size="sm"
+                      disabled={!canMoveForward}
+                      onClick={() => moveSelection(1)}
+                    >
+                      <ChevronRight className="h-4 w-4" aria-hidden />
+                    </IconButton>
+                    <button
+                      type="button"
+                      onClick={removeSelected}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11.5px] font-semibold text-red-600 transition-colors hover:border-red-200 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                      선택 삭제
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearSelection}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-blue-200 bg-white px-2.5 text-[11.5px] font-semibold text-blue-700 transition-colors hover:bg-blue-100"
+                    >
+                      완료
+                    </button>
+                  </div>
+                </div>
+              )}
 
-                  {/* 바둑판 그리드 */}
-                  <div className="relative mt-3">
-                    <ul
-                      ref={gridRef}
-                      data-testid="upload-grid"
-                      className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 md:gap-3.5"
-                    >
-                      {files.map((file, index) => {
-                        const selected = selectedSet.has(file.id);
-                        const isDragSource = dragSet.has(file.id);
-                        const isDropTarget = dragState?.targetId === file.id;
-                        return (
-                          <li
-                            key={file.id}
-                            ref={(element) => {
-                              if (element) tileEls.current.set(file.id, element);
-                              else tileEls.current.delete(file.id);
-                            }}
-                            data-testid="upload-tile"
-                            data-file-id={file.id}
-                            data-index={index}
-                            data-selected={selected ? 'true' : 'false'}
-                            onPointerDown={(event) => handleTilePointerDown(event, file.id)}
-                            onContextMenu={(event) => event.preventDefault()}
-                            className={cn(
-                              'relative select-none touch-manipulation',
-                              isDragSource && 'opacity-40',
+              {/* 바둑판 그리드 — Image → PDF 는 이미지, PDF → Image 는 PDF 페이지별 타일 */}
+              <div className="relative mt-3">
+                <ul
+                  ref={gridRef}
+                  data-testid="upload-grid"
+                  className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 md:gap-3.5"
+                >
+                  {files.map((file, index) => {
+                    const selected = selectedSet.has(file.id);
+                    const isDragSource = dragSet.has(file.id);
+                    const isDropTarget = dragState?.targetId === file.id;
+                    const isPdfPage = file.kind === 'pdf-page';
+                    return (
+                      <li
+                        key={file.id}
+                        ref={(element) => {
+                          if (element) tileEls.current.set(file.id, element);
+                          else tileEls.current.delete(file.id);
+                        }}
+                        data-testid="upload-tile"
+                        data-file-id={file.id}
+                        data-index={index}
+                        data-kind={file.kind}
+                        data-page-number={file.pageNumber ?? ''}
+                        data-source-name={isPdfPage ? sourceName(file) : ''}
+                        data-selected={selected ? 'true' : 'false'}
+                        onPointerDown={(event) => handleTilePointerDown(event, file.id)}
+                        onContextMenu={(event) => event.preventDefault()}
+                        className={cn(
+                          'relative select-none touch-manipulation',
+                          isDragSource && 'opacity-40',
+                        )}
+                      >
+                        <div
+                          className={cn(
+                            'overflow-hidden rounded-xl border-2 bg-white shadow-sm transition-shadow',
+                            selected
+                              ? 'border-blue-500 ring-2 ring-blue-500/20'
+                              : isDropTarget
+                                ? 'border-blue-400 ring-2 ring-blue-400/30'
+                                : 'border-slate-200',
+                          )}
+                        >
+                          <div className="relative aspect-[3/4] overflow-hidden bg-slate-100">
+                            {file.previewUrl ? (
+                              <img
+                                src={file.previewUrl}
+                                alt={fileLabel(file)}
+                                draggable={false}
+                                className={cn(
+                                  'absolute inset-0 h-full w-full',
+                                  isPdfPage ? 'bg-white object-contain' : 'object-cover',
+                                )}
+                              />
+                            ) : (
+                              <span className="absolute inset-0 flex items-center justify-center">
+                                <FileText className="h-8 w-8 text-red-400" aria-hidden />
+                              </span>
                             )}
-                          >
-                            <div
+                            {/* 현재 출력 순서 배지 */}
+                            <span
+                              data-testid="order-badge"
+                              className="absolute left-1.5 top-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-blue-600/95 px-1.5 text-[11px] font-bold text-white shadow ring-2 ring-white"
+                            >
+                              {index + 1}
+                            </span>
+                            {/* 선택 체크 */}
+                            <button
+                              type="button"
+                              aria-label={
+                                selected ? `${fileLabel(file)} 선택 해제` : `${fileLabel(file)} 선택`
+                              }
+                              aria-pressed={selected}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                toggleSelection(file.id);
+                              }}
                               className={cn(
-                                'overflow-hidden rounded-xl border-2 bg-white shadow-sm transition-shadow',
+                                'absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full border-2 shadow-sm transition-colors',
                                 selected
-                                  ? 'border-blue-500 ring-2 ring-blue-500/20'
-                                  : isDropTarget
-                                    ? 'border-blue-400 ring-2 ring-blue-400/30'
-                                    : 'border-slate-200',
+                                  ? 'border-blue-600 bg-blue-600 text-white'
+                                  : 'border-white/90 bg-slate-900/25 text-transparent hover:bg-slate-900/45',
                               )}
                             >
-                              <div className="relative aspect-[3/4] overflow-hidden bg-slate-100">
-                                {file.previewUrl ? (
-                                  <img
-                                    src={file.previewUrl}
-                                    alt={file.file.name}
-                                    draggable={false}
-                                    className="absolute inset-0 h-full w-full object-cover"
-                                  />
-                                ) : (
-                                  <span className="absolute inset-0 flex items-center justify-center">
-                                    <FileText className="h-8 w-8 text-red-400" aria-hidden />
-                                  </span>
-                                )}
-                                {/* 순서 배지 */}
-                                <span className="absolute left-1.5 top-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-blue-600/95 px-1.5 text-[11px] font-bold text-white shadow ring-2 ring-white">
-                                  {index + 1}
-                                </span>
-                                {/* 선택 체크 */}
-                                <button
-                                  type="button"
-                                  aria-label={
-                                    selected ? `${file.file.name} 선택 해제` : `${file.file.name} 선택`
-                                  }
-                                  aria-pressed={selected}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    toggleSelection(file.id);
-                                  }}
-                                  className={cn(
-                                    'absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full border-2 shadow-sm transition-colors',
-                                    selected
-                                      ? 'border-blue-600 bg-blue-600 text-white'
-                                      : 'border-white/90 bg-slate-900/25 text-transparent hover:bg-slate-900/45',
-                                  )}
-                                >
-                                  <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />
-                                </button>
-                                {/* 개별 삭제 */}
-                                <button
-                                  type="button"
-                                  aria-label={`${file.file.name} 삭제`}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    removeFile(file.id);
-                                  }}
-                                  className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-500 shadow-sm transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                                >
-                                  <X className="h-3.5 w-3.5" aria-hidden />
-                                </button>
-                                {selected && (
-                                  <span
-                                    aria-hidden
-                                    className="pointer-events-none absolute inset-0 bg-blue-600/10"
-                                  />
-                                )}
-                              </div>
-                              <div className="px-2 py-1.5">
-                                <p
-                                  className="truncate text-[11.5px] font-semibold text-slate-800 md:text-xs"
-                                  title={file.file.name}
-                                >
-                                  {middleTruncate(file.file.name, 24)}
-                                </p>
-                                <p className="mt-0.5 truncate text-[10.5px] text-slate-400 md:text-[11px]">
-                                  {fileMeta(file)}
-                                </p>
-                              </div>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                    {dragState?.indicator && (
-                      <span
-                        aria-hidden
-                        data-testid="drop-indicator"
-                        className="pointer-events-none absolute z-10 w-1 rounded-full bg-blue-500 shadow-[0_0_0_3px_rgba(59,130,246,0.25)]"
-                        style={{
-                          left: dragState.indicator.left,
-                          top: dragState.indicator.top,
-                          height: dragState.indicator.height,
-                        }}
-                      />
-                    )}
-                  </div>
-                  <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-400 md:text-xs">
-                    <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                    <span className="md:hidden">
-                      길게 눌러 선택 · 선택 후 다시 길게 눌러 여러 장 이동
-                    </span>
-                    <span className="hidden md:inline">
-                      드래그해 순서 변경 · 체크로 여러 장 선택 후 묶음 이동
-                    </span>
-                  </p>
-                </>
-              ) : (
-                <ul className="mt-3 space-y-2.5">
-                  {files.map((file, index) => (
-                    <li
-                      key={file.id}
-                      className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm shadow-slate-200/50 md:p-3"
-                    >
-                      <span className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-500 ring-1 ring-slate-200">
-                        <FileText className="h-6 w-6" aria-hidden />
-                        <span className="absolute -left-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white ring-2 ring-white">
-                          {index + 1}
-                        </span>
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p
-                          className="truncate text-[13px] font-semibold text-slate-800 md:text-sm"
-                          title={file.file.name}
-                        >
-                          {middleTruncate(file.file.name, 30)}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-slate-500 md:text-xs">
-                          {fileMeta(file)}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        {files.length > 1 && (
-                          <>
-                            <IconButton
-                              label="위로 이동"
-                              size="sm"
-                              disabled={index === 0}
-                              onClick={() => moveFile(file.id, -1)}
+                              <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />
+                            </button>
+                            {/* 개별 삭제 */}
+                            <button
+                              type="button"
+                              aria-label={`${fileLabel(file)} 삭제`}
+                              data-testid="tile-remove"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                removeFile(file.id);
+                              }}
+                              className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-500 shadow-sm transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                             >
-                              <ChevronUp className="h-4 w-4" aria-hidden />
-                            </IconButton>
-                            <IconButton
-                              label="아래로 이동"
-                              size="sm"
-                              disabled={index === files.length - 1}
-                              onClick={() => moveFile(file.id, 1)}
+                              <X className="h-3.5 w-3.5" aria-hidden />
+                            </button>
+                            {selected && (
+                              <span
+                                aria-hidden
+                                className="pointer-events-none absolute inset-0 bg-blue-600/10"
+                              />
+                            )}
+                          </div>
+                          <div className="px-2 py-1.5">
+                            <p
+                              className="truncate text-[11.5px] font-semibold text-slate-800 md:text-xs"
+                              title={sourceName(file)}
                             >
-                              <ChevronDown className="h-4 w-4" aria-hidden />
-                            </IconButton>
-                          </>
-                        )}
-                        <IconButton
-                          label="파일 삭제"
-                          size="sm"
-                          tone="danger"
-                          onClick={() => removeFile(file.id)}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                        </IconButton>
-                      </div>
-                    </li>
-                  ))}
+                              {middleTruncate(sourceName(file), 24)}
+                            </p>
+                            <p
+                              data-testid="tile-meta"
+                              className="mt-0.5 truncate text-[10.5px] text-slate-400 md:text-[11px]"
+                            >
+                              {fileMeta(file)}
+                            </p>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
-              )}
+                {dragState?.indicator && (
+                  <span
+                    aria-hidden
+                    data-testid="drop-indicator"
+                    className="pointer-events-none absolute z-10 w-1 rounded-full bg-blue-500 shadow-[0_0_0_3px_rgba(59,130,246,0.25)]"
+                    style={{
+                      left: dragState.indicator.left,
+                      top: dragState.indicator.top,
+                      height: dragState.indicator.height,
+                    }}
+                  />
+                )}
+              </div>
+              <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-400 md:text-xs">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span className="md:hidden">
+                  길게 눌러 선택 · 선택 후 다시 길게 눌러 여러 장 이동
+                </span>
+                <span className="hidden md:inline">
+                  드래그해 순서 변경 · 체크로 여러 장 선택 후 묶음 이동
+                </span>
+              </p>
             </div>
           )}
 
@@ -909,7 +899,10 @@ export default function UploadStep() {
                 src={file.previewUrl}
                 alt=""
                 draggable={false}
-                className="absolute inset-0 h-full w-full rounded-md border border-white object-cover shadow-sm"
+                className={cn(
+                  'absolute inset-0 h-full w-full rounded-md border border-white shadow-sm',
+                  file.kind === 'pdf-page' ? 'bg-white object-contain' : 'object-cover',
+                )}
                 style={{
                   transform: `translate(${(index - (visible.length - 1) / 2) * 5}px, ${-index * 2}px) rotate(${(index - (visible.length - 1) / 2) * 6}deg)`,
                   zIndex: visible.length - index,

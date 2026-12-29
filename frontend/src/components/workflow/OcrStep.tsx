@@ -48,8 +48,8 @@ export default function OcrStep() {
 
   if (!mode) return <Navigate to="/" replace />;
   if (files.length === 0) return <Navigate to="/upload" replace />;
-
-  const isImageMode = mode === 'image-to-pdf';
+  // PDF → Image 는 텍스트 인식 단계를 쓰지 않는다. 직접 진입하면 변환 설정으로 보낸다.
+  if (mode === 'pdf-to-image') return <Navigate to="/merge" replace />;
 
   const handleSkip = () => {
     skipOcr();
@@ -59,24 +59,24 @@ export default function OcrStep() {
   const handleRun = async () => {
     if (running) return;
     if (!ocrApiKey.trim()) {
-      setError('Google Cloud Vision API 키를 입력하거나, "건너뛰고 다음으로"를 눌러 OCR 없이 진행해 주세요.');
+      setError(
+        'Google Cloud Vision API 키를 입력하거나, "건너뛰고 다음으로"를 눌러 텍스트 인식 없이 진행해 주세요.',
+      );
       keyInputRef.current?.focus();
       return;
     }
     setError(null);
     setRunning(true);
-    setProgress('OCR을 준비하는 중…');
+    setProgress('텍스트 인식을 준비하는 중…');
     try {
       const { runOcrOnFiles } = await import('../../utils/ocr');
       const pages = await runOcrOnFiles({
         files: files.map((file) => ({
           id: file.id,
           file: file.file,
-          kind: file.kind,
           width: file.width,
           height: file.height,
         })),
-        mode,
         apiKey: ocrApiKey.trim(),
         language: ocrLanguage,
         onProgress: setProgress,
@@ -86,8 +86,8 @@ export default function OcrStep() {
     } catch (caught) {
       setError(
         caught instanceof Error
-          ? `OCR에 실패했습니다: ${caught.message}`
-          : 'OCR에 실패했습니다. API 키와 네트워크 상태를 확인해 주세요.',
+          ? `텍스트 인식에 실패했습니다: ${caught.message}`
+          : '텍스트 인식에 실패했습니다. API 키와 네트워크 상태를 확인해 주세요.',
       );
     } finally {
       setRunning(false);
@@ -100,7 +100,7 @@ export default function OcrStep() {
       <div className="mx-auto w-full max-w-3xl px-4 pb-28 pt-5 md:px-6 md:pb-12 md:pt-8">
         {/* 제목 */}
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">OCR 텍스트 인식</h1>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">텍스트 인식</h1>
           <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
             선택 사항 · 건너뛰기 가능
           </span>
@@ -116,7 +116,7 @@ export default function OcrStep() {
           </span>
           <div className="min-w-0">
             <p className="text-[13px] font-semibold text-slate-800 md:text-sm">
-              OCR을 건너뛰어도 변환은 그대로 진행됩니다.
+              텍스트 인식을 건너뛰어도 변환은 그대로 진행됩니다.
             </p>
             <p className="mt-0.5 text-[12px] leading-relaxed text-slate-500 md:text-[13px]">
               텍스트 인식이 필요 없다면 아래{' '}
@@ -213,13 +213,9 @@ export default function OcrStep() {
               <FileSearch className="h-[18px] w-[18px]" aria-hidden />
             </span>
             <div className="min-w-0">
-              <p className="text-[13px] font-semibold text-slate-800 md:text-sm">
-                {isImageMode ? 'Searchable PDF 생성' : '페이지별 텍스트(.txt) 함께 저장'}
-              </p>
+              <p className="text-[13px] font-semibold text-slate-800 md:text-sm">Searchable PDF 생성</p>
               <p className="mt-1 break-keep text-[12px] leading-relaxed text-slate-500 md:text-[13px]">
-                {isImageMode
-                  ? '원본 이미지 위에 투명 텍스트 레이어를 얹어, 검색과 복사가 가능한 Searchable PDF로 만듭니다.'
-                  : 'PDF → 이미지 모드에서는 변환된 각 페이지 이미지와 함께 인식된 텍스트(.txt)를 ZIP에 담아 드립니다.'}
+                원본 이미지 위에 투명 텍스트 레이어를 얹어, 검색과 복사가 가능한 Searchable PDF로 만듭니다.
               </p>
               <p className="mt-1.5 text-[11px] text-slate-400">
                 Google Cloud Vision의 월 1,000페이지 무료 한도 안에서 사용자 본인 API 키로 과금됩니다.
@@ -274,7 +270,7 @@ export default function OcrStep() {
               loading={running}
               icon={<Sparkles className="h-4 w-4" aria-hidden />}
             >
-              {running ? 'OCR 실행 중…' : ko.actions.runOcr}
+              {running ? '텍스트 인식 실행 중…' : ko.actions.runOcr}
             </Button>
           </div>
         </section>
@@ -299,7 +295,7 @@ export default function OcrStep() {
           onClick={() => void handleRun()}
           icon={<Sparkles className="h-4 w-4" aria-hidden />}
         >
-          {running ? '인식 중…' : 'OCR 실행'}
+          {running ? '인식 중…' : '텍스트 인식 실행'}
         </Button>
       </MobileActionBar>
     </>
