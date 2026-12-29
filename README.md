@@ -1,6 +1,6 @@
 # 📄 pdf-ocr-studio
 
-**무료 PDF 변환 · 이미지 내보내기 · BYOK AI OCR 웹앱** — 알PDF / vFlat Scan의 무료 대체를 목표로 합니다.
+**무료 PDF 변환 · 이미지 내보내기 · BYOK AI OCR 웹앱** — 유료 PDF 변환·OCR 도구의 무료 대체를 목표로 합니다.
 
 ## 주요 기능
 
@@ -11,7 +11,7 @@
 
 ## 원칙
 
-1. **기본 기능은 로그인 없이 바로** 사용한다. (Flexcil 벤치마크)
+1. **기본 기능은 로그인 없이 바로** 사용한다.
 2. **로그인은 선택형 Google OAuth 하나**(서버 세션 Cookie). Drive 동기화 · 이력 · 프리셋을 쓸 때만 로그인하며, 사용자는 Google Drive API를 따로 활성화할 필요가 없다.
 3. **BYOK API 키는 서버 DB · KMS · Secret Manager에 저장하지 않는다.** 기본은 브라우저 메모리/`sessionStorage`, 기기 간 동기화는 사용자 본인 Google Drive 숨김 폴더(`drive.appdata`) + 선택적 PIN(Web Crypto AES-GCM) E2EE.
 4. **파일 원문은 서버에 저장하지 않는다.** 서버 DB에는 계정 · 연동 · 프리셋 · 작업 메타 이력만 두며, 작업 이력(`PROCESSING_LOGS`)은 Google Drive 연동을 활성화(`DRIVE_SYNC_ENABLED = 'Y'`)한 사용자가 Drive에 동기화한 작업만 기록한다.

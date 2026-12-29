@@ -22,7 +22,7 @@
 
 ## 핵심 원칙 요약
 
-1. **무료 대체재** — 알PDF · vFlat Scan 같은 유료 도구의 PDF 변환 · 이미지 내보내기 · 텍스트 인식 기능을 무료 웹앱으로 만든다. **스캔(카메라 촬영 · 원근 보정)은 제외**, **Word ↔ PDF 변환은 보류**.
+1. **무료 대체재** — 유료 PDF 변환 · OCR 도구의 PDF 변환 · 이미지 내보내기 · 텍스트 인식 기능을 무료 웹앱으로 만든다. **스캔(카메라 촬영 · 원근 보정)은 제외**, **Word ↔ PDF 변환은 보류**.
 2. **로그인 없이 핵심 기능 즉시 사용** — PDF 변환 · 이미지 내보내기 · BYOK OCR은 무로그인으로 동작한다. 로그인은 Google OAuth 하나의 선택형 기능(기기 간 동기화 · 이력 · 프리셋)이다.
 3. **Google Drive 연동** — 사용자는 Google Drive API를 따로 활성화할 필요 없이 로그인 · 권한 허용 한 번으로 연동한다(`drive.file` · `drive.appdata` 비민감 스코프만 사용).
 4. **BYOK API 키 서버 미저장** — 사용자 본인 Google Cloud Vision API 키를 사용하고, 키는 서버 DB · KMS · Secret Manager · `localStorage` 평문에 두지 않는다. 기본은 브라우저 메모리/`sessionStorage`, 기기 간 동기화는 사용자 본인 Drive `drive.appdata` + 선택적 PIN E2EE.

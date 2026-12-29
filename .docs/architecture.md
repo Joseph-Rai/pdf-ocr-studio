@@ -8,7 +8,7 @@
 
 ## 0. 제품 개요와 범위
 
-- **목표**: 알PDF / vFlat Scan 같은 유료 도구의 대체 — **무료 PDF 변환 · 이미지 내보내기 + BYOK AI OCR 웹앱**
+- **목표**: 유료 PDF 변환·OCR 도구의 대체 — **무료 PDF 변환 · 이미지 내보내기 + BYOK AI OCR 웹앱**
 - **1차 MVP 범위**: 3단계 로드맵(9-1) — ① PDF ↔ 이미지 · 병합 · 분할 · 회전 · 페이지 삭제 → ② Google Cloud Vision BYOK OCR + 텍스트 위치 오버레이 → ③ **Searchable PDF** 생성 · Drive 동기화. **Word ↔ PDF 변환은 후순위 보류**(ADR-008)
 - **범위 밖**: **스캔(카메라 촬영 · 원근 보정)** — 제외. **Word → PDF / PDF → Word 문서 변환** — 1차 MVP 제외(ADR-008)
 - **DAU 집계**: **Google Analytics 4 (GA4)** 이벤트 기반. 서버는 별도 집계 테이블을 두지 않는다.
@@ -22,7 +22,7 @@
 | 기본 사용자 | **불필요 (무로그인 즉시 사용)** | PDF 병합 · 분할 · 회전, PDF → 이미지, 이미지 → PDF, 이미지 내보내기, BYOK AI OCR |
 | 로그인 사용자 (선택) | Google OAuth 1회 | 위 기능 전부 + Google Drive 기기 간 동기화(`drive.file`), Drive 동기화 시 작업 이력(`PROCESSING_LOGS` — Drive 연동 활성 시에만 기록), 변환 · OCR 프리셋(`USER_PRESETS`) |
 
-- Flexcil이 "기본 사용은 가볍게, 로그인은 기기 간 동기화·개인 설정을 위한 선택 기능"으로 동작하는 것과 같은 구조다.
+- 기본 사용은 가볍게, 로그인은 기기 간 동기화·개인 설정을 위한 선택 기능으로 동작하는 구조다.
 - 로그인하지 않은 작업과 Google Drive 연동을 활성화하지 않은 로그인 사용자의 작업은 GA4 이벤트로만 집계하고 서버 DB에는 남기지 않는다. `PROCESSING_LOGS`는 **Google Drive 연동(`DRIVE_SYNC_ENABLED = 'Y'`)을 활성화한 사용자가 Drive에 동기화한 작업만** 기록한다.
 
 ---
@@ -38,7 +38,7 @@
 | ADR-005 | 모든 테이블에 **공통 감사 컬럼 6종** + **Soft Delete(`DEL_YN` `'N'`/`'Y'`, 물리 삭제 없음)** | 사내 시스템과 같은 감사 추적 · 복구 가능성. Hibernate `@SQLRestriction`/`@SQLDelete`로 일관되게 강제 | UK 컬럼과 Soft Delete가 충돌하는 재가입 · 재연결은 삭제 행 복원으로 처리(4-2 · ERD 문서 참고) |
 | ADR-006 | **서버 DB에 파일 원문 · 추출 텍스트 · API 키를 저장하지 않는다.** 서버 DB는 `USERS`, `OAUTH_ACCOUNTS`, `USER_PRESETS`, `PROCESSING_LOGS` 4개 테이블뿐 | 개인정보 · 유료 키 유출 시 영향 범위를 최소화한다 | 파일 동기화는 Google Drive(`drive.file`)에만. `PROCESSING_LOGS`는 Google Drive 연동 활성(`DRIVE_SYNC_ENABLED = 'Y'`) 시 Drive에 동기화한 작업의 메타데이터만 |
 | ADR-007 | DAU는 **GA4**로 집계. 호스팅은 후속 결정(→ ADR-011에서 확정), PWA 여부는 후속 결정 | 별도 분석 저장소·테이블을 만들지 않는다 | GA4 스크립트 · 측정 ID는 프론트 환경 변수로 주입 |
-| ADR-008 | **Word ↔ PDF 문서 변환은 1차 MVP에서 제외(후순위 보류)** | 브라우저 JS만으로는 표 · 폰트 · 줄바꿈이 깨져 알PDF 수준의 품질이 나오지 않는다. 1차 MVP는 이미지 · PDF 변환과 Searchable PDF OCR에 집중한다 | 향후 Word → PDF는 백엔드 **LibreOffice Headless**, PDF → Word는 AI/레이아웃 파서 기반 재구성으로 별도 검토 |
+| ADR-008 | **Word ↔ PDF 문서 변환은 1차 MVP에서 제외(후순위 보류)** | 브라우저 JS만으로는 표 · 폰트 · 줄바꿈이 깨져 상용 PDF 도구 수준의 품질이 나오지 않는다. 1차 MVP는 이미지 · PDF 변환과 Searchable PDF OCR에 집중한다 | 향후 Word → PDF는 백엔드 **LibreOffice Headless**, PDF → Word는 AI/레이아웃 파서 기반 재구성으로 별도 검토 |
 | ADR-009 | OCR 결과물은 **Searchable PDF**(원본 이미지 + Bounding Box 투명 텍스트 레이어)를 기본 목표로 고정. 엔진은 **Google Cloud Vision API `DOCUMENT_TEXT_DETECTION`** | `page → block → paragraph → word → symbol` 단위 정확한 Bounding Box를 주고, **브라우저 CORS 직접 호출**이 가능해 파일 원문 · 사용자 API 키가 백엔드 서버를 전혀 통과하지 않는다(ADR-006). 월 1,000페이지(유닛) 무료, 초과 시 1,000유닛당 $1.50 | 일반 LLM(GPT/Gemini 프롬프트 OCR)은 픽셀 좌표 정확도가 떨어져 기본 엔진에서 제외(표 · 마크다운 요약 보조 옵션으로만 검토). 사용자 GCP 결제 계정 · Vision API 활성화 · API 키 발급 필요(BYOK 온보딩 안내) |
 | ADR-010 | 프론트 PDF 처리는 **`pdfjs-dist`(읽기 · 렌더링) + `pdf-lib`(생성 · 편집)** 2종으로 고정. 한글 텍스트 임베딩은 **`@pdf-lib/fontkit` + `NotoSansKR` 서브셋/지연 로딩(`lazy import`)** | 읽기(PDF.js)와 쓰기(pdf-lib)의 역할이 겹치지 않고 둘 다 브라우저 100% 로컬 처리라 무로그인 즉시 사용(ADR-001) · 서버 무저장(ADR-006)에 맞다 | 한글 폰트를 번들에 그대로 넣으면 수 MB이므로 서브셋 폰트 또는 lazy import로 초기 번들 크기를 늘리지 않는다 |
 | ADR-011 | 호스팅은 **Oracle Cloud Always Free — Ampere A1.Flex(ARM64, 최대 4 OCPU / 24GB RAM) 1대 VM**에 **Podman Compose**로 앱(단일 `bootJar`) + DB(MariaDB/MySQL) + 리버스 프록시 **Caddy**(Let's Encrypt HTTPS 자동 발급 · 갱신) 통합 운영 | 상시 무료 VM 중 Spring Boot + DB를 함께 올릴 사양이 사실상 유일하다. PDF · 이미지 변환이 브라우저 로컬 처리라 서버는 메타데이터 · 정적 자산만 서빙해 서울 리전을 고집할 이유가 없다 | 홈 리전은 평생 변경 불가 → ARM 재고가 잘 잡히는 도쿄 · 오사카 또는 미국 서부(산호세 · 피닉스) 우선. 유휴 회수 방지로 PAYG 전환 시 **예산 알림 필수**(무료 한도 내 $0). 도메인 · DNS는 추후 연결 |
@@ -48,7 +48,7 @@
 
 - 대부분의 변환(병합 · 분할 · 회전 · PDF → 이미지 · 이미지 → PDF)은 브라우저 로컬 처리(`pdf-lib`, `pdfjs-dist`)로 설계해 서버 왕복 없이 동작할 수 있다.
 - 로그인의 역할은 **부가 가치**다: (1) Google Drive `drive.file`로 결과물 · 작업 공간을 기기 간 동기화, (2) Google Drive 연동을 활성화하고 Drive에 동기화한 작업의 메타 이력(`PROCESSING_LOGS`), (3) 자주 쓰는 변환 · OCR 설정 프리셋(`USER_PRESETS`).
-- 그래서 로그인 화면은 "강제 관문"이 아니라 "동기화를 켤 때 거치는 선택지"로 둔다(Flexcil 벤치마크).
+- 그래서 로그인 화면은 "강제 관문"이 아니라 "동기화를 켤 때 거치는 선택지"로 둔다.
 
 ### 1-2. ADR-002 · 왜 Google OAuth 단일인가
 
@@ -177,7 +177,7 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 ### 1-8. ADR-008 · Word ↔ PDF 문서 변환은 1차 MVP에서 제외(후순위 보류)
 
 - **결정**: Word → PDF, PDF → Word 변환은 1차 MVP 범위에서 제외하고 후순위로 보류한다. 1차 MVP는 **PDF ↔ 이미지 · PDF 기본 편집 · Searchable PDF OCR**에 집중한다.
-- **이유**: 브라우저 JS만으로는 표 · 폰트 · 줄바꿈이 깨져 알PDF 수준의 품질이 나오지 않는다. 품질을 우선하면 서버 쪽 무거운 변환 엔진과 파일 업로드가 필요해 ADR-006(서버에 파일 원문 미저장)과도 충돌한다.
+- **이유**: 브라우저 JS만으로는 표 · 폰트 · 줄바꿈이 깨져 상용 PDF 도구 수준의 품질이 나오지 않는다. 품질을 우선하면 서버 쪽 무거운 변환 엔진과 파일 업로드가 필요해 ADR-006(서버에 파일 원문 미저장)과도 충돌한다.
 - **향후 도입 시 검토 방향**:
 
   | 변환 | 1차 MVP | 향후 검토 방향 |
