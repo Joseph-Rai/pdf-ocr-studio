@@ -82,7 +82,9 @@ export interface ScanQueueState {
 export const SCAN_QUEUE_CONCURRENCY = 1;
 
 export const DEFAULT_SCAN_QUEUE_OPTIONS: ScanQueueOptions = {
-  useUvdoc: true,
+  // 곡면 펴기는 기본 OFF — 이미 반듯한 이미지(스크린샷 · 평면 스캔)가 찌그러지지 않도록
+  // 사용자가 스캔 설정 · 보정하기 모달에서 직접 켤 때만 적용한다.
+  useUvdoc: false,
   removeFinger: false,
   filter: 'gray',
   removeShadow: true,

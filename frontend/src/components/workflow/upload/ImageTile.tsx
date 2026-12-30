@@ -1,5 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import { Check, FileText, Sparkles, X } from 'lucide-react';
+import { Check, FileText, Sparkles, Trash2, ZoomIn } from 'lucide-react';
 import { cn } from '../../../utils/cn';
 import ScanEnhanceSpinner from '../ScanEnhanceSpinner';
 import { formatBytes, middleTruncate } from '../../../utils/format';
@@ -10,7 +10,7 @@ export function sourceName(file: WorkflowFile): string {
   return file.kind === 'pdf-page' ? file.sourceFileName ?? file.file.name : file.file.name;
 }
 
-function fileLabel(file: WorkflowFile): string {
+export function fileLabel(file: WorkflowFile): string {
   return file.kind === 'pdf-page'
     ? `${sourceName(file)} ${file.pageNumber ?? 1}페이지`
     : file.file.name;
@@ -46,11 +46,21 @@ export interface ImageTileProps {
   tileEls: { current: Map<string, HTMLLIElement> };
   onPointerDown: (event: ReactPointerEvent<HTMLLIElement>, id: string) => void;
   onToggleSelect: (id: string) => void;
-  onEnhance: (file: WorkflowFile) => void;
+  /** 없으면 `보정` 버튼을 표시하지 않는다. */
+  onEnhance?: (file: WorkflowFile) => void;
   onRemove: (id: string) => void;
+  /** 모바일 확대 아이콘(🔍) 탭 — 원본 크게 보기 모달을 연다. */
+  onZoom?: (file: WorkflowFile) => void;
+  /** 데스크톱: 썸네일 위에 마우스가 올라오면 호출(1초 타이머 시작). */
+  onHoverStart?: (file: WorkflowFile, anchorRect: DOMRect) => void;
+  /** 데스크톱: 썸네일에서 마우스가 벗어나면 호출(타이머 취소 · 프리뷰 닫힘). */
+  onHoverCancel?: () => void;
 }
 
-/** 파일 바둑판의 개별 타일 (썸네일 · 순서 배지 · 선택 체크 · 보정 상태 · 보정/삭제 버튼) */
+/**
+ * 파일 바둑판의 개별 타일
+ * (썸네일 · 순서 배지 · 선택 체크 · 보정 상태 · 모바일 확대 아이콘 · 하단 빨간 휴지통 삭제 버튼)
+ */
 export default function ImageTile({
   file,
   index,
@@ -64,6 +74,9 @@ export default function ImageTile({
   onToggleSelect,
   onEnhance,
   onRemove,
+  onZoom,
+  onHoverStart,
+  onHoverCancel,
 }: ImageTileProps) {
   const isPdfPage = file.kind === 'pdf-page';
   // 대기 · 보정 중 · 실패는 타일 전체를 덮는 커버 + ✨ 스피너, 완료 · 취소됨은 작은 배지만
@@ -98,7 +111,17 @@ export default function ImageTile({
               : 'border-slate-200',
         )}
       >
-        <div className="relative aspect-[3/4] overflow-hidden bg-slate-100">
+        <div
+          onPointerEnter={(event) => {
+            if (event.pointerType !== 'mouse') return;
+            onHoverStart?.(file, event.currentTarget.getBoundingClientRect());
+          }}
+          onPointerLeave={(event) => {
+            if (event.pointerType !== 'mouse') return;
+            onHoverCancel?.();
+          }}
+          className="relative aspect-[3/4] overflow-hidden bg-slate-100"
+        >
           {file.previewUrl ? (
             <img
               src={file.previewUrl}
@@ -148,6 +171,8 @@ export default function ImageTile({
             type="button"
             aria-label={selected ? `${fileLabel(file)} 선택 해제` : `${fileLabel(file)} 선택`}
             aria-pressed={selected}
+            data-tile-action
+            onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
               onToggleSelect(file.id);
@@ -162,11 +187,13 @@ export default function ImageTile({
             <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />
           </button>
           {/* 스캔 보정 (Image → PDF 이미지 타일 전용) */}
-          {isImageMode && !isPdfPage && (
+          {onEnhance && isImageMode && !isPdfPage && (
             <button
               type="button"
               aria-label={`${fileLabel(file)} 스캔 보정`}
               data-testid="tile-enhance"
+              data-tile-action
+              onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
                 onEnhance(file);
@@ -198,36 +225,59 @@ export default function ImageTile({
               {BATCH_STATUS_LABEL[batchItem.status]}
             </span>
           )}
-          {/* 개별 삭제 */}
-          <button
-            type="button"
-            aria-label={`${fileLabel(file)} 삭제`}
-            data-testid="tile-remove"
-            onClick={(event) => {
-              event.stopPropagation();
-              onRemove(file.id);
-            }}
-            className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-500 shadow-sm transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-          >
-            <X className="h-3.5 w-3.5" aria-hidden />
-          </button>
+          {/* 모바일 전용 확대 아이콘 — 탭 영역 32×32px, 웹(데스크톱)은 1초 호버 미리보기가 메인 */}
+          {onZoom && (
+            <button
+              type="button"
+              aria-label={`${fileLabel(file)} 크게 보기`}
+              title="크게 보기"
+              data-testid="tile-zoom-button"
+              data-tile-action
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                onZoom(file);
+              }}
+              className="absolute bottom-1.5 right-1.5 flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-600 shadow-md transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 active:scale-95 md:hidden"
+            >
+              <ZoomIn className="h-4 w-4" aria-hidden />
+            </button>
+          )}
           {selected && (
             <span aria-hidden className="pointer-events-none absolute inset-0 bg-blue-600/10" />
           )}
         </div>
-        <div className="px-2 py-1.5">
-          <p
-            className="truncate text-[11.5px] font-semibold text-slate-800 md:text-xs"
-            title={sourceName(file)}
+        {/* 하단: 파일명 · 크기(왼쪽) + 빨간 휴지통 삭제 버튼(오른쪽 여백) */}
+        <div className="flex items-center gap-1 px-2 py-1.5">
+          <div className="min-w-0 flex-1">
+            <p
+              className="truncate text-[11.5px] font-semibold text-slate-800 md:text-xs"
+              title={sourceName(file)}
+            >
+              {middleTruncate(sourceName(file), 24)}
+            </p>
+            <p
+              data-testid="tile-meta"
+              className="mt-0.5 truncate text-[10.5px] text-slate-400 md:text-[11px]"
+            >
+              {fileMeta(file)}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="삭제"
+            title="삭제"
+            data-testid="tile-delete-button"
+            data-tile-action
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              onRemove(file.id);
+            }}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-red-500 transition-colors hover:bg-red-50 hover:text-red-600 active:bg-red-100"
           >
-            {middleTruncate(sourceName(file), 24)}
-          </p>
-          <p
-            data-testid="tile-meta"
-            className="mt-0.5 truncate text-[10.5px] text-slate-400 md:text-[11px]"
-          >
-            {fileMeta(file)}
-          </p>
+            <Trash2 className="h-4 w-4" aria-hidden />
+          </button>
         </div>
       </div>
     </li>

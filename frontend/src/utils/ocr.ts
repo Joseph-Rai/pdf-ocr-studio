@@ -14,12 +14,22 @@ export interface OcrInputFile {
   height?: number;
 }
 
-const LANGUAGE_HINTS: Record<OcrLanguage, string[]> = {
+/**
+ * 선택한 언어별 `imageContext.languageHints` 값.
+ * `auto` 는 키가 없다 — 요청 본문에 `imageContext` 자체를 넣지 않아 Vision 이 언어를 스스로 판별한다.
+ */
+const LANGUAGE_HINTS: Record<Exclude<OcrLanguage, 'auto'>, string[]> = {
   'ko+en': ['ko', 'en'],
   ko: ['ko'],
   en: ['en'],
   ja: ['ja'],
 };
+
+/** `auto` 면 빈 객체(→ 요청에 `imageContext` 미포함), 아니면 힌트만 담은 `imageContext` 를 돌려준다. */
+function languageContext(language: OcrLanguage): { imageContext?: { languageHints: string[] } } {
+  if (language === 'auto') return {};
+  return { imageContext: { languageHints: LANGUAGE_HINTS[language] } };
+}
 
 export const VISION_ENDPOINT = 'https://vision.googleapis.com/v1/images:annotate';
 /** 텍스트 인식 요청 1건의 제한 시간 (30초) */
@@ -158,7 +168,7 @@ export async function createOcrTask(
         {
           image: { content: base64 },
           features: [{ type: 'DOCUMENT_TEXT_DETECTION' }],
-          imageContext: { languageHints: LANGUAGE_HINTS[language] },
+          ...languageContext(language),
         },
       ],
     }),

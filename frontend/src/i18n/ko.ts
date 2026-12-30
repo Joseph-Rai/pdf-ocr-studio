@@ -56,4 +56,17 @@ export const ko = {
     'image-to-pdf': 'Image → PDF',
     'pdf-to-image': 'PDF → Image',
   },
+  /** 텍스트 인식 언어 힌트 설정 — 기본은 자동 인식이고, 언어 선택은 참고용 힌트임을 함께 안내한다. */
+  ocr: {
+    language: {
+      title: '인식 언어 힌트 (선택)',
+      description:
+        '기본은 자동 인식이에요. 특정 언어를 고르셔도 해당 언어로 고정되지 않고, 글자를 읽을 때 참고하는 힌트로만 쓰입니다.',
+      auto: '자동 인식',
+      autoHint: '추천 · 기본',
+      hint: '힌트',
+      summaryAuto: '인식 언어 자동 인식',
+      summaryHintPrefix: '언어 힌트',
+    },
+  },
 } as const;

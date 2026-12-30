@@ -22,7 +22,7 @@ export interface BatchEnhanceChoice {
 
 /** 카메라 자동 보정 · 별도 보정 모달의 기본값. */
 export const DEFAULT_BATCH_ENHANCE_CHOICE: BatchEnhanceChoice = {
-  useUvdoc: true,
+  useUvdoc: false,
   removeFinger: false,
   removeShadow: true,
   filter: 'gray',

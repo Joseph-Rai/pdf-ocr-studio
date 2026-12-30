@@ -36,7 +36,19 @@ export type PaperSize = 'a4' | 'letter' | 'original';
 export type Orientation = 'portrait' | 'landscape' | 'auto';
 export type MarginOption = 'none' | 'narrow' | 'normal';
 export type OutputFormat = 'png' | 'jpg';
-export type OcrLanguage = 'ko+en' | 'ko' | 'en' | 'ja';
+/**
+ * 정렬 기준 — 직접(manual, 첨부·이동한 현재 순서 유지) / 이름순(자연 정렬) / 날짜순(파일 수정 시각).
+ * `name` · `date` 상태에서 순서를 직접 바꾸면 자동으로 `manual` 로 전환된다.
+ */
+export type SortCriterion = 'manual' | 'name' | 'date';
+/** 정렬 방향 — 오름차순 / 내림차순 */
+export type SortDirection = 'asc' | 'desc';
+/**
+ * 텍스트 인식 언어 설정.
+ * - `auto`(기본): 언어 힌트를 보내지 않고 Google Vision 이 이미지의 언어를 스스로 판별한다.
+ * - 나머지: `imageContext.languageHints` 로 참고 힌트만 전달한다(해당 언어로 고정되지 않음).
+ */
+export type OcrLanguage = 'auto' | 'ko+en' | 'ko' | 'en' | 'ja';
 
 export interface PdfOptions {
   paper: PaperSize;
@@ -98,6 +110,10 @@ export interface WorkflowState {
   ocrPages: OcrPageResult[];
   /** 텍스트 인식 큐가 실행 중인지 (새로고침 · 이탈 경고 훅에서 사용) */
   ocrRunning: boolean;
+  /** 현재 파일 순서의 정렬 기준 — 초기값 `manual`(직접, 첨부 순서 그대로) */
+  sortCriterion: SortCriterion;
+  /** 이름순 · 날짜순일 때의 정렬 방향 — 초기값 오름차순 */
+  sortDirection: SortDirection;
   pdfOptions: PdfOptions;
   imageOptions: ImageOptions;
   result: WorkflowResult | null;
@@ -112,7 +128,12 @@ export interface WorkflowActions {
   removeFile: (id: string) => void;
   /** 기존 항목(같은 순서 · id 유지)을 보정한 새 이미지 파일로 교체한다. */
   replaceFile: (id: string, file: File) => Promise<boolean>;
+  /** 순서를 옮긴다(드래그 · 묶음 드래그 · 선택 툴바 이동). 순서가 실제로 바뀌면 정렬 기준이 `manual` 로 전환된다. */
   moveFilesTo: (ids: string[], targetId: string | null, before: boolean) => void;
+  /** 정렬 기준을 바꾼다. `name` · `date` 는 즉시 1회 재정렬, `manual` 은 현재 순서를 그대로 유지한다. */
+  setSortCriterion: (criterion: SortCriterion) => void;
+  /** 오름차순 ↔ 내림차순. `name` · `date` 상태이면 즉시 1회 재정렬한다. */
+  toggleSortDirection: () => void;
   clearFiles: () => void;
   setApiKey: (value: string) => void;
   setOcrLanguage: (value: OcrLanguage) => void;
@@ -133,9 +154,11 @@ function createInitialState(): WorkflowState {
     files: [],
     ocrEnabled: false,
     ocrApiKey: '',
-    ocrLanguage: 'ko+en',
+    ocrLanguage: 'auto',
     ocrPages: [],
     ocrRunning: false,
+    sortCriterion: 'manual',
+    sortDirection: 'asc',
     pdfOptions: { paper: 'a4', orientation: 'auto', margin: 'narrow' },
     imageOptions: { format: 'png', scale: 2 },
     result: null,
@@ -145,6 +168,49 @@ function createInitialState(): WorkflowState {
 /** 첨부 파일 미리보기용 ObjectURL 해제 */
 function releaseFileUrls(files: WorkflowFile[]): void {
   for (const file of files) if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
+}
+
+/**
+ * 정렬에 쓰는 표시 이름.
+ * - 이미지: 파일명 그대로
+ * - PDF 페이지: 원본 PDF 파일명 + 페이지 번호(0 채움) — 같은 PDF 안에서는 페이지 순서를 따릅니다.
+ */
+function sortName(file: WorkflowFile): string {
+  if (file.kind === 'pdf-page') {
+    return `${file.sourceFileName ?? file.file.name} ${String(file.pageNumber ?? 1).padStart(6, '0')}`;
+  }
+  return file.file.name;
+}
+
+/** 이름순(자연 정렬: img_2 < img_10) · 날짜순(파일 수정 시각) 비교 */
+function compareFiles(
+  a: WorkflowFile,
+  b: WorkflowFile,
+  criterion: Exclude<SortCriterion, 'manual'>,
+): number {
+  if (criterion === 'name') {
+    return sortName(a).localeCompare(sortName(b), 'ko', { numeric: true, sensitivity: 'base' });
+  }
+  return a.file.lastModified - b.file.lastModified;
+}
+
+/** 현재 파일 배열을 기준 · 방향대로 정렬한 결과(순서가 그대로면 빈 객체). */
+function sortedFilesState(
+  files: WorkflowFile[],
+  criterion: Exclude<SortCriterion, 'manual'>,
+  direction: SortDirection,
+): Partial<WorkflowState> {
+  const factor = direction === 'asc' ? 1 : -1;
+  // 같은 값(예: 같은 PDF 의 페이지 · 같은 수정 시각)은 방향과 무관하게 원래 상대 순서를 유지한다.
+  const indexed = files.map((file, index) => ({ file, index }));
+  indexed.sort((a, b) => {
+    const diff = compareFiles(a.file, b.file, criterion);
+    if (diff !== 0) return diff * factor;
+    return a.index - b.index;
+  });
+  const sorted = indexed.map((entry) => entry.file);
+  if (sorted.every((file, index) => file.id === files[index].id)) return {};
+  return { files: sorted };
 }
 
 /** 생성 결과(이미지 모드)의 ObjectURL 해제 */
@@ -232,7 +298,32 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
       }
       const files = [...remaining.slice(0, insertAt), ...moving, ...remaining.slice(insertAt)];
       if (files.every((file, index) => file.id === state.files[index].id)) return state;
-      return { files };
+      // 수동 이동으로 순서가 실제로 바뀌면 자동으로 '직접' 정렬로 전환한다.
+      return { files, sortCriterion: 'manual' };
+    });
+  },
+
+  setSortCriterion: (criterion) => {
+    set((state) => {
+      // '직접'은 지금 보이는 순서를 그대로 유지한다(재정렬 없음).
+      if (criterion === 'manual') {
+        return state.sortCriterion === 'manual' ? state : { sortCriterion: 'manual' };
+      }
+      return {
+        sortCriterion: criterion,
+        ...sortedFilesState(state.files, criterion, state.sortDirection),
+      };
+    });
+  },
+
+  toggleSortDirection: () => {
+    set((state) => {
+      const direction: SortDirection = state.sortDirection === 'asc' ? 'desc' : 'asc';
+      if (state.sortCriterion === 'manual') return { sortDirection: direction };
+      return {
+        sortDirection: direction,
+        ...sortedFilesState(state.files, state.sortCriterion, direction),
+      };
     });
   },
 
@@ -240,7 +331,7 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
     const previous = get();
     releaseFileUrls(previous.files);
     releaseResultUrls(previous.result);
-    set({ files: [], result: null, ocrPages: [] });
+    set({ files: [], result: null, ocrPages: [], sortCriterion: 'manual', sortDirection: 'asc' });
   },
 
   setApiKey: (value) => set({ ocrApiKey: value }),

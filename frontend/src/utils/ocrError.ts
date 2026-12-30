@@ -62,7 +62,7 @@ const TEMPLATES: Record<OcrErrorCode, OcrErrorTemplate> = {
   auth: {
     label: 'API 키 · 권한 오류',
     message: 'API 키가 올바르지 않거나 Vision API를 사용할 권한이 없습니다.',
-    hint: 'Google Cloud 콘솔에서 Cloud Vision API가 사용 설정되어 있는지, 발급한 키의 HTTP 리퍼러 제한에 현재 주소(localhost:5173 · 운영 도메인)가 포함되어 있는지 확인하세요.',
+    hint: 'Google Cloud 콘솔에서 Vision AI API가 아닌 Cloud Vision API(vision.googleapis.com)가 사용 설정되어 있는지 확인하세요. 이름이 비슷한 Vision AI API는 다른 서비스예요. 발급한 키의 HTTP 리퍼러 제한에 현재 주소(localhost:5173 · 운영 도메인)가 포함되어 있는지도 확인하세요.',
     retryable: false,
   },
   bad_request: {

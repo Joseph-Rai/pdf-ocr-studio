@@ -3,8 +3,6 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
-  FileText,
-  GripVertical,
   Image as ImageIcon,
   Layers,
   Loader2,
@@ -16,6 +14,12 @@ import {
 import Button from '../ui/Button';
 import StickyActionBar from './StickyActionBar';
 import SegmentedControl, { type SegmentedOption } from '../ui/SegmentedControl';
+import ImageGrid from './upload/ImageGrid';
+import SortControls from './upload/SortControls';
+import ClearAllButton from './upload/ClearAllButton';
+import SelectionToolbar from './upload/SelectionToolbar';
+import { useGridMultiDrag } from './upload/useGridMultiDrag';
+import { useFileSort } from './upload/useFileSort';
 import {
   usePdfWorkflowStore,
   type GeneratedImage,
@@ -26,13 +30,12 @@ import {
   type WorkflowFile,
   type WorkflowMode,
 } from '../../store/usePdfWorkflowStore';
+import type { ScanQueueItem } from '../../store/useScanQueueStore';
 import { ko } from '../../i18n/ko';
-import { cn } from '../../utils/cn';
 import {
   baseName,
   fileStamp,
   finalizeFileNamePart,
-  middleTruncate,
   sanitizeFileNamePart,
 } from '../../utils/format';
 
@@ -73,6 +76,9 @@ function firstSourceBaseName(files: WorkflowFile[]): string {
   return baseName(sourceName) || 'PDF';
 }
 
+/** 변환 설정 화면의 바둑판은 일괄 스캔 보정 배지를 표시하지 않는다. */
+const NO_BATCH_ITEMS: Record<string, ScanQueueItem> = {};
+
 /** 내보내기 파일명의 기본값(확장자 제외) */
 function defaultBaseName(mode: WorkflowMode | null, files: WorkflowFile[]): string {
   const stamp = fileStamp();
@@ -102,54 +108,6 @@ function InlineError({ message }: { message: string }) {
   );
 }
 
-/** 최종 페이지 순서를 보여 주는 읽기 전용 썸네일 */
-function PagePreviewTile({ file, index }: { file: WorkflowFile; index: number }) {
-  const isPdfPage = file.kind === 'pdf-page';
-  const caption = isPdfPage
-    ? `원본 p.${file.pageNumber ?? 1}`
-    : middleTruncate(file.file.name, 18);
-  const title = isPdfPage
-    ? `${file.sourceFileName ?? file.file.name} · 원본 ${file.pageNumber ?? 1}페이지`
-    : file.file.name;
-  return (
-    <li
-      data-testid="merge-preview-tile"
-      data-kind={file.kind}
-      data-page-number={file.pageNumber ?? ''}
-      data-source-name={isPdfPage ? file.sourceFileName ?? file.file.name : ''}
-      className="tile-cv overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm shadow-slate-200/50"
-    >
-      <div className="relative aspect-[3/4] bg-slate-100">
-        {file.previewUrl ? (
-          <img
-            src={file.previewUrl}
-            alt={isPdfPage ? `${file.sourceFileName ?? file.file.name} ${file.pageNumber ?? 1}페이지` : file.file.name}
-            loading="lazy"
-            decoding="async"
-            className={cn(
-              'absolute inset-0 h-full w-full',
-              isPdfPage ? 'bg-white object-contain' : 'object-cover',
-            )}
-          />
-        ) : (
-          <span className="absolute inset-0 flex items-center justify-center">
-            <FileText className="h-6 w-6 text-red-400" aria-hidden />
-          </span>
-        )}
-        <span
-          data-testid="merge-order-badge"
-          className="absolute left-1.5 top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white shadow ring-2 ring-white"
-        >
-          {index + 1}
-        </span>
-      </div>
-      <p className="truncate px-1.5 py-1 text-[10.5px] font-medium text-slate-500" title={title}>
-        {caption}
-      </p>
-    </li>
-  );
-}
-
 export default function MergeStep() {
   const navigate = useNavigate();
   const {
@@ -162,6 +120,9 @@ export default function MergeStep() {
     setPdfOptions,
     setImageOptions,
     setResult,
+    moveFilesTo,
+    removeFile,
+    clearFiles,
   } = usePdfWorkflowStore();
 
   const [running, setRunning] = useState(false);
@@ -169,6 +130,33 @@ export default function MergeStep() {
   const [error, setError] = useState<string | null>(null);
   const [defaultBase] = useState(() => defaultBaseName(mode, files));
   const [fileNameInput, setFileNameInput] = useState(defaultBase);
+
+  // 변환 설정 화면에서도 파일 첨부 화면과 같은 바둑판(ImageGrid)으로 바로 순서를 바꿉니다.
+  const {
+    selecting,
+    selectedIds,
+    selectedSet,
+    dragState,
+    dragSet,
+    dragFiles,
+    gridRef,
+    tileEls,
+    canMoveBack,
+    canMoveForward,
+    handleTilePointerDown,
+    toggleSelection,
+    selectAll,
+    clearSelection,
+    removeSelected,
+    moveSelection,
+    resetSelection,
+  } = useGridMultiDrag({ files, moveFilesTo, removeFile });
+  const {
+    criterion: sortCriterion,
+    direction: sortDirection,
+    onChangeCriterion: handleSortCriterion,
+    onToggleDirection: toggleSortDirection,
+  } = useFileSort();
 
   if (!mode) return <Navigate to="/" replace />;
   if (files.length === 0) return <Navigate to="/upload" replace />;
@@ -181,6 +169,11 @@ export default function MergeStep() {
   const ocrActive = isImageMode && ocrEnabled && ocrPages.length > 0;
   const formatLabel = imageOptions.format.toUpperCase();
   const scaleLabel = imageOptions.scale === 2 ? '2x · 216 DPI' : '1x · 108 DPI';
+
+  const handleClearAll = () => {
+    resetSelection();
+    clearFiles();
+  };
 
   const handleBuildPdf = async () => {
     if (running) return;
@@ -311,8 +304,8 @@ export default function MergeStep() {
           </div>
           <p className="mt-1 break-keep text-[13px] text-slate-500 md:text-sm">
             {isImageMode
-              ? '최종 페이지와 용지 설정을 확인하고 내보낼 파일명을 지정한 뒤 하나의 PDF로 합칩니다.'
-              : '현재 순서대로 페이지를 확인하고 출력 형식 · 해상도와 압축 파일명을 지정한 뒤 ZIP으로 내보냅니다.'}
+              ? '최종 페이지 순서와 용지 설정을 확인하고 내보낼 파일명을 지정한 뒤 하나의 PDF로 합칩니다. 아래 썸네일을 드래그하면 순서가 바로 바뀝니다.'
+              : '현재 순서대로 페이지를 확인하고 출력 형식 · 해상도와 압축 파일명을 지정한 뒤 ZIP으로 내보냅니다. 아래 썸네일을 드래그하면 순서가 바로 바뀝니다.'}
           </p>
         </div>
 
@@ -356,11 +349,11 @@ export default function MergeStep() {
         </StickyActionBar>
 
         <div className="mt-4 grid gap-4 md:mt-6 md:grid-cols-[minmax(0,1fr)_340px] md:gap-5">
-          {/* 왼쪽: 최종 페이지 미리보기 (읽기 전용 · 현재 순서) */}
+          {/* 왼쪽: 페이지 순서 바둑판 (변환 설정 화면에서 바로 선택 · 드래그 · 묶음 이동 · 삭제) */}
           <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-semibold text-slate-800">최종 페이지 미리보기</h2>
+                <h2 className="text-sm font-semibold text-slate-800">페이지 순서</h2>
                 <span
                   data-testid="merge-preview-count"
                   className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-600"
@@ -368,23 +361,43 @@ export default function MergeStep() {
                   총 {files.length}페이지
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => navigate('/upload')}
-                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 shadow-sm transition-colors hover:border-blue-200 hover:text-blue-600"
-              >
-                <GripVertical className="h-3.5 w-3.5 text-blue-600" aria-hidden />
-                순서 바꾸기
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <SortControls
+                  criterion={sortCriterion}
+                  direction={sortDirection}
+                  onChangeCriterion={handleSortCriterion}
+                  onToggleDirection={toggleSortDirection}
+                />
+                <ClearAllButton onClick={handleClearAll} />
+              </div>
             </div>
-            <ul
-              data-testid="merge-preview-grid"
-              className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:mt-4 md:gap-2.5 lg:grid-cols-5"
-            >
-              {files.map((file, index) => (
-                <PagePreviewTile key={file.id} file={file} index={index} />
-              ))}
-            </ul>
+            {/* 선택 모드 툴바 */}
+            {selecting && (
+              <SelectionToolbar
+                selectedCount={selectedIds.length}
+                canMoveBack={canMoveBack}
+                canMoveForward={canMoveForward}
+                onSelectAll={selectAll}
+                onMoveSelection={moveSelection}
+                onRemoveSelected={removeSelected}
+                onClearSelection={clearSelection}
+              />
+            )}
+            <ImageGrid
+              files={files}
+              isImageMode={isImageMode}
+              gridTestId="merge-preview-grid"
+              selectedSet={selectedSet}
+              dragSet={dragSet}
+              dragState={dragState}
+              dragFiles={dragFiles}
+              batchItems={NO_BATCH_ITEMS}
+              gridRef={gridRef}
+              tileEls={tileEls}
+              onTilePointerDown={handleTilePointerDown}
+              onToggleSelect={toggleSelection}
+              onRemove={removeFile}
+            />
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-3.5 py-2.5 text-[11px] text-slate-500 md:text-xs">
               {isImageMode ? (
                 <>

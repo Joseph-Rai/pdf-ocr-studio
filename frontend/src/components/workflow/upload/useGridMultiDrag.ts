@@ -5,6 +5,8 @@ const LONG_PRESS_SELECT_MS = 380;
 const LONG_PRESS_DRAG_MS = 320;
 const MOVE_THRESHOLD_PX = 10;
 const MOUSE_DRAG_THRESHOLD_PX = 6;
+/** 터치 짧은 탭 직후 브라우저가 합성하는 호환 click 1회를 무시하는 시간 창(ms). */
+const GHOST_CLICK_GUARD_MS = 400;
 
 export interface DropIndicator {
   left: number;
@@ -115,8 +117,10 @@ export interface UseGridMultiDragOptions {
 
 /**
  * 파일 바둑판의 다중 선택 · 묶음 드래그 정렬 훅.
- * - 모바일: 380ms 길게 눌러 선택 모드 진입, 선택 카드 320ms 다시 길게 눌러 묶음 드래그
- * - 데스크톱: 마우스 드래그로 즉시 이동, 체크 · Shift/Ctrl 클릭으로 다중 선택
+ * - 모바일: 짧게 탭하면 즉시 선택 토글(첫 장도 가능), 380ms 길게 눌러 선택 모드 진입,
+ *   선택 카드 320ms 다시 길게 눌러 묶음 드래그
+ * - 데스크톱: 썸네일 본문 클릭으로 즉시 선택 토글(첫 장도 가능), 마우스 드래그로 이동,
+ *   체크 · Shift/Ctrl 클릭으로 다중 선택
  */
 export function useGridMultiDrag({ files, moveFilesTo, removeFile }: UseGridMultiDragOptions) {
   const [selecting, setSelecting] = useState(false);
@@ -134,6 +138,13 @@ export function useGridMultiDrag({ files, moveFilesTo, removeFile }: UseGridMult
   const dragStateRef = useRef<DragState | null>(dragState);
   dragStateRef.current = dragState;
   const pressRef = useRef<PressState | null>(null);
+  /**
+   * 터치 짧은 탭의 `pointerup` 직후 따라오는 합성 `click` 1회를 삼키기 위한 가드.
+   * 탭으로 선택 툴바가 그리드 위에 삽입되면, 그 좌표에 새로 생긴 `전체 선택` 버튼 위로
+   * 합성 click 이 떨어져 `1개 선택 → 전체 선택` 으로 튀는 버그를 막는다.
+   * 다음 pointerdown(진짜 두 번째 탭)이 오면 가드를 해제하므로 정상 조작에는 영향이 없다.
+   */
+  const ghostClickGuardRef = useRef<{ deadline: number } | null>(null);
 
   // 삭제된 파일이 선택 상태에 남지 않게 한다.
   useEffect(() => {
@@ -185,6 +196,7 @@ export function useGridMultiDrag({ files, moveFilesTo, removeFile }: UseGridMult
   const handleTilePointerDown = (event: ReactPointerEvent<HTMLLIElement>, id: string) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     if ((event.target as HTMLElement).closest('button')) return;
+    // 두 번째 손가락 등 진행 중인 포인터가 있으면 무시한다.
     if (pressRef.current) return;
 
     const press: PressState = {
@@ -297,17 +309,12 @@ export function useGridMultiDrag({ files, moveFilesTo, removeFile }: UseGridMult
     if (distance > MOVE_THRESHOLD_PX) return;
     if (press.longFired) return;
 
-    if (press.pointerType === 'mouse') {
-      if (selectingRef.current) {
-        toggleSelection(press.id);
-      } else if (event.shiftKey || event.ctrlKey || event.metaKey) {
-        if (!selectingRef.current) setSelecting(true);
-        toggleSelection(press.id);
-      }
-      return;
+    // 클릭 · 탭 모두 첫 장부터 바로 선택을 토글한다(선택 모드가 아니어도 동작).
+    // 드래그 임계값을 넘겨 이동한 경우 · 길게 누르기 동작은 위에서 이미 걸러진다.
+    if (press.pointerType !== 'mouse') {
+      ghostClickGuardRef.current = { deadline: performance.now() + GHOST_CLICK_GUARD_MS };
     }
-
-    if (selectingRef.current) toggleSelection(press.id);
+    toggleSelection(press.id);
   };
 
   const handleWindowPointerCancel = (event: PointerEvent) => {
@@ -347,10 +354,31 @@ export function useGridMultiDrag({ files, moveFilesTo, removeFile }: UseGridMult
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', cancel);
     document.addEventListener('touchmove', preventTouchScroll, { passive: false });
+
+    // 터치 탭 직후의 합성 click 1회만 캡처 단계에서 삼킨다.
+    // - 가드가 걸린 시간 창(GHOST_CLICK_GUARD_MS) 안의 첫 click 1회만 무시하고 즉시 소진한다.
+    // - 새로운 pointerdown 이 들어오면(정상적인 두 번째 탭 · 버튼 탭) 가드를 먼저 해제해
+    //   진짜 사용자 클릭은 절대 삼키지 않는다.
+    const clearGhostClickGuard = () => {
+      if (ghostClickGuardRef.current) ghostClickGuardRef.current = null;
+    };
+    const swallowGhostClick = (event: MouseEvent) => {
+      const guard = ghostClickGuardRef.current;
+      if (!guard) return;
+      ghostClickGuardRef.current = null;
+      if (performance.now() > guard.deadline) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener('pointerdown', clearGhostClickGuard, true);
+    window.addEventListener('click', swallowGhostClick, true);
     return () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('pointerdown', clearGhostClickGuard, true);
+      window.removeEventListener('click', swallowGhostClick, true);
       document.removeEventListener('touchmove', preventTouchScroll);
       if (pressRef.current?.timer) window.clearTimeout(pressRef.current.timer);
       pressRef.current = null;

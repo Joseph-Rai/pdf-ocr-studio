@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   FileSearch,
+  Info,
   KeyRound,
   Lock,
   ShieldCheck,
@@ -18,10 +19,11 @@ import { OCR_MAX_CONCURRENCY } from '../../../utils/ocr';
 import type { OcrLanguage } from '../../../store/usePdfWorkflowStore';
 
 const LANGUAGES: Array<{ value: OcrLanguage; label: string; hint: string }> = [
-  { value: 'ko+en', label: '한국어 + 영어', hint: '추천' },
-  { value: 'ko', label: '한국어', hint: '한글 문서' },
-  { value: 'en', label: '영어', hint: 'English' },
-  { value: 'ja', label: '일본어', hint: '日本語' },
+  { value: 'auto', label: ko.ocr.language.auto, hint: ko.ocr.language.autoHint },
+  { value: 'ko+en', label: '한국어 + 영어', hint: ko.ocr.language.hint },
+  { value: 'ko', label: '한국어', hint: ko.ocr.language.hint },
+  { value: 'en', label: '영어', hint: ko.ocr.language.hint },
+  { value: 'ja', label: '일본어', hint: ko.ocr.language.hint },
 ];
 
 export interface OcrRunBarProps {
@@ -44,12 +46,17 @@ export function OcrRunBar({
 }: OcrRunBarProps) {
   const languageLabel =
     LANGUAGES.find((language) => language.value === ocrLanguage)?.label ?? ocrLanguage;
+  // 자동 인식(기본)은 "인식 언어 자동 인식", 특정 언어를 고른 경우에는 힌트임을 드러내도록 "언어 힌트 …" 로 요약한다.
+  const languageSummary =
+    ocrLanguage === 'auto'
+      ? ko.ocr.language.summaryAuto
+      : `${ko.ocr.language.summaryHintPrefix} ${languageLabel}`;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <p className="mr-auto inline-flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-slate-600 md:text-[13px]">
         <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />
         <span className="truncate">
-          {filesCount}장 · 인식 언어 {languageLabel}
+          {filesCount}장 · {languageSummary}
         </span>
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
@@ -98,7 +105,7 @@ export interface OcrSettingsBarProps {
   previousPageCount: number;
 }
 
-/** 실행 전 설정 영역 — 건너뛰기 안내 · Google Cloud Vision API 키 · 인식 언어 · Searchable PDF 안내 */
+/** 실행 전 설정 영역 — 건너뛰기 안내 · Google Cloud Vision API 키 · 인식 언어 힌트 · Searchable PDF 안내 */
 export default function OcrSettingsBar({
   ocrApiKey,
   onApiKeyChange,
@@ -165,31 +172,59 @@ export default function OcrSettingsBar({
             {showKey ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
           </button>
         </div>
-        <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-500 md:text-xs">
+        {/* Cloud Vision API vs Vision AI API 구분 안내 */}
+        <p
+          data-testid="vision-api-service-guide"
+          className="mt-2 flex items-start gap-1.5 break-keep rounded-lg border border-blue-100 bg-blue-50/60 px-3 py-2 text-[11px] leading-relaxed text-slate-600 md:text-xs"
+        >
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />
+          <span className="min-w-0">
+            Google Cloud 콘솔에서{' '}
+            <strong className="font-semibold text-slate-800">Cloud Vision API</strong>{' '}
+            <span className="whitespace-nowrap">
+              (
+              <code className="font-mono text-[10px] text-slate-500">vision.googleapis.com</code>
+              )
+            </span>
+            를 사용 설정해 주세요. 이름이 비슷한{' '}
+            <strong className="font-semibold text-slate-800">Vision AI API</strong>는 다른 서비스예요.
+          </span>
+        </p>
+        <p className="mt-2 flex items-start gap-1.5 break-keep text-[11px] leading-relaxed text-slate-500 md:text-xs">
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden />
           입력한 키는 브라우저 메모리에만 보관되어 탭을 닫으면 사라지며, 이 브라우저에서 Google Vision
           API로 직접 호출됩니다. 서버에는 저장되지 않습니다.
         </p>
 
-        {/* 언어 선택 */}
-        <div className="mt-5 md:mt-6">
-          <p className="text-sm font-semibold text-slate-800">인식 언어</p>
+        {/* 인식 언어 힌트 */}
+        <div className="mt-5 md:mt-6" data-testid="ocr-language-section">
+          <p className="text-sm font-semibold text-slate-800">{ko.ocr.language.title}</p>
+          <p
+            data-testid="ocr-language-hint-note"
+            className="mt-1 break-keep text-[12px] leading-relaxed text-slate-500 md:text-[13px]"
+          >
+            {ko.ocr.language.description}
+          </p>
           <div
             role="radiogroup"
-            aria-label="인식 언어"
-            className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4"
+            aria-label={ko.ocr.language.title}
+            className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5"
           >
             {LANGUAGES.map((language) => {
               const activeLanguage = ocrLanguage === language.value;
+              const isAuto = language.value === 'auto';
               return (
                 <button
                   key={language.value}
                   type="button"
                   role="radio"
                   aria-checked={activeLanguage}
+                  data-testid={`ocr-language-${language.value}`}
                   onClick={() => onLanguageChange(language.value)}
                   className={cn(
                     'flex flex-col items-center justify-center rounded-xl border px-2 py-2.5 text-center transition-all',
+                    // 모바일에서는 기본값(자동 인식)을 한 줄 전체로 두어 첫 줄에 강조한다.
+                    isAuto && 'col-span-2 sm:col-span-1',
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
                     activeLanguage
                       ? 'border-blue-600 bg-blue-50 text-blue-700 ring-2 ring-blue-600/15'

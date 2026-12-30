@@ -1,7 +1,17 @@
-import { useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from 'react';
 import { Camera, FolderOpen, Info, UploadCloud } from 'lucide-react';
 import Button from '../../ui/Button';
 import ImageTile from './ImageTile';
+import ImageZoomModal from './ImageZoomModal';
+import ThumbnailHoverPreview, { HOVER_PREVIEW_DELAY_MS } from './ThumbnailHoverPreview';
 import { cn } from '../../../utils/cn';
 import type { WorkflowFile } from '../../../store/usePdfWorkflowStore';
 import type { ScanQueueItem } from '../../../store/useScanQueueStore';
@@ -19,8 +29,11 @@ export interface ImageGridProps {
   tileEls: RefObject<Map<string, HTMLLIElement>>;
   onTilePointerDown: (event: ReactPointerEvent<HTMLLIElement>, id: string) => void;
   onToggleSelect: (id: string) => void;
-  onEnhance: (file: WorkflowFile) => void;
+  /** 없으면 타일의 `보정` 버튼을 표시하지 않는다(변환 설정 화면의 순서 편집 바둑판). */
+  onEnhance?: (file: WorkflowFile) => void;
   onRemove: (id: string) => void;
+  /** 바둑판 ul 의 data-testid (기본 upload-grid) */
+  gridTestId?: string;
 }
 
 /** 파일 바둑판 그리드 · 삽입선 · 드래그 안내 · 묶음 드래그 미리보기 스택 */
@@ -38,14 +51,103 @@ export default function ImageGrid({
   onToggleSelect,
   onEnhance,
   onRemove,
+  gridTestId = 'upload-grid',
 }: ImageGridProps) {
+  // --- 데스크톱 1초 호버 원본 미리보기 (마우스 호버 환경 전용) ---
+  const [hoverPreview, setHoverPreview] = useState<{ file: WorkflowFile; anchorRect: DOMRect } | null>(
+    null,
+  );
+  const hoverTimerRef = useRef<number | null>(null);
+  const hoverPendingRef = useRef<{ file: WorkflowFile; anchorRect: DOMRect } | null>(null);
+  const hoverOpenRef = useRef(false);
+  hoverOpenRef.current = hoverPreview !== null;
+  // 최신 files 를 타이머 콜백에서 참조하기 위한 ref
+  const filesRef = useRef(files);
+  filesRef.current = files;
+
+  const clearHoverTimer = useCallback(() => {
+    if (hoverTimerRef.current != null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    hoverPendingRef.current = null;
+  }, []);
+
+  const closeHoverPreview = useCallback(() => {
+    clearHoverTimer();
+    setHoverPreview((prev) => (prev === null ? prev : null));
+  }, [clearHoverTimer]);
+
+  const startHoverTimer = useCallback(
+    (file: WorkflowFile, anchorRect: DOMRect) => {
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+      // 마우스 호버가 가능한 데스크톱 환경에서만 — 터치 기기에서는 확대 아이콘 모달을 쓴다.
+      if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+      clearHoverTimer();
+      const target = { file, anchorRect };
+      hoverPendingRef.current = target;
+      hoverTimerRef.current = window.setTimeout(() => {
+        hoverTimerRef.current = null;
+        hoverPendingRef.current = null;
+        // 타이머가 도는 사이에 타일이 사라졌으면 띄우지 않는다.
+        if (!filesRef.current.some((item) => item.id === target.file.id)) return;
+        setHoverPreview(target);
+      }, HOVER_PREVIEW_DELAY_MS);
+    },
+    [clearHoverTimer],
+  );
+
+  // 드래그 시작 · pointerdown · 클릭 · 스크롤 · 휠 시 즉시 타이머 취소 + 프리뷰 닫힘
+  useEffect(() => {
+    const cancelOnInterrupt = () => {
+      if (
+        hoverTimerRef.current != null ||
+        hoverPendingRef.current !== null ||
+        hoverOpenRef.current
+      ) {
+        closeHoverPreview();
+      }
+    };
+    window.addEventListener('scroll', cancelOnInterrupt, true);
+    window.addEventListener('wheel', cancelOnInterrupt, { capture: true, passive: true });
+    window.addEventListener('pointerdown', cancelOnInterrupt, true);
+    window.addEventListener('click', cancelOnInterrupt, true);
+    return () => {
+      window.removeEventListener('scroll', cancelOnInterrupt, true);
+      window.removeEventListener('wheel', cancelOnInterrupt, true);
+      window.removeEventListener('pointerdown', cancelOnInterrupt, true);
+      window.removeEventListener('click', cancelOnInterrupt, true);
+      clearHoverTimer();
+    };
+  }, [closeHoverPreview, clearHoverTimer]);
+
+  // --- 모바일 확대 아이콘 → 원본 크게 보기 모달 ---
+  const [zoomFile, setZoomFile] = useState<WorkflowFile | null>(null);
+  const handleZoom = useCallback(
+    (file: WorkflowFile) => {
+      closeHoverPreview();
+      setZoomFile(file);
+    },
+    [closeHoverPreview],
+  );
+
+  // 목록에서 사라진 항목의 프리뷰 · 모달은 닫는다.
+  useEffect(() => {
+    if (hoverPreview && !files.some((item) => item.id === hoverPreview.file.id)) {
+      closeHoverPreview();
+    }
+    if (zoomFile && !files.some((item) => item.id === zoomFile.id)) {
+      setZoomFile(null);
+    }
+  }, [files, hoverPreview, zoomFile, closeHoverPreview]);
+
   return (
     <>
       {/* 바둑판 그리드 — Image → PDF 는 이미지, PDF → Image 는 PDF 페이지별 타일 */}
       <div className="relative mt-3">
         <ul
           ref={gridRef}
-          data-testid="upload-grid"
+          data-testid={gridTestId}
           className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 md:gap-3.5"
         >
           {files.map((file, index) => {
@@ -69,6 +171,9 @@ export default function ImageGrid({
                 onToggleSelect={onToggleSelect}
                 onEnhance={onEnhance}
                 onRemove={onRemove}
+                onZoom={handleZoom}
+                onHoverStart={startHoverTimer}
+                onHoverCancel={closeHoverPreview}
               />
             );
           })}
@@ -122,6 +227,18 @@ export default function ImageGrid({
           </span>
         </div>
       )}
+
+      {/* 데스크톱 1초 호버 원본 미리보기 (포털 · pointer-events-none) */}
+      {hoverPreview && (
+        <ThumbnailHoverPreview
+          key={hoverPreview.file.id}
+          file={hoverPreview.file}
+          anchorRect={hoverPreview.anchorRect}
+        />
+      )}
+
+      {/* 모바일 확대 아이콘(🔍) 라이트박스 모달 */}
+      {zoomFile && <ImageZoomModal key={zoomFile.id} file={zoomFile} onClose={() => setZoomFile(null)} />}
     </>
   );
 }
