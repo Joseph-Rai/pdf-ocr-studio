@@ -4,11 +4,16 @@ import {
   applyScanFilter,
   cloneCanvas,
   detectDocumentCorners,
+  normalizeToA4,
   warpPerspective,
   type CornerDetectionResult,
   type ScanFilterMode,
 } from '../utils/docScan';
-import { detectCornersWithDocAligner, isDocAlignerSessionReady } from '../utils/docAligner';
+import {
+  detectCornersWithDocAligner,
+  detectDocumentCornersSmart,
+  isDocAlignerSessionReady,
+} from '../utils/docAligner';
 import type { ModelProgress } from '../utils/modelLoader';
 import { detectEdgeSkinMask, inpaintMask } from '../utils/fingerMask';
 import {
@@ -26,8 +31,11 @@ import {
  * - 라우트(`/upload` ↔ `/ocr` ↔ `/merge` ↔ `/complete` ↔ `/`)를 이동해도 작업이 이어지도록
  *   **모듈 레벨 단일 순차 루프**(한 번에 1장) + Zustand 스토어로 동작한다.
  * - 상태는 브라우저 메모리에만 둔다. `persist` 미들웨어 금지(localStorage · sessionStorage 저장 금지).
- * - 파이프라인: ① 원본(`originalFile ?? file`) → ② 기하 보정(UVDoc 또는 4점 원근 보정) → ③ 손가락 자동 제거(removeFinger ON일 때)
- *   → ④ 그림자 제거 · 스캔 필터 → `usePdfWorkflowStore.replaceFile(id, 보정된 File)`
+ * - 파이프라인: ① 원본(`originalFile ?? file`) → ② 기하 보정
+ *   · `useUvdoc=true`: 원본 그대로 `UVDoc`(곡면 펴기 · 정규화 전) → 펴진 결과에서 `DocAligner`(준비 시 AI, 아니면 0KB)로
+ *     4모서리 검출 → `warpPerspective` 4점 크롭(배경 제거 + A4 정규화 · 검출 실패 시 `normalizeToA4`)
+ *   · `useUvdoc=false`: 4점 원근 보정(모델 · ORT 요청 0건)
+ *   → ③ 손가락 자동 제거(removeFinger ON일 때) → ④ 그림자 제거 · 스캔 필터 → `usePdfWorkflowStore.replaceFile(id, 보정된 File)`
  *   (완료 즉시 중간 캔버스 메모리 해제).
  * - 입력은 항상 **최초 컬러 원본**(`target.originalFile ?? target.file`)에서 시작한다 — 자동 그레이로 보정된 파일을 다시
  *   보정해도 컬러가 사라지지 않는다. 스캔 필터가 `original`(원본)이면 보정 없이 원본 파일로 즉시 되돌린다.
@@ -199,7 +207,7 @@ function canvasToJpegBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 
 /**
  * 이미지 1장 보정 파이프라인.
- * ① 원본 → ② 기하 보정(UVDoc 또는 4점 원근) → ③ 손가락 자동 제거(선택) → ④ 그림자 제거 · 스캔 필터
+ * ① 원본 → ② 기하 보정(UVDoc → 4모서리 크롭 또는 4점 원근) → ③ 손가락 자동 제거(선택) → ④ 그림자 제거 · 스캔 필터
  * → replaceFile. 반환값은 실제 사용된 UVDoc 백엔드(사용하지 않았으면 null)와
  * 손가락 마스크 픽셀 수(removeFinger OFF 또는 미감지면 null).
  */
@@ -226,18 +234,39 @@ async function processScanQueueItem(
   let geomCanvas: HTMLCanvasElement | null = null;
   let cleanedCanvas: HTMLCanvasElement | null = null;
   let filteredCanvas: HTMLCanvasElement | null = null;
+  let dewarpedCanvas: HTMLCanvasElement | null = null;
   try {
     // ① 원본
     sourceCanvas = await fileToCanvas(sourceFile, MAX_WORK_SIDE);
 
-    // ② 기하 보정 — UVDoc ON이면 UVDoc만, OFF면 4점 원근 보정(모델 · ORT 요청 0건)
-    // (두 경로 모두 결과 캔버스를 표준 A4 비율로 정규화한다: warpPerspective · dewarpWithUvdoc 내부)
+    // ② 기하 보정 — UVDoc ON이면 `원본 → UVDoc → 펴진 결과에서 4모서리 크롭`, OFF면 4점 원근 보정(모델 · ORT 요청 0건)
+    // (두 경로 모두 결과 캔버스를 표준 A4 비율로 정규화한다: warpPerspective · normalizeToA4 내부)
     let provider: UvdocProvider | null = null;
     if (options.useUvdoc) {
       const session = await loadUvdocSession({});
-      const result = await dewarpWithUvdoc(sourceCanvas, session);
+      // 정규화 전 펴진 캔버스로 받아 뒤이은 4점 크롭이 A4 정규화까지 한 번에 한다(이중 흰 여백 · 이중 리샘플 방지).
+      const result = await dewarpWithUvdoc(sourceCanvas, session, { normalizeA4: false });
       provider = result.provider;
-      geomCanvas = result.canvas;
+      dewarpedCanvas = result.canvas;
+      // 펴진 결과에서 4모서리 검출 — DocAligner 준비 시 AI, 아니면 0KB. AI 가 문서를 찾지 못하면 0KB 폴백
+      let dewarpedDetection: CornerDetectionResult | null = null;
+      try {
+        dewarpedDetection = await detectDocumentCornersSmart(dewarpedCanvas);
+      } catch {
+        dewarpedDetection = null;
+      }
+      if (!dewarpedDetection) {
+        try {
+          const dewarpedCtx = dewarpedCanvas.getContext('2d', { willReadFrequently: true });
+          const dewarpedImage = dewarpedCtx?.getImageData(0, 0, dewarpedCanvas.width, dewarpedCanvas.height);
+          dewarpedDetection = dewarpedImage ? detectDocumentCorners(dewarpedImage) : null;
+        } catch {
+          dewarpedDetection = null;
+        }
+      }
+      geomCanvas = dewarpedDetection
+        ? warpPerspective(dewarpedCanvas, dewarpedDetection.corners, MAX_WORK_SIDE)
+        : normalizeToA4(dewarpedCanvas);
     } else {
       const ctx = sourceCanvas.getContext('2d', { willReadFrequently: true });
       const imageData = ctx?.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height);
@@ -289,6 +318,7 @@ async function processScanQueueItem(
     releaseCanvas(geomCanvas);
     releaseCanvas(cleanedCanvas);
     releaseCanvas(filteredCanvas);
+    releaseCanvas(dewarpedCanvas);
   }
 }
 

@@ -16,8 +16,10 @@
  *   - 입력: `[1, 3, 712, 488]` float32 NCHW, **BGR `0..1`**, `align_corners=true` bilinear 리사이즈
  *   - 출력: `[1, 2, 45, 31]` float32 정규화 좌표 그리드 (ch0=x, ch1=y, `[-1, 1]`, `align_corners=true`)
  *   - 출력 캔버스: 원본 프레임 크기가 아니라 **그리드가 매핑하는 페이지 bbox 범위**로 계산
- *     (업스케일 방지 · 선명도 유지, 최대 변 1600px 캡)한 뒤, **표준 A4 비율**로 정규화한다
- *     (종횡비 유지 contain + 흰 배경 #FFFFFF 중앙 배치 — 세로 1131×1600 · 가로 1600×1131, `docScan.ts` `normalizeToA4`).
+ *     (업스케일 방지 · 선명도 유지, 최대 변 1600px 캡). 기본(`normalizeA4: true`)은 이 결과를
+ *     **표준 A4 비율**로 정규화한다(종횡비 유지 contain + 흰 배경 #FFFFFF 중앙 배치 — 세로 1131×1600 ·
+ *     가로 1600×1131, `docScan.ts` `normalizeToA4`). 뒤에 4점 크롭(`warpPerspective`)을 이어 붙이는
+ *     `UVDoc → 4모서리 크롭` 파이프라인은 `normalizeA4: false` 로 불러 이중 흰 여백 · 이중 리샘플을 막는다.
  *   - 그리드를 출력 캔버스 크기로 `align_corners=true` bilinear 업샘플 → 원본 고해상도 이미지
  *     bilinear 리샘플링(가장자리 replicate).
  */
@@ -47,6 +49,14 @@ const MAX_OUTPUT_SIDE = 1600;
 export interface LoadUvdocSessionOptions {
   signal?: AbortSignal;
   onProgress?: (progress: ModelProgress) => void;
+}
+
+export interface UvdocDewarpOptions {
+  /**
+   * 결과 캔버스를 표준 A4 비율 캔버스로 정규화할지 (기본 `true` — 기존 호환).
+   * 뒤에 4점 크롭(`warpPerspective`)을 이어 붙일 때는 `false` 로 불러 이중 흰 여백 · 이중 리샘플을 막는다.
+   */
+  normalizeA4?: boolean;
 }
 
 export interface UvdocDewarpResult {
@@ -367,6 +377,7 @@ function preprocessToBgrInput(source: HTMLCanvasElement): Float32Array {
 export async function dewarpWithUvdoc(
   sourceCanvas: HTMLCanvasElement,
   session: InferenceSession,
+  options: UvdocDewarpOptions = {},
 ): Promise<UvdocDewarpResult> {
   const startedAt = performance.now();
   const sw = sourceCanvas.width;
@@ -542,19 +553,25 @@ export async function dewarpWithUvdoc(
     }
   }
   destCtx.putImageData(outImage, 0, 0);
-  // 기하 보정 결과를 표준 A4 비율(세로 210:297 · 가로 297:210)로 정규화한다 — 촬영 비율과 무관하게
+  // 기본은 기하 보정 결과를 표준 A4 비율(세로 210:297 · 가로 297:210)로 정규화한다 — 촬영 비율과 무관하게
   // 모든 페이지가 같은 A4 비율로 떨어진다(종횡비 유지 contain + 흰 배경 중앙 배치, 찌그러짐 없음).
-  const normalized = normalizeToA4(dest);
-  // 정규화 캔버스로 옮겼으니 원래 보정 캔버스의 백킹 스토어는 바로 비운다.
-  dest.width = 0;
-  dest.height = 0;
+  // `normalizeA4: false` 면 정규화하지 않고 펴진 캔버스를 그대로 돌려준다(뒤이은 4점 크롭이 A4 까지 정규화).
+  let resultCanvas: HTMLCanvasElement;
+  if (options.normalizeA4 === false) {
+    resultCanvas = dest;
+  } else {
+    resultCanvas = normalizeToA4(dest);
+    // 정규화 캔버스로 옮겼으니 원래 보정 캔버스의 백킹 스토어는 바로 비운다.
+    dest.width = 0;
+    dest.height = 0;
+  }
   const resampleMs = performance.now() - resampleStart;
   const elapsedMs = performance.now() - startedAt;
 
   return {
-    canvas: normalized,
-    width: normalized.width,
-    height: normalized.height,
+    canvas: resultCanvas,
+    width: resultCanvas.width,
+    height: resultCanvas.height,
     elapsedMs,
     inferenceMs,
     preprocessMs,

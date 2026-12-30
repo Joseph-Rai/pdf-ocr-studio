@@ -15,13 +15,18 @@ import {
   detectDocumentCorners,
   insetCorners,
   moveCorner,
+  normalizeToA4,
   warpPerspective,
   type CornerDetectionResult,
   type DocCorners,
   type ScanFilterMode,
 } from '../../utils/docScan';
 import { detectEdgeSkinMask, inpaintMask } from '../../utils/fingerMask';
-import { detectCornersWithDocAligner, isDocAlignerSessionReady } from '../../utils/docAligner';
+import {
+  detectCornersWithDocAligner,
+  detectDocumentCornersSmart,
+  isDocAlignerSessionReady,
+} from '../../utils/docAligner';
 import type { ModelProgress } from '../../utils/modelLoader';
 import {
   dewarpWithUvdoc,
@@ -53,6 +58,24 @@ type Phase = 'loading' | 'ready' | 'error';
 type UvdocOutcome =
   | { ok: true; result: UvdocDewarpResult }
   | { ok: false; error: unknown };
+
+type DetectionSource = 'basic' | 'ai';
+
+interface UvdocCornerDetection {
+  /** 펴진 캔버스 기준 정규화 좌표(0~1) */
+  corners: DocCorners;
+  detected: boolean;
+  confidence: number;
+  source: DetectionSource;
+}
+
+/** UVDoc으로 펴진 캔버스에서 모서리를 찾지 못했을 때 — 배경을 자르지 않고 펴진 결과 전체를 A4 로 정규화한다 */
+const FULL_FRAME_CORNERS: DocCorners = {
+  tl: { x: 0, y: 0 },
+  tr: { x: 1, y: 0 },
+  br: { x: 1, y: 1 },
+  bl: { x: 0, y: 1 },
+};
 
 const WORK_MAX_SIDE = 1600;
 /** 한 획 단위 되돌리기 히스토리 최대 단계 */
@@ -93,16 +116,19 @@ function stampMaskLine(
 /**
  * 스캔 보정 · 손가락 지우기 모달.
  *
- * 파이프라인 순서: ① 원본 → ② 기하 보정 (UVDoc ON이면 UVDoc만 / OFF면 4점 원근 보정)
- *   → ③ 손가락 지우기 (감지 · 브러시 · 인페인팅) → ④ 그림자 제거 · 스캔 필터
+ * 파이프라인 순서: ① 원본 → ② 곡면 펴기(UVDoc ON) 또는 원근 보정(OFF)
+ *   → ③ 4모서리 크롭(UVDoc ON이면 **펴진 결과**에서 DocAligner(준비 시 AI, 아니면 0KB)로 모서리를 찾아
+ *     `warpPerspective` — 배경까지 한 번에 제거 + A4 정규화 · OFF면 원본에서 4점 원근 보정)
+ *   → ④ 손가락 지우기 (감지 · 브러시 · 인페인팅) → ⑤ 그림자 제거 · 스캔 필터
  *
  * - 원근 보정 토글 + 4모서리 드래그 핸들(자동 감지된 모서리 미세 조정)
- * - 곡면 펴기 (UVDoc · 30MB, 선택 · 기본 OFF): 켤 때만 CDN에서 지연 로딩(`ModelProgressBar` + 취소),
- *   ON이면 4점 원근 보정 · 모서리 다시 맞추기는 자동 우회(원본 → UVDoc만)
+ * - 곡면 펴기 (UVDoc · 30MB, 선택 · 기본 OFF): 켤 때만 CDN에서 지연 로딩(`ModelProgressBar` + 취소).
+ *   ON이어도 기울기 보정 토글 · 모서리 다시 맞추기는 그대로 활성화되고, 모서리 핸들은 **곡면을 편 이미지 위**에서
+ *   조정한다. 펴진 캔버스와 검출된 모서리는 캐시해 필터 · 모서리 변경 시 UVDoc을 다시 돌리지 않는다.
  * - 그림자 제거 토글 + 필터(원본 / 컬러 / 그레이 / 흑백)
  *   · `원본` 은 보정 없이 **최초 컬러 원본(source.file)을 그대로** 보여 주고, 저장 시에도 재압축 없이
  *     원본 파일을 그대로 돌려준다. (기울기 · 곡면 · 그림자 · 필터 모두 적용하지 않는다)
- *   · 기하 보정(4점 원근 · UVDoc) 결과는 표준 A4 비율로 정규화된다(`warpPerspective` · `dewarpWithUvdoc`).
+ *   · 기하 보정(4점 원근 · UVDoc → 4점 크롭) 결과는 표준 A4 비율로 정규화된다(`warpPerspective` · `normalizeToA4`).
  * - 모달의 입력 소스는 항상 **최초 컬러 원본**(`originalFile`)이다 — 이미 자동 그레이로 보정된 타일이어도
  *   컬러 / 그레이 / 흑백을 고르면 원본에서 다시 보정해 컬러가 100% 살아난다.
  * - 손가락 지우기: 테두리 피부톤 자동 감지(0KB) → 붉은 마스크 미리보기 → 브러시 추가/지우개 →
@@ -118,8 +144,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const [detection, setDetection] = useState<{ detected: boolean; confidence: number } | null>(
     null,
   );
-  /** 초기 4모서리 자동 감지 출처 — 카메라에서 정밀 테두리 인식을 이미 준비했으면 이를 재사용한다 */
-  const [detectionSource, setDetectionSource] = useState<'basic' | 'ai'>('basic');
+  /** 초기 4모서리 자동 감지 출처 — 카메라에서 정밀 테두리 인식이 이미 준비했으면 이를 재사용한다 */
+  const [detectionSource, setDetectionSource] = useState<DetectionSource>('basic');
   const [perspectiveOn, setPerspectiveOn] = useState(true);
   // false(기본): 보정된 결과만 깔끔하게 표시(핸들 숨김) · true: 원본 이미지 위에서 4모서리 다시 맞추기
   const [adjustingCorners, setAdjustingCorners] = useState(false);
@@ -161,11 +187,26 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const appliedGeomKeyRef = useRef<string | null>(null);
   /** 마지막으로 적용한 그림자 · 필터 키 — 필터만 바뀌면 기하 보정본(손가락 지우기 포함)에 다시 필터만 입힌다 */
   const appliedFilterKeyRef = useRef<string | null>(null);
-  /** UVDoc 세션 · 진행 중 다운로드 · 결과 캐시 */
+  /** UVDoc 세션 · 진행 중 다운로드 · 결과 캐시(정규화 전 펴진 캔버스) */
   const uvdocSessionRef = useRef<InferenceSession | null>(null);
   const uvdocAbortRef = useRef<AbortController | null>(null);
-  const uvdocResultRef = useRef<HTMLCanvasElement | null>(null);
+  const uvdocResultRef = useRef<UvdocDewarpResult | null>(null);
   const uvdocPendingRef = useRef<Promise<UvdocOutcome> | null>(null);
+  /** 펴진 캔버스에서 감지한 4모서리 캐시 (모서리 조정 · 필터 변경 시 UVDoc 재추론 없이 재사용) */
+  const uvdocDetectRef = useRef<UvdocCornerDetection | null>(null);
+  /** 펴진 캔버스 기준 자동 감지 모서리 — `모서리 초기화` 대상 */
+  const uvdocAutoCornersRef = useRef<DocCorners | null>(null);
+  /** UVDoc ON/OFF 전환 시 원본 기준 모서리 상태 백업 (좌표 기준이 달라 전환 때 서로 바꿔 둔다) */
+  const uvdocToggleBackupRef = useRef<{
+    corners: DocCorners;
+    perspectiveOn: boolean;
+    detection: { detected: boolean; confidence: number } | null;
+    detectionSource: DetectionSource;
+  } | null>(null);
+  /** 현재 `corners` 상태가 어느 캔버스 기준인지 — `source`(원본) 또는 `uvdoc`(펴진 캔버스) */
+  const cornerSpaceRef = useRef<'source' | 'uvdoc'>('source');
+  const uvdocActiveRef = useRef(false);
+  const uvdocActivePrevRef = useRef(false);
   /** 소스 이미지가 바뀌면 증가 — 이전 소스의 비동기 UVDoc 결과가 새 소스에 반영되지 않게 한다 */
   const sourceTokenRef = useRef(0);
 
@@ -185,6 +226,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   uvdocOnRef.current = uvdocOn;
   const uvdocReadyRef = useRef(uvdocReady);
   uvdocReadyRef.current = uvdocReady;
+  const detectionRef = useRef(detection);
+  detectionRef.current = detection;
+  const detectionSourceRef = useRef(detectionSource);
+  detectionSourceRef.current = detectionSource;
   const inpaintedRef = useRef(false);
 
   const drawOverlayNow = useCallback(() => {
@@ -284,22 +329,24 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   }, [drawOverlayNow]);
   handleUndoRef.current = handleUndo;
 
-  /** 모서리 조정 중에는 원본(미보정) 이미지를 미리보기에 그대로 띄운다 (핸들 좌표 1:1) */
-  const renderSourceToPreview = useCallback(() => {
-    const src = sourceCanvasRef.current;
-    const preview = previewCanvasRef.current;
-    if (!src || !preview) return;
-    if (preview.width !== src.width || preview.height !== src.height) {
-      preview.width = src.width;
-      preview.height = src.height;
-      setPreviewSize({ width: src.width, height: src.height });
-    }
-    const ctx = preview.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-    ctx.clearRect(0, 0, preview.width, preview.height);
-    ctx.drawImage(src, 0, 0);
-    drawOverlayNow();
-  }, [drawOverlayNow]);
+  /** 모서리 조정 중에는 조정 대상 캔버스(원본 또는 UVDoc 으로 펴진 캔버스)를 미리보기에 그대로 띄운다 (핸들 좌표 1:1) */
+  const renderCanvasToPreview = useCallback(
+    (src: HTMLCanvasElement | null) => {
+      const preview = previewCanvasRef.current;
+      if (!src || !preview) return;
+      if (preview.width !== src.width || preview.height !== src.height) {
+        preview.width = src.width;
+        preview.height = src.height;
+        setPreviewSize({ width: src.width, height: src.height });
+      }
+      const ctx = preview.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+      ctx.clearRect(0, 0, preview.width, preview.height);
+      ctx.drawImage(src, 0, 0);
+      drawOverlayNow();
+    },
+    [drawOverlayNow],
+  );
 
   const renderResultToPreview = useCallback(
     (canvas: HTMLCanvasElement) => {
@@ -345,8 +392,16 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     sourceTokenRef.current += 1;
     uvdocAbortRef.current?.abort();
     uvdocAbortRef.current = null;
+    if (uvdocResultRef.current) {
+      uvdocResultRef.current.canvas.width = 0;
+      uvdocResultRef.current.canvas.height = 0;
+    }
     uvdocResultRef.current = null;
     uvdocPendingRef.current = null;
+    uvdocDetectRef.current = null;
+    uvdocAutoCornersRef.current = null;
+    uvdocToggleBackupRef.current = null;
+    cornerSpaceRef.current = 'source';
     setUvdocOn(false);
     setUvdocPreparing(false);
     setUvdocProgress(null);
@@ -466,16 +521,51 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     (key) => `${corners[key].x.toFixed(5)},${corners[key].y.toFixed(5)}`,
   ).join('|');
   const uvdocActive = uvdocOn && uvdocReady;
-  // ② 기하 보정 키: UVDoc ON 이면 UVDoc만(4점 원근 보정은 자동 우회), OFF 면 기존 4점 원근/원본
-  const geomKey = uvdocActive ? 'uvdoc' : `${perspectiveOn ? 'p' : 'o'}|${cornersKey}`;
-  // ④ 그림자 제거 · 스캔 필터 키
+  uvdocActiveRef.current = uvdocActive;
+  // ② 기하 보정 키: UVDoc ON 이면 `곡면 펴기 → 펴진 결과에서 4모서리 크롭`(기울기 보정 ON일 때),
+  // OFF 면 기존 4점 원근/원본. 모서리 좌표는 UVDoc ON이면 펴진 캔버스 기준이다.
+  const geomKey = `${uvdocActive ? 'uvdoc' : 'plain'}|${perspectiveOn ? 'p' : 'o'}|${cornersKey}`;
+  // ⑤ 그림자 제거 · 스캔 필터 키
   const filterKey = `${removeShadow ? 1 : 0}|${filterMode}`;
 
+  // 곡면 펴기 ON/OFF 전환 시 모서리 좌표 기준(원본 ↔ 펴진 캔버스)을 서로 바꿔 둔다.
+  useEffect(() => {
+    if (uvdocActivePrevRef.current === uvdocActive) return;
+    uvdocActivePrevRef.current = uvdocActive;
+    if (uvdocActive) {
+      uvdocToggleBackupRef.current = {
+        corners: cornersRef.current,
+        perspectiveOn: perspectiveOnRef.current,
+        detection: detectionRef.current,
+        detectionSource: detectionSourceRef.current,
+      };
+      const cached = uvdocDetectRef.current;
+      if (cached) {
+        cornerSpaceRef.current = 'uvdoc';
+        cornersRef.current = cached.corners;
+        setCorners(cached.corners);
+        setDetection({ detected: cached.detected, confidence: cached.confidence });
+        setDetectionSource(cached.source);
+      }
+    } else {
+      const backup = uvdocToggleBackupRef.current;
+      uvdocToggleBackupRef.current = null;
+      cornerSpaceRef.current = 'source';
+      if (backup) {
+        cornersRef.current = backup.corners;
+        setCorners(backup.corners);
+        setPerspectiveOn(backup.perspectiveOn);
+        setDetection(backup.detection);
+        setDetectionSource(backup.detectionSource);
+      }
+    }
+  }, [uvdocActive]);
+
   // 옵션이 바뀌면 60ms 디바운스로 파이프라인 재실행
-  // ② 기하 보정 (UVDoc 또는 4점 원근) → ③ 손가락 지우기(적용 시) → ④ 그림자 제거 · 스캔 필터
+  // ② 기하 보정 (UVDoc → 4모서리 크롭 또는 4점 원근) → ④ 손가락 지우기(적용 시) → ⑤ 그림자 제거 · 스캔 필터
   useEffect(() => {
     if (phase !== 'ready') return;
-    // 모서리 조정 중에는 원본 + 핸들만 보여 주고 결과 파이프라인은 돌리지 않는다.
+    // 모서리 조정 중에는 조정 대상 캔버스 + 핸들만 보여 주고 결과 파이프라인은 돌리지 않는다.
     if (adjustingCorners) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -488,6 +578,100 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     // runPipeline 은 geomKey · filterKey 로 옵션을 나타낸다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, adjustingCorners, geomKey, filterKey, renderResultToPreview]);
+
+  /**
+   * UVDoc 곡면 펴기(정규화 전 캔버스) — 원본 그대로 입력한다(앞에 4점 원근 보정을 넣지 않는다!).
+   * 한 번 계산한 결과는 캐시해 모서리 · 필터 변경 시 다시 추론하지 않는다.
+   */
+  async function ensureUvdocDewarped(src: HTMLCanvasElement): Promise<UvdocDewarpResult | null> {
+    if (uvdocResultRef.current) return uvdocResultRef.current;
+    const session = uvdocSessionRef.current;
+    if (!session) return null;
+    const runToken = sourceTokenRef.current;
+    let pending = uvdocPendingRef.current;
+    if (!pending) {
+      setUvdocRunning(true);
+      pending = dewarpWithUvdoc(src, session, { normalizeA4: false })
+        .then((result) => {
+          if (sourceTokenRef.current === runToken) {
+            uvdocResultRef.current = result;
+            setUvdocElapsedMs(Math.round(result.elapsedMs));
+            setUvdocInferMs(Math.round(result.inferenceMs));
+          }
+          return { ok: true as const, result };
+        })
+        .catch((error: unknown) => ({ ok: false as const, error }))
+        .finally(() => {
+          uvdocPendingRef.current = null;
+          setUvdocRunning(false);
+        });
+      uvdocPendingRef.current = pending;
+    }
+    const outcome = await pending;
+    if (!outcome.ok) {
+      if (sourceTokenRef.current === runToken) {
+        setUvdocError('곡면 펴기 처리 중 문제가 발생했습니다. 다시 시도해 주세요.');
+      }
+      return null;
+    }
+    return outcome.result;
+  }
+
+  /**
+   * 펴진 캔버스에서 4모서리 검출 — DocAligner(준비 시 AI) 아니면 0KB, AI 가 문서를 찾지 못하면
+   * (`null` 또는 오류) 0KB `detectDocumentCorners` 로 한 번 더 폴백한다.
+   * 한 번 검출한 모서리는 캐시하고 corners 상태도 펴진 캔버스 기준으로 맞춘다.
+   */
+  async function ensureUvdocDetection(
+    dewarped: HTMLCanvasElement,
+    token: number,
+  ): Promise<UvdocCornerDetection | null> {
+    const cached = uvdocDetectRef.current;
+    if (cached) return cached;
+    const aiReady = isDocAlignerSessionReady();
+    let result: CornerDetectionResult | null = null;
+    let usedAi = false;
+    try {
+      if (aiReady) {
+        result = await detectDocumentCornersSmart(dewarped);
+        usedAi = result !== null;
+      }
+    } catch {
+      result = null;
+    }
+    if (!result) {
+      // DocAligner 실패(미검출 · 오류) 시 0KB 감지로 폴백
+      try {
+        const ctx = dewarped.getContext('2d', { willReadFrequently: true });
+        const imageData = ctx?.getImageData(0, 0, dewarped.width, dewarped.height);
+        result = imageData ? detectDocumentCorners(imageData) : null;
+      } catch {
+        result = null;
+      }
+    }
+    if (sourceTokenRef.current !== token) return null;
+    const det: UvdocCornerDetection = result
+      ? {
+          corners: result.corners,
+          detected: true,
+          confidence: result.confidence,
+          source: usedAi ? 'ai' : 'basic',
+        }
+      : {
+          corners: FULL_FRAME_CORNERS,
+          detected: false,
+          confidence: 0,
+          source: 'basic',
+        };
+    uvdocDetectRef.current = det;
+    uvdocAutoCornersRef.current = det.corners;
+    cornerSpaceRef.current = 'uvdoc';
+    cornersRef.current = det.corners;
+    setCorners(det.corners);
+    setDetection({ detected: det.detected, confidence: det.confidence });
+    setDetectionSource(det.source);
+    return det;
+  }
 
   async function runPipeline(isCancelled: () => boolean) {
     const src = sourceCanvasRef.current;
@@ -528,46 +712,26 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
 
     let base: HTMLCanvasElement;
     if (geomChanged) {
-      if (geomKey === 'uvdoc') {
-        // ② UVDoc 곡면 펴기 — 원본에 직접 적용 (앞에 4점 원근 보정을 넣지 않는다!)
-        const session = uvdocSessionRef.current;
-        if (!session) return;
-        let canvas = uvdocResultRef.current;
-        if (!canvas) {
-          let pending = uvdocPendingRef.current;
-          if (!pending) {
-            setUvdocRunning(true);
-            const runToken = sourceTokenRef.current;
-            pending = dewarpWithUvdoc(src, session)
-              .then((result) => {
-                if (sourceTokenRef.current === runToken) {
-                  uvdocResultRef.current = result.canvas;
-                  setUvdocElapsedMs(Math.round(result.elapsedMs));
-                  setUvdocInferMs(Math.round(result.inferenceMs));
-                }
-                return { ok: true as const, result };
-              })
-              .catch((error: unknown) => ({ ok: false as const, error }))
-              .finally(() => {
-                uvdocPendingRef.current = null;
-                setUvdocRunning(false);
-              });
-            uvdocPendingRef.current = pending;
-          }
-          const outcome = await pending;
-          if (!outcome.ok) {
-            if (!isCancelled()) {
-              setUvdocError('곡면 펴기 처리 중 문제가 발생했습니다. 다시 시도해 주세요.');
-            }
-            return;
-          }
-          canvas = outcome.result.canvas;
-          if (!isCancelled()) {
-            setMessage('곡면 펴기 적용 완료');
-          }
+      if (uvdocActive) {
+        // ② UVDoc 곡면 펴기 — 원본에 직접 적용(과교정·좌우 잘림 0)
+        const token = sourceTokenRef.current;
+        const hadDewarp = uvdocResultRef.current !== null;
+        const dewarped = await ensureUvdocDewarped(src);
+        if (!dewarped || isCancelled()) return;
+        // ③ 펴진 결과에서 4모서리 검출 → 기울기 보정 ON이면 4점 크롭(배경 제거 + A4 정규화), OFF면 A4 정규화만
+        const det = await ensureUvdocDetection(dewarped.canvas, token);
+        if (!det || isCancelled()) return;
+        const effectiveCorners = cornerSpaceRef.current === 'uvdoc' ? cornersRef.current : det.corners;
+        base = perspectiveOn
+          ? warpPerspective(dewarped.canvas, effectiveCorners, WORK_MAX_SIDE)
+          : normalizeToA4(dewarped.canvas);
+        if (!hadDewarp && !isCancelled()) {
+          setMessage(
+            perspectiveOn
+              ? '곡면 펴기 → 모서리 크롭 적용 완료'
+              : '곡면 펴기 적용 완료 (기울기 보정을 켜면 배경까지 잘라냅니다)',
+          );
         }
-        if (isCancelled()) return;
-        base = canvas;
       } else {
         base = perspectiveOn
           ? warpPerspective(src, corners, WORK_MAX_SIDE)
@@ -600,11 +764,27 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     renderResultToPreview(filtered);
   }
 
-  const handleOpenCornerAdjust = () => {
-    if (uvdocOnRef.current) return;
+  const handleOpenCornerAdjust = async () => {
     if (adjustingCornersRef.current) return;
+    const src = sourceCanvasRef.current;
+    if (!src) return;
+    if (uvdocOnRef.current && !uvdocActiveRef.current) {
+      setMessage('곡면 펴기 준비가 끝난 뒤 모서리를 맞출 수 있습니다.');
+      return;
+    }
     // '원본' 필터는 보정을 적용하지 않으므로, 모서리 다시 맞추기를 시작하면 컬러 필터로 돌아간다.
     if (filterMode === 'original') setFilterMode('color');
+    const token = sourceTokenRef.current;
+    let adjustCanvas: HTMLCanvasElement = src;
+    if (uvdocActiveRef.current) {
+      // UVDoc ON 이면 원본이 아니라 **곡면을 편 캔버스** 위에서 모서리를 조정한다(배경을 직접 딱 잘라낸다).
+      const dewarped = await ensureUvdocDewarped(src);
+      if (!dewarped || sourceTokenRef.current !== token) return;
+      const det = await ensureUvdocDetection(dewarped.canvas, token);
+      if (!det || sourceTokenRef.current !== token) return;
+      if (filterMode === 'original') setFilterMode('color');
+      adjustCanvas = dewarped.canvas;
+    }
     cornerAdjustBackupRef.current = {
       corners: cornersRef.current,
       perspectiveOn: perspectiveOnRef.current,
@@ -612,7 +792,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     adjustingCornersRef.current = true;
     setAdjustingCorners(true);
     setMessage(null);
-    renderSourceToPreview();
+    renderCanvasToPreview(adjustCanvas);
   };
 
   const handleApplyCorners = () => {
@@ -636,7 +816,9 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   };
 
   const handleResetCorners = () => {
-    const resetCorners = autoCornersRef.current;
+    const resetCorners = uvdocActiveRef.current
+      ? (uvdocAutoCornersRef.current ?? autoCornersRef.current)
+      : autoCornersRef.current;
     cornersRef.current = resetCorners;
     setCorners(resetCorners);
     drawOverlayNow();
@@ -651,7 +833,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   /**
    * 곡면 펴기 (UVDoc) 토글.
    * - ON: 모델이 없으면 외부 CDN에서 지연 로딩(`ModelProgressBar` + 취소) → 준비되면 자동으로
-   *   UVDoc → 손가락 지우기 → 그림자 제거·스캔 필터를 다시 그린다.
+   *   원본 → 곡면 펴기 → 펴진 결과에서 4모서리 크롭 → 손가락 지우기 → 그림자 제거·스캔 필터를 다시 그린다.
    * - OFF / 다운로드 취소: 토글 자동 OFF, 기존 보정 상태(원근 · 모서리 · 그림자 · 필터)는 그대로 유지.
    */
   const handleToggleUvdoc = (next: boolean) => {
@@ -680,7 +862,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     uvdocOnRef.current = true;
     setUvdocOn(true);
     if (uvdocReadyRef.current && uvdocSessionRef.current) {
-      setMessage('곡면 펴기를 켰습니다. 기울기 보정은 자동으로 건너뜁니다.');
+      setMessage('곡면 펴기를 켰습니다. 곡면을 편 이미지에서 모서리를 찾아 배경을 잘라냅니다.');
       return;
     }
     if (uvdocPreparing) return;
@@ -1003,6 +1185,15 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     setUvdocProgress(null);
     setUvdocError(null);
     setUvdocRunning(false);
+    uvdocDetectRef.current = null;
+    uvdocAutoCornersRef.current = null;
+    uvdocToggleBackupRef.current = null;
+    cornerSpaceRef.current = 'source';
+    if (uvdocResultRef.current) {
+      uvdocResultRef.current.canvas.width = 0;
+      uvdocResultRef.current.canvas.height = 0;
+      uvdocResultRef.current = null;
+    }
     maskRef.current = null;
     setHasMask(false);
     setMaskPixelCount(0);

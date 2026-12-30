@@ -46,10 +46,10 @@ export default function UploadStep() {
   const inputRef = useRef<HTMLInputElement>(null);
   // 카메라 모달이 실제로 열려 있는지(비동기 촬영 완료 시점의 경합 판단용 — 동기 ref)
   const cameraOpenRef = useRef(false);
-  // 자동 촬영(연속 모드)으로 촬영만 하고 아직 보정 큐에 넣지 않은 페이지 id 들.
+  // 수동 · 자동 촬영을 가리지 않고 카메라가 열려 있는 동안 바둑판에만 추가해 둔 페이지 id 들.
   // 카메라가 열려 있는 동안(150ms 실시간 감지 루프가 같은 메인 스레드 · ORT 런타임을 씀)에는
-  // 무거운 일괄 보정을 시작하지 않고, 모달을 닫을 때(완료 · 닫기 · 수동 촬영) 한꺼번에 큐에 넣는다.
-  const pendingAutoIdsRef = useRef<string[]>([]);
+  // 무거운 일괄 보정을 시작하지 않고, 모달을 닫을 때(완료 · 닫기 · Esc · 파일 선택 전환) 한꺼번에 큐에 넣는다.
+  const pendingScanIdsRef = useRef<string[]>([]);
 
   const openCamera = () => {
     cameraOpenRef.current = true;
@@ -73,16 +73,16 @@ export default function UploadStep() {
     }
   };
 
-  /** 연속 자동 촬영으로 모아 둔 페이지를 지금 한꺼번에 일괄 보정 큐에 넣는다. */
-  const flushPendingAutoCaptures = () => {
-    const ids = pendingAutoIdsRef.current;
-    pendingAutoIdsRef.current = [];
+  /** 카메라로 촬영해 모아 둔 페이지를 지금 한꺼번에 일괄 보정 큐에 넣는다. */
+  const flushPendingScanCaptures = () => {
+    const ids = pendingScanIdsRef.current;
+    pendingScanIdsRef.current = [];
     enqueueByGridOrder(ids);
   };
 
   const handleCameraClose = () => {
     closeCamera();
-    flushPendingAutoCaptures();
+    flushPendingScanCaptures();
   };
 
   const {
@@ -178,12 +178,11 @@ export default function UploadStep() {
 
   // 카메라 촬영 → 바둑판에 바로 추가하고, `⚙ 스캔 설정`의 기본값으로 자동 순차 보정을 시작한다.
   // (파일 첨부(`handleIncoming`)는 보정 없이 원본 그대로 추가된다.)
-  // 자동 촬영(`capture.auto`)은 페이지를 추가한 뒤 카메라를 열어 둔 채 다음 페이지를 이어서 촬영한다.
-  // → 연속 자동 촬영 중에는 카메라 감지 루프와 보정 큐가 같은 메인 스레드 · ORT 런타임을 놓고
-  //   경합하지 않도록, 촬영본을 바둑판에만 추가해 두고 일괄 보정은 모달을 닫을 때 시작한다.
-  //   (수동 촬영은 기존대로 모달을 닫고 바로 보정한다 — 앞서 모아 둔 자동 촬영본까지 함께)
+  // 수동 · 자동 촬영 모두 카메라를 열어 둔 채 연속으로 이어서 촬영한다.
+  // → 카메라가 열려 있는 동안에는 카메라 감지 루프와 보정 큐가 같은 메인 스레드 · ORT 런타임을 놓고
+  //   경합하지 않도록, 촬영본을 바둑판에만 추가해 두고 일괄 보정은 모달을 닫을 때(완료 · 닫기 · Esc ·
+  //   파일 선택 전환) 한꺼번에 시작한다.
   const handleCameraCaptured = async (capture: CapturedScan) => {
-    if (!capture.auto) closeCamera();
     const beforeIds = new Set(usePdfWorkflowStore.getState().files.map((file) => file.id));
     const { errors: nextErrors } = await attachFiles([capture.file]);
     if (nextErrors.length > 0) setErrors(nextErrors);
@@ -192,20 +191,20 @@ export default function UploadStep() {
       .files.filter((file) => !beforeIds.has(file.id) && file.kind === 'image');
     if (added.length === 0) return;
     const addedIds = added.map((file) => file.id);
-    if (capture.auto && cameraOpenRef.current) {
-      // 카메라가 아직 열려 있으면 큐를 시작하지 않고 모달을 닫을 때까지 모아 둔다.
-      pendingAutoIdsRef.current = [...pendingAutoIdsRef.current, ...addedIds];
+    if (cameraOpenRef.current) {
+      // 카메라가 아직 열려 있으면 큐를 시작하지 않고 모달을 닫을 때까지 모아 둔다(수동 · 자동 공통).
+      pendingScanIdsRef.current = [...pendingScanIdsRef.current, ...addedIds];
       return;
     }
-    // 수동 촬영 · 모달이 이미 닫힌 경우 → 모아 둔 페이지와 함께 즉시 일괄 보정
-    const pendingIds = pendingAutoIdsRef.current;
-    pendingAutoIdsRef.current = [];
+    // 모달이 이미 닫힌 경우 → 모아 둔 페이지와 함께 즉시 일괄 보정
+    const pendingIds = pendingScanIdsRef.current;
+    pendingScanIdsRef.current = [];
     enqueueByGridOrder([...pendingIds, ...addedIds]);
   };
 
   const handleCameraPickFile = () => {
     closeCamera();
-    flushPendingAutoCaptures();
+    flushPendingScanCaptures();
     window.setTimeout(() => inputRef.current?.click(), 0);
   };
 

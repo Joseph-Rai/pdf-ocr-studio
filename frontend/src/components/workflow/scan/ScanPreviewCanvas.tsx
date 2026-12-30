@@ -185,7 +185,7 @@ export default function ScanPreviewCanvas({
         )}
         {adjustingCorners && (
           <span className="pointer-events-none absolute left-2 top-2 z-20 rounded-full bg-slate-900/80 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm">
-            모서리 조정 중 · 원본 이미지
+            {uvdocActive ? '모서리 조정 중 · 곡면을 편 이미지' : '모서리 조정 중 · 원본 이미지'}
           </span>
         )}
         {uvdocRunning && !adjustingCorners && (
@@ -221,11 +221,19 @@ export default function ScanPreviewCanvas({
       <div className="mx-auto mt-2 flex max-w-[620px] flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-slate-500">
         <span data-testid="enhance-preview-meta">
           {adjustingCorners
-            ? '원본 이미지 · 모서리 조정'
+            ? uvdocActive
+              ? '곡면을 편 이미지 · 모서리 조정'
+              : '원본 이미지 · 모서리 조정'
             : [
                 FILTER_LABEL[filterMode],
                 removeShadow ? '그림자 제거' : null,
-                uvdocActive ? '곡면 펴기' : perspectiveOn ? '기울기 보정' : null,
+                uvdocActive
+                  ? perspectiveOn
+                    ? '곡면 펴기 · 기울기 보정'
+                    : '곡면 펴기'
+                  : perspectiveOn
+                    ? '기울기 보정'
+                    : null,
               ]
                 .filter(Boolean)
                 .join(' · ')}

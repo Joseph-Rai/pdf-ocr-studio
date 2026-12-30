@@ -165,7 +165,6 @@ export default function ScanControlPanel({
             onChange={onPerspectiveChange}
             testId="toggle-perspective"
             label="기울기 보정"
-            disabled={uvdocOn}
           />
         </div>
         <div className="mt-2 flex items-center justify-between gap-2">
@@ -173,18 +172,12 @@ export default function ScanControlPanel({
             {detection?.detected ? '문서 모서리 자동 감지됨' : '자동 감지 실패 — 기본 영역'}
           </p>
         </div>
-        {uvdocOn ? (
-          <p
-            data-testid="uvdoc-bypass-notice"
-            className="mt-2.5 break-keep rounded-lg bg-indigo-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-indigo-700 ring-1 ring-indigo-200"
-          >
-            곡면 펴기 사용 중 — 기울기 보정과 모서리 다시 맞추기는 자동으로 건너뜁니다.
-          </p>
-        ) : adjustingCorners ? (
+        {adjustingCorners ? (
           <div className="mt-2.5 space-y-2">
             <p className="break-keep rounded-lg bg-blue-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-blue-700 ring-1 ring-blue-200">
-              원본 이미지 위의 파란 핸들 4개를 문서 모서리에 맞춘 뒤 적용하세요. 취소하면 변경한
-              모서리가 되돌아갑니다.
+              {uvdocOn
+                ? '곡면을 편 이미지 위의 파란 핸들 4개를 문서 모서리에 맞춘 뒤 적용하세요. 취소하면 변경한 모서리가 되돌아갑니다.'
+                : '원본 이미지 위의 파란 핸들 4개를 문서 모서리에 맞춘 뒤 적용하세요. 취소하면 변경한 모서리가 되돌아갑니다.'}
             </p>
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
@@ -220,11 +213,13 @@ export default function ScanControlPanel({
               모서리 다시 맞추기
             </Button>
             <p className="min-w-0 flex-1 basis-40 break-keep text-[11px] leading-snug text-slate-500">
-              자동 감지가 어긋났다면 원본 위에서 모서리를 직접 조정합니다.
+              {uvdocOn
+                ? '자동 감지가 어긋났다면 곡면을 편 이미지 위에서 모서리를 직접 조정해 배경을 잘라냅니다.'
+                : '자동 감지가 어긋났다면 원본 위에서 모서리를 직접 조정합니다.'}
             </p>
           </div>
         )}
-        {!uvdocOn && !adjustingCorners && detection && !detection.detected && (
+        {!adjustingCorners && detection && !detection.detected && (
           <p
             data-testid="detect-hint"
             className="mt-1.5 break-keep rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-amber-700 ring-1 ring-amber-200"
@@ -268,7 +263,7 @@ export default function ScanControlPanel({
             <p className="break-keep text-[11px] leading-snug text-slate-500">
               준비가 끝나면{' '}
               <strong className="font-semibold text-slate-600">
-                곡면 펴기 → 손가락 지우기 → 그림자 제거·스캔 필터
+                곡면 펴기 → 모서리 크롭 → 손가락 지우기 → 그림자 제거·스캔 필터
               </strong>{' '}
               순서로 자동 적용됩니다. 취소하면 기존 보정 상태가 그대로 유지됩니다.
             </p>

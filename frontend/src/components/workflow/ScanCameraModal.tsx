@@ -26,7 +26,7 @@ export interface CapturedScan {
   corners: DocCorners | null;
   cornersDetected: boolean;
   confidence: number;
-  /** 자동 촬영으로 추가된 페이지인지 — true 면 카메라 모달을 닫지 않고 계속 촬영한다 */
+  /** 수동 · 자동 촬영으로 추가된 페이지인지 (연속 촬영 모드에서는 수동 · 자동 모두 모달을 유지한다) */
   auto?: boolean;
 }
 
@@ -139,11 +139,13 @@ function compareFrameGrid(current: Float32Array, captured: Float32Array): number
  * - **자동 촬영 토글**(기본 OFF · 메모리 상태): ON 이면 4모서리가 안정(신뢰도 이상 · 이동량 2% 이하)된
  *   상태를 0.7초 연속 유지할 때 원형 진행 게이지가 차오르고 자동으로 촬영해 페이지를 추가한다.
  *   촬영 직후 1.5초 쿨다운 + 화면(모서리 또는 프레임)이 일정량 바뀌어야 재장전되어 같은 화면을
- *   중복 촬영하지 않는다. 자동 촬영 중에도 셔터로 직접 촬영할 수 있다(수동 촬영은 모달을 닫는다).
- * - 자동 촬영 직후에는 0.15초 촬영 플래시와 `N장 촬영됨 ✓ · 다음 페이지를 비추세요` 토스트로
- *   촬영 완료 · 대기 상태를 즉시 알리고, 쌓인 장수는 `N장 촬영됨 · 완료` 배지로 보여준다.
- *   자동 촬영본의 무거운 일괄 보정은 카메라가 열려 있는 동안 시작하지 않고(감지 루프와 경합 방지)
- *   이 모달을 닫는 시점(`완료` · 닫기 · 수동 촬영)에 한꺼번에 시작된다.
+ *   중복 촬영하지 않는다.
+ * - **연속 촬영(수동 · 자동 공통)**: 수동 셔터도 자동 촬영과 똑같이 스트림과 모달을 유지한 채 페이지를
+ *   추가하고, 0.15초 촬영 플래시 · `N장 촬영됨 ✓ · 다음 페이지를 비추세요` 토스트(2.6초) ·
+ *   하단 `N장 촬영됨 · 완료` 버튼으로 누적 장수를 즉시 알린다(수동 촬영도 `markCaptured()` 로 자동 촬영의
+ *   중복 촬영을 막는다). 쌓인 장수는 `완료` · 닫기 · Esc 로 모달을 닫을 때 한꺼번에 일괄 보정된다.
+ * - 촬영본(수동 · 자동)의 무거운 일괄 보정은 카메라가 열려 있는 동안 시작하지 않고(감지 루프와 경합 방지)
+ *   이 모달을 닫는 시점(`완료` · 닫기 · Esc · 파일 선택 전환)에 한꺼번에 시작된다.
  * - 닫거나 언마운트될 때 `track.stop()` 으로 스트림을 반드시 해제한다.
  */
 export default function ScanCameraModal({
@@ -162,12 +164,13 @@ export default function ScanCameraModal({
   );
   const [aiProgress, setAiProgress] = useState<ModelProgress | null>(null);
   const [autoCapture, setAutoCapture] = useState(false);
-  const [autoCount, setAutoCount] = useState(0);
-  /** 자동 촬영 직후 토스트에 보여 줄 누적 장수 (2.6초 뒤 사라짐) */
+  /** 수동 + 자동 통합 누적 촬영 장수 */
+  const [capturedCount, setCapturedCount] = useState(0);
+  /** 촬영 직후 토스트에 보여 줄 누적 장수 (2.6초 뒤 사라짐) */
   const [captureToast, setCaptureToast] = useState<number | null>(null);
   /** 촬영마다 증가 → 플래시 오버레이를 다시 마운트해 0.15초 애니메이션을 재생한다 */
   const [flashKey, setFlashKey] = useState(0);
-  const autoCountRef = useRef(0);
+  const capturedCountRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -253,69 +256,65 @@ export default function ScanCameraModal({
     }
   }, []);
 
-  /** 자동 · 수동 공용 촬영. auto=true 면 모달을 닫지 않고 페이지만 추가한다. */
-  const performCapture = useCallback(
-    (auto: boolean) => {
-      const video = videoRef.current;
-      if (!video || video.videoWidth === 0 || capturingRef.current) return;
-      capturingRef.current = true;
-      setCapturing(true);
-      const canvas = document.createElement('canvas');
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
+  /** 자동 · 수동 공용 연속 촬영. 스트림과 모달을 유지한 채 페이지만 추가한다. */
+  const performCapture = useCallback((auto: boolean) => {
+    const video = videoRef.current;
+    if (!video || video.videoWidth === 0 || capturingRef.current) return;
+    capturingRef.current = true;
+    setCapturing(true);
+    // 수동 · 자동 모두 촬영 직후 쿨다운 · 재장전 게이트를 걸어 같은 화면을 중복 자동 촬영하지 않는다.
+    smootherRef.current?.markCaptured(performance.now());
+    capturedGridRef.current = frameGridRef.current ? new Float32Array(frameGridRef.current) : null;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      capturingRef.current = false;
+      setCapturing(false);
+      return;
+    }
+    // 검출용 저해상도 프레임이 아니라 원본 <video> 프레임 해상도 그대로 캡처한다.
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const detected = lastGuideRef.current;
+    canvas.toBlob(
+      (blob) => {
         capturingRef.current = false;
         setCapturing(false);
-        return;
-      }
-      // 검출용 저해상도 프레임이 아니라 원본 <video> 프레임 해상도 그대로 캡처한다.
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const detected = lastGuideRef.current;
-      canvas.toBlob(
-        (blob) => {
-          capturingRef.current = false;
-          setCapturing(false);
-          if (!blob) {
-            setErrorInfo({
-              title: '촬영에 실패했습니다',
-              detail: '화면을 캡처하지 못했습니다. 다시 시도하거나 파일에서 선택해 주세요.',
-            });
-            setStatus('error');
-            return;
-          }
-          const file = new File([blob], `camera-scan-${scanTimestamp()}.jpg`, {
-            type: 'image/jpeg',
+        if (!blob) {
+          setErrorInfo({
+            title: '촬영에 실패했습니다',
+            detail: '화면을 캡처하지 못했습니다. 다시 시도하거나 파일에서 선택해 주세요.',
           });
-          if (auto) {
-            const nextCount = autoCountRef.current + 1;
-            autoCountRef.current = nextCount;
-            setAutoCount(nextCount);
-            setFlashKey((key) => key + 1);
-            setCaptureToast(nextCount);
-            if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-            toastTimerRef.current = window.setTimeout(() => {
-              toastTimerRef.current = null;
-              setCaptureToast(null);
-            }, 2600);
-          } else {
-            setFlashKey((key) => key + 1);
-            stopStream();
-          }
-          onCapturedRef.current({
-            file,
-            corners: detected?.corners ?? null,
-            cornersDetected: Boolean(detected),
-            confidence: detected?.confidence ?? 0,
-            auto,
-          });
-        },
-        'image/jpeg',
-        0.95,
-      );
-    },
-    [stopStream],
-  );
+          setStatus('error');
+          return;
+        }
+        const file = new File([blob], `camera-scan-${scanTimestamp()}.jpg`, {
+          type: 'image/jpeg',
+        });
+        // 수동 · 자동 공통: 0.15초 플래시 + 누적 장수 토스트 · 하단 완료 배지 갱신
+        const nextCount = capturedCountRef.current + 1;
+        capturedCountRef.current = nextCount;
+        setCapturedCount(nextCount);
+        setFlashKey((key) => key + 1);
+        setCaptureToast(nextCount);
+        if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = window.setTimeout(() => {
+          toastTimerRef.current = null;
+          setCaptureToast(null);
+        }, 2600);
+        onCapturedRef.current({
+          file,
+          corners: detected?.corners ?? null,
+          cornersDetected: Boolean(detected),
+          confidence: detected?.confidence ?? 0,
+          auto,
+        });
+      },
+      'image/jpeg',
+      0.95,
+    );
+  }, []);
 
   /** 감지 1프레임 — AI(준비 시) 또는 0KB 폴백 → EMA 스무딩 → 오버레이 → 자동 촬영 판정 */
   const runDetectionFrame = useCallback(async () => {
@@ -391,8 +390,6 @@ export default function ScanCameraModal({
 
     // 자동 촬영 — 안정 유지(0.7초) + 게이트 통과 시에만 1회 발동
     if (autoRef.current && snap.ready && snap.armed && !capturingRef.current) {
-      smoother.markCaptured(now);
-      capturedGridRef.current = frameGridRef.current ? new Float32Array(frameGridRef.current) : null;
       performCapture(true);
     }
   }, [drawOverlay, performCapture]);
@@ -632,11 +629,11 @@ export default function ScanCameraModal({
             </h2>
             <p className="mt-0.5 break-keep text-[11px] leading-snug text-slate-400 sm:text-[11.5px]">
               <span className="sm:hidden">
-                문서 네 모서리를 찾아 가이드를 표시합니다. 자동 촬영은 안정될 때 스스로 찍습니다.
+                문서 네 모서리를 찾아 가이드를 표시합니다. 촬영 후 완료를 누르면 설정된 보정이 적용됩니다.
               </span>
               <span className="hidden sm:inline">
-                문서 네 모서리를 자동으로 찾아 촬영 범위를 표시합니다. 자동 촬영을 켜면 안정될 때 스스로
-                촬영하고, 촬영본은 완료를 누를 때 스캔 설정에 따라 보정됩니다.
+                문서 네 모서리를 자동으로 찾아 촬영 범위를 표시합니다. 연속으로 촬영한 뒤 완료를 누르면 설정된
+                보정이 한꺼번에 적용됩니다.
               </span>
             </p>
           </div>
@@ -745,7 +742,8 @@ export default function ScanCameraModal({
                 data-auto-state={autoState}
                 data-auto-progress={progressText}
                 data-auto-armed={snapshot?.armed ? 'true' : 'false'}
-                data-auto-count={autoCount}
+                data-auto-count={capturedCount}
+                data-captured-count={capturedCount}
                 data-stable={snapshot?.frameStable ? 'true' : 'false'}
                 className="relative max-h-full max-w-full overflow-hidden rounded-xl bg-black"
                 style={{
@@ -924,16 +922,16 @@ export default function ScanCameraModal({
                 </button>
               </div>
               <div className="flex min-w-0 flex-1 items-center justify-end">
-                {autoCount > 0 ? (
+                {capturedCount > 0 ? (
                   <button
                     type="button"
                     data-testid="camera-done"
-                    aria-label={`${autoCount}장 촬영됨 · 완료`}
+                    aria-label={`${capturedCount}장 촬영됨 · 완료`}
                     onClick={handleClose}
                     className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-sm transition-colors hover:bg-emerald-400 active:scale-95"
                   >
                     <Check className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                    <span data-testid="camera-auto-count">{autoCount}장 촬영됨 · 완료</span>
+                    <span data-testid="camera-auto-count">{capturedCount}장 촬영됨 · 완료</span>
                   </button>
                 ) : (
                   <p
