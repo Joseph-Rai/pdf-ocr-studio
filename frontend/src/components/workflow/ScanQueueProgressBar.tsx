@@ -30,6 +30,7 @@ export default function ScanQueueProgressBar() {
   const failedCount = useScanQueueStore((state) => state.failedCount);
   const currentId = useScanQueueStore((state) => state.currentId);
   const peakConcurrency = useScanQueueStore((state) => state.peakConcurrency);
+  const fingerRequested = useScanQueueStore((state) => state.options.removeFinger);
   const cancelBatch = useScanQueueStore((state) => state.cancelBatch);
   const dismissBar = useScanQueueStore((state) => state.dismissBar);
   const confirmingRef = useRef(false);
@@ -50,6 +51,11 @@ export default function ScanQueueProgressBar() {
       : Math.min(99, Math.round(((finishedCount + (currentId ? 0.5 : 0)) / total) * 100))
     : 100;
   const currentItem = currentId ? itemsById[currentId] : null;
+  /** removeFinger ON 으로 끝난 장 중 손가락 마스크가 잡힌 장 수 */
+  const fingerDetectedCount = orderedIds.reduce(
+    (count, id) => count + ((itemsById[id]?.fingerMaskPixels ?? 0) > 0 ? 1 : 0),
+    0,
+  );
   const remainingCount =
     orderedIds.filter((id) => itemsById[id]?.status === 'pending').length + (currentId ? 1 : 0);
 
@@ -152,9 +158,11 @@ export default function ScanQueueProgressBar() {
               </p>
             )}
             {!processing && !isRunning && !isCanceled && (
-              <p className="mt-1 pl-5 text-[11px] text-slate-500">
+              <p data-testid="scan-queue-done-message" className="mt-1 pl-5 text-[11px] text-slate-500">
                 {completedCount > 0 && failedCount === 0
-                  ? '보정된 이미지로 타일이 교체되었습니다.'
+                  ? fingerRequested && fingerDetectedCount === 0
+                    ? '손가락은 감지되지 않아 따로 지우지 않았습니다. 손가락이 보이면 타일의 보정에서 브러시로 직접 칠해 주세요.'
+                    : '보정된 이미지로 타일이 교체되었습니다.'
                   : completedCount > 0
                     ? `보정한 ${completedCount}장은 타일이 교체되고, ${failedCount}장은 원본 그대로 남았습니다.`
                     : '보정하지 못한 이미지는 원본 그대로 남았습니다.'}

@@ -2,10 +2,13 @@
  * 손가락 자동 감지 & 지우기 유틸 (0KB 순수 TS + Canvas).
  *
  * 1단계 — `detectEdgeSkinMask(imageData, { borderRatio = 0.14 })`
- *   - 이미지 바깥 12~15% 테두리 밴드만 탐색한다.
+ *   - A4 정규화 · 원근 보정 캔버스의 **순백(#FFFFFF) 여백을 제외한 실제 문서 영역**을 먼저 찾는다.
+ *   - 문서 영역 바깥 12~15% 테두리 밴드에 걸친 피부톤 연결 영역(Connected Component) 중
+ *     **문서 외곽 변에 닿아 있는 덩어리만** 채택해 중앙 텍스트 · 삽화 오탐을 차단한다.
+ *     (문서 영역에 닿은 손가락은 밴드 안쪽까지 뻗은 부분까지 **연결 영역 전체**를 마스크로 잡는다 —
+ *     예전에는 밴드 안 픽셀만 잡아 손가락 윗부분이 남았고, A4 흰 여백 때문에 '외곽 변에 닿지 않음'으로
+ *     오판해 아예 0px 로 조용히 건너뛰었다.)
  *   - YCbCr + HSV 복합 피부톤 임계값 + 테두리 종이 배경색 대비 결합.
- *   - BFS 연결 영역(Connected Component) 중 **이미지 외곽 변에 닿아 있는 덩어리만** 채택해
- *     중앙 텍스트 · 삽화 오탐을 차단한다.
  *   - 이미지 크기 비례 안전 여백(6~10px, 최소 6px)으로 팽창해 손톱 · 그림자 · 반투명 살색 후광까지 포함.
  *
  * 2단계 — `inpaintMask(canvas, mask)`
@@ -32,8 +35,71 @@ export interface FingerMaskResult {
   height: number;
   /** 마스크에 포함된 픽셀 수 */
   pixelCount: number;
-  /** 외곽 변에 닿아 채택된 연결 영역 개수 */
+  /** 문서 외곽 변에 닿아 채택된 연결 영역 개수 */
   components: number;
+}
+
+/** 문서 영역 경계 (A4 정규화 · 원근 보정 캔버스의 순백 여백 제외) */
+interface ContentBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** 문서 외곽 변 접촉 판정의 최소 허용 오차 px (워프 보간 · 가장자리 안티앨리어싱 · 얇은 그림자 여유) */
+const EDGE_TOUCH_TOLERANCE = 4;
+/** 문서 외곽 변 접촉 허용 오차의 상대 비율 — 긴 변의 1% (1600px → 16px) */
+const EDGE_TOUCH_TOLERANCE_RATIO = 0.01;
+
+/** 순백(#FFFFFF)에 가까운 여백 픽셀인지 — `warpPerspective` · `normalizeToA4` 가 넣는 A4 흰 여백 */
+function isPureWhitePadding(r: number, g: number, b: number): boolean {
+  return r >= 250 && g >= 250 && b >= 250;
+}
+
+/**
+ * 캔버스에서 순백 여백을 제외한 실제 문서 영역의 bounding box 를 찾는다.
+ * A4 정규화 · 4점 원근 보정 결과는 문서를 A4 캔버스 중앙에 contain 배치하며 나머지를 #FFFFFF 로 채운다.
+ * 여백은 이미지 바깥 네 변에서 안쪽으로 이어지는 **전체가 순백인 행 · 열**이므로,
+ * 바깥에서 안쪽으로 그런 행 · 열을 건너뛰며 문서 영역을 찾는다(문서 안쪽의 흰 부분은 건드리지 않는다).
+ * 여백이 없으면(원본 전체 프레임) 이미지 전체를 문서 영역으로 본다.
+ */
+function findContentBounds(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+): ContentBounds {
+  const full: ContentBounds = { left: 0, top: 0, right: width - 1, bottom: height - 1 };
+  // JPEG 잡음으로 순백 픽셀이 249 · 253 정도로 떨어지는 경우를 허용한다 — 줄의 1% 이내(최소 2px)만 이탈하면 여백으로 본다.
+  const rowNoise = Math.max(2, Math.floor(width * 0.01));
+  const colNoise = Math.max(2, Math.floor(height * 0.01));
+  const isWhiteRow = (y: number): boolean => {
+    const row = y * width;
+    let nonWhite = 0;
+    for (let x = 0; x < width; x += 1) {
+      const i = (row + x) * 4;
+      if (!isPureWhitePadding(data[i], data[i + 1], data[i + 2]) && ++nonWhite > rowNoise) return false;
+    }
+    return true;
+  };
+  let top = 0;
+  while (top < height - 1 && isWhiteRow(top)) top += 1;
+  let bottom = height - 1;
+  while (bottom > top && isWhiteRow(bottom)) bottom -= 1;
+  const isWhiteCol = (x: number): boolean => {
+    let nonWhite = 0;
+    for (let y = 0; y < height; y += 1) {
+      const i = (y * width + x) * 4;
+      if (!isPureWhitePadding(data[i], data[i + 1], data[i + 2]) && ++nonWhite > colNoise) return false;
+    }
+    return true;
+  };
+  let left = 0;
+  while (left < width - 1 && isWhiteCol(left)) left += 1;
+  let right = width - 1;
+  while (right > left && isWhiteCol(right)) right -= 1;
+  if (right - left < 4 || bottom - top < 4) return full;
+  return { left, top, right, bottom };
 }
 
 interface PaperColor {
@@ -60,19 +126,25 @@ function rgbToHsv(r: number, g: number, b: number): [number, number, number] {
   return [h, s, max];
 }
 
-/** 종이 배경색 추정 — 밝고 채도가 낮은 픽셀의 평균 */
+/** 종이 배경색 추정 — 밝고 채도가 낮은 픽셀의 평균 (A4 흰 여백은 제외) */
 function estimatePaperColor(
   data: Uint8ClampedArray,
   width: number,
   height: number,
+  bounds?: ContentBounds,
 ): PaperColor {
   let sr = 0;
   let sg = 0;
   let sb = 0;
   let n = 0;
-  const step = Math.max(1, Math.floor(Math.sqrt((width * height) / 4000)));
-  for (let y = 0; y < height; y += step) {
-    for (let x = 0; x < width; x += step) {
+  const xStart = bounds ? Math.max(0, bounds.left) : 0;
+  const xEnd = bounds ? Math.min(width - 1, bounds.right) : width - 1;
+  const yStart = bounds ? Math.max(0, bounds.top) : 0;
+  const yEnd = bounds ? Math.min(height - 1, bounds.bottom) : height - 1;
+  const span = Math.max(1, (xEnd - xStart + 1) * (yEnd - yStart + 1));
+  const step = Math.max(1, Math.floor(Math.sqrt(span / 4000)));
+  for (let y = yStart; y <= yEnd; y += step) {
+    for (let x = xStart; x <= xEnd; x += step) {
       const i = (y * width + x) * 4;
       const r = data[i];
       const g = data[i + 1];
@@ -155,7 +227,12 @@ export function fingerHaloRadius(width: number, height: number): number {
 
 /**
  * 테두리 피부톤 기반 손가락 마스크 자동 감지 (모델 0KB).
- * 외곽 변에 닿은 연결 영역만 채택한다.
+ *
+ * - 탐색 기준은 이미지 외곽이 아니라 **문서 영역**(A4 흰 여백을 제외한 bounding box)이다 —
+ *   A4 정규화 · 4점 원근 보정 캔버스는 문서를 중앙에 contain 배치해 바깥에 흰 여백을 두므로,
+ *   여백을 '그림자'로 오인해 손가락이 외곽 변에 닿지 않았다고 판정하면 아무것도 지우지 못한다.
+ * - 문서 영역 바깥 `borderRatio`(기본 14%) 밴드에 걸친 연결 영역 중 문서 외곽 변에 닿아 있는
+ *   덩어리만 채택하고, 채택한 연결 영역은 **밴드 안쪽까지 뻗은 부분까지 통째로** 마스크로 잡는다.
  */
 export function detectEdgeSkinMask(
   imageData: ImageData,
@@ -174,35 +251,48 @@ export function detectEdgeSkinMask(
     return { mask, width, height, pixelCount: 0, components: 0 };
   }
 
-  const bx = Math.max(1, Math.round(width * borderRatio));
-  const by = Math.max(1, Math.round(height * borderRatio));
-  const paper = estimatePaperColor(data, width, height);
+  const content = findContentBounds(data, width, height);
+  const contentW = content.right - content.left + 1;
+  const contentH = content.bottom - content.top + 1;
+  const bx = Math.max(1, Math.round(contentW * borderRatio));
+  const by = Math.max(1, Math.round(contentH * borderRatio));
+  const bandLeft = content.left + bx;
+  const bandRight = content.right - bx;
+  const bandTop = content.top + by;
+  const bandBottom = content.bottom - by;
+  // 문서 외곽 변에 "닿았다"고 보는 허용 거리 — 워프 보간 · 경계 혼합으로 마지막 몇 px 은 피부톤이 아닐 수 있다.
+  const edgeTolerance = Math.max(
+    EDGE_TOUCH_TOLERANCE,
+    Math.round(Math.max(contentW, contentH) * EDGE_TOUCH_TOLERANCE_RATIO),
+  );
+  const paper = estimatePaperColor(data, width, height, content);
 
-  const candidate = new Uint8Array(width * height);
+  // 전체 이미지의 피부톤 픽셀 맵 — 연결 영역은 문서 안쪽까지 이어진 부분을 통째로 쓰기 위해 전체를 훑는다.
+  const skin = new Uint8Array(width * height);
   for (let y = 0; y < height; y += 1) {
-    const inRowBand = y < by || y >= height - by;
+    const row = y * width;
     for (let x = 0; x < width; x += 1) {
-      if (!inRowBand && x >= bx && x < width - bx) continue;
-      const i = (y * width + x) * 4;
+      const i = (row + x) * 4;
       if (isSkinPixel(data[i], data[i + 1], data[i + 2], paper)) {
-        candidate[y * width + x] = 1;
+        skin[row + x] = 1;
       }
     }
   }
 
   const visited = new Uint8Array(width * height);
   const queue = new Int32Array(width * height);
-  const minArea = Math.max(48, Math.floor(width * height * minAreaRatio));
+  const minArea = Math.max(48, Math.floor(contentW * contentH * minAreaRatio));
   let components = 0;
 
   for (let start = 0; start < width * height; start += 1) {
-    if (!candidate[start] || visited[start]) continue;
+    if (!skin[start] || visited[start]) continue;
     let head = 0;
     let tail = 0;
     queue[tail] = start;
     tail += 1;
     visited[start] = 1;
     const pixels: number[] = [];
+    let inBand = false;
     let touchesEdge = false;
     while (head < tail) {
       const idx = queue[head];
@@ -210,10 +300,18 @@ export function detectEdgeSkinMask(
       pixels.push(idx);
       const x = idx % width;
       const y = (idx - x) / width;
-      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) touchesEdge = true;
+      if (x < bandLeft || x > bandRight || y < bandTop || y > bandBottom) inBand = true;
+      if (
+        x - content.left <= edgeTolerance ||
+        content.right - x <= edgeTolerance ||
+        y - content.top <= edgeTolerance ||
+        content.bottom - y <= edgeTolerance
+      ) {
+        touchesEdge = true;
+      }
       if (x > 0) {
         const n = idx - 1;
-        if (candidate[n] && !visited[n]) {
+        if (skin[n] && !visited[n]) {
           visited[n] = 1;
           queue[tail] = n;
           tail += 1;
@@ -221,7 +319,7 @@ export function detectEdgeSkinMask(
       }
       if (x < width - 1) {
         const n = idx + 1;
-        if (candidate[n] && !visited[n]) {
+        if (skin[n] && !visited[n]) {
           visited[n] = 1;
           queue[tail] = n;
           tail += 1;
@@ -229,7 +327,7 @@ export function detectEdgeSkinMask(
       }
       if (y > 0) {
         const n = idx - width;
-        if (candidate[n] && !visited[n]) {
+        if (skin[n] && !visited[n]) {
           visited[n] = 1;
           queue[tail] = n;
           tail += 1;
@@ -237,14 +335,14 @@ export function detectEdgeSkinMask(
       }
       if (y < height - 1) {
         const n = idx + width;
-        if (candidate[n] && !visited[n]) {
+        if (skin[n] && !visited[n]) {
           visited[n] = 1;
           queue[tail] = n;
           tail += 1;
         }
       }
     }
-    if (touchesEdge && pixels.length >= minArea) {
+    if (inBand && touchesEdge && pixels.length >= minArea) {
       components += 1;
       for (const idx of pixels) mask[idx] = 255;
     }

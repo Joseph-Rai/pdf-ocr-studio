@@ -11,7 +11,8 @@ import {
 } from '../utils/docScan';
 import { detectDocumentCornersSmart } from '../utils/docAligner';
 import type { ModelProgress } from '../utils/modelLoader';
-import { detectEdgeSkinMask, inpaintMask } from '../utils/fingerMask';
+import { detectEdgeSkinMask } from '../utils/fingerMask';
+import { inpaintWithLama } from '../utils/lamaInpaint';
 import {
   dewarpWithUvdoc,
   getActiveUvdocProvider,
@@ -33,7 +34,9 @@ import {
  *   · `useUvdoc=true` + `usePerspective=false`: `UVDoc`만(크롭 없이 A4 정규화)
  *   · `useUvdoc=false` + `usePerspective=true`: 4점 원근 보정(모델 · ORT 요청 0건 · 검출 실패 시 `normalizeToA4`)
  *   · `useUvdoc=false` + `usePerspective=false`: 크롭 없이 `normalizeToA4`만
- *   → ③ 손가락 자동 제거(removeFinger ON일 때) → ④ 그림자 제거 · 스캔 필터 → `usePdfWorkflowStore.replaceFile(id, 보정된 File)`
+ *   → ③ 손가락 자동 제거(removeFinger ON일 때 — 0KB 테두리 피부톤 마스크 감지, 마스크가 있는 장만 `LaMa` 패치 복원을
+ *     지연 로딩 · 로드 실패 · 오프라인 · 추론 오류 시 0KB 종이색 복원으로 자동 폴백 · 마스크 0px인 장은 모델 요청 · 추론 없이 스킵)
+ *     → ④ 그림자 제거 · 스캔 필터 → `usePdfWorkflowStore.replaceFile(id, 보정된 File)`
  *   (완료 즉시 중간 캔버스 메모리 해제).
  * - 개별 보정 모달(`ScanEnhanceModal`)과 같은 옵션 4종(기울기 보정 · 곡면 펴기 · 손가락 자동 제거 · 그림자 제거)과
  *   같은 필터(원본 · 컬러 · 그레이 · 흑백)를 같은 순서 · 같은 함수로 적용한다.
@@ -41,6 +44,8 @@ import {
  *   보정해도 컬러가 사라지지 않는다. 스캔 필터가 `original`(원본)이면 보정 없이 원본 파일로 즉시 되돌린다.
  * - 기하 보정(4점 원근 · UVDoc) 결과는 표준 A4 비율(세로 210:297 · 가로 297:210)로 정규화된다.
  * - `useUvdoc === false`이면 UVDoc 세션을 준비하지 않으므로 모델 · ORT 요청이 0건이다.
+ * - `removeFinger === false`이면 손가락 지우기 모델(`LaMa`) 요청이 0건이고, `removeFinger === true`여도 손가락 마스크가
+ *   잡힌 장이 있을 때만 준비한다(0px인 장은 모델 요청 · 추론을 건너뛴다).
  * - 취소 시 진행 중인 모델 다운로드는 `AbortSignal` 로 즉시 중단하고, 남은 `pending` 항목은
  *   `canceled` 로 표시한다. 이미 시작한 한 장은 완료될 수 있다.
  */
@@ -246,6 +251,7 @@ function canvasToJpegBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 async function processScanQueueItem(
   itemId: string,
   options: ScanQueueOptions,
+  signal?: AbortSignal,
 ): Promise<{ provider: UvdocProvider | null; fingerMaskPixels: number | null }> {
   const workflow = usePdfWorkflowStore.getState();
   const target = workflow.files.find((file) => file.id === itemId);
@@ -310,7 +316,7 @@ async function processScanQueueItem(
       geomCanvas = normalizeToA4(sourceCanvas);
     }
 
-    // ③ 손가락 자동 제거 (0KB · 기하 보정본 기준) — 감지 픽셀 0이면 정상 스킵
+    // ③ 손가락 자동 제거 (기하 보정본 기준) — 감지 픽셀 0이면 정상 스킵(모델 요청·추론 0건)
     let fingerMaskPixels: number | null = null;
     if (options.removeFinger) {
       const geomCtx = geomCanvas.getContext('2d', { willReadFrequently: true });
@@ -318,11 +324,45 @@ async function processScanQueueItem(
       const maskResult = geomImage ? detectEdgeSkinMask(geomImage, { borderRatio: 0.14 }) : null;
       fingerMaskPixels = maskResult ? maskResult.pixelCount : 0;
       if (maskResult && maskResult.pixelCount > 0) {
-        cleanedCanvas = inpaintMask(geomCanvas, maskResult.mask);
-        // 인페인팅 결과로 교체한 뒤 기존 기하 보정 캔버스는 즉시 메모리 해제
-        releaseCanvas(geomCanvas);
-        geomCanvas = cleanedCanvas;
-        cleanedCanvas = null;
+        try {
+          const result = await inpaintWithLama(
+            geomCanvas,
+            maskResult.mask,
+            (progress) => {
+              if (progress.phase !== 'ready') {
+                useScanQueueStore.setState({ modelProgress: progress });
+              }
+            },
+            signal,
+          );
+          if (signal?.aborted) throw new DOMException('스캔 보정이 취소되었습니다.', 'AbortError');
+          cleanedCanvas = result.canvas;
+          // 인페인팅 결과로 교체한 뒤 기존 기하 보정 캔버스는 즉시 메모리 해제
+          releaseCanvas(geomCanvas);
+          geomCanvas = cleanedCanvas;
+          cleanedCanvas = null;
+          console.info('[scan-queue] 손가락 자동 제거 적용', {
+            file: sourceFile.name,
+            maskPixels: fingerMaskPixels,
+            usedHighQuality: result.usedLama,
+            provider: result.provider,
+            patch: result.patch,
+            loadMs: Math.round(result.loadMs),
+            inferenceMs: Math.round(result.inferenceMs),
+            elapsedMs: Math.round(result.elapsedMs),
+            fallbackReason: result.fallbackReason,
+          });
+        } finally {
+          useScanQueueStore.setState({ modelProgress: null });
+        }
+      } else {
+        // 조용한 스킵 방지 — 왜 아무것도 지우지 않았는지 로그를 남긴다(오류 아님 · 진단용 info).
+        console.info('[scan-queue] 손가락 자동 제거: 테두리에서 손가락을 찾지 못해 그대로 둡니다.', {
+          file: sourceFile.name,
+          maskPixels: fingerMaskPixels,
+          components: maskResult?.components ?? 0,
+          size: [geomCanvas.width, geomCanvas.height],
+        });
       }
     }
 
@@ -434,6 +474,9 @@ async function runLoop(): Promise<void> {
     const item = currentState.itemsById[nextId];
     if (!item || item.status !== 'pending') continue;
     const itemOptions = item.options ?? currentState.options;
+    // 항목 처리 중 취소(고화질 복원 모델 다운로드 등)를 즉시 중단할 컨트롤러
+    const itemController = new AbortController();
+    abortController = itemController;
 
     // 동시 실행 수는 항상 1 — 한 장이 끝나야 다음 장을 시작한다.
     inFlightCount += 1;
@@ -453,7 +496,8 @@ async function runLoop(): Promise<void> {
 
     const startedAt = performance.now();
     try {
-      const result = await processScanQueueItem(nextId, itemOptions);
+      const result = await processScanQueueItem(nextId, itemOptions, itemController.signal);
+      if (abortController === itemController) abortController = null;
       const elapsedMs = Math.round(performance.now() - startedAt);
       inFlightCount = Math.max(0, inFlightCount - 1);
       store.setState((s) => {
@@ -476,7 +520,23 @@ async function runLoop(): Promise<void> {
         };
       });
     } catch (error) {
+      if (abortController === itemController) abortController = null;
+      store.setState({ modelProgress: null });
       inFlightCount = Math.max(0, inFlightCount - 1);
+      if (cancelRequested && isAbortError(error)) {
+        // 취소로 중단된 항목 — 오류가 아니라 '취소됨'으로 남기고 루프를 빠져나간다.
+        store.setState((s) => {
+          const existing = s.itemsById[nextId] ?? item;
+          return {
+            itemsById: {
+              ...s.itemsById,
+              [nextId]: { ...existing, status: 'canceled' },
+            },
+            currentId: s.currentId === nextId ? null : s.currentId,
+          };
+        });
+        break;
+      }
       const message =
         error instanceof Error && error.message ? error.message : '스캔 보정에 실패했습니다.';
       store.setState((s) => {
@@ -490,6 +550,8 @@ async function runLoop(): Promise<void> {
           currentId: s.currentId === nextId ? null : s.currentId,
         };
       });
+    } finally {
+      if (abortController === itemController) abortController = null;
     }
   }
   finalizeLoop();

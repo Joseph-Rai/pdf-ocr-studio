@@ -21,7 +21,12 @@ import {
   type DocCorners,
   type ScanFilterMode,
 } from '../../utils/docScan';
-import { detectEdgeSkinMask, inpaintMask } from '../../utils/fingerMask';
+import { detectEdgeSkinMask } from '../../utils/fingerMask';
+import {
+  inpaintWithLama,
+  isLamaSessionReady,
+  LAMA_MODEL_SIZE_BYTES,
+} from '../../utils/lamaInpaint';
 import {
   detectCornersWithDocAligner,
   detectDocumentCornersSmart,
@@ -174,6 +179,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const [brushSize, setBrushSize] = useState(36);
   const [message, setMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** 손가락 영역 복원(고화질 지연 로딩) 진행 상태 — 처음 한 번만 준비하고, 준비되는 즉시 복원한다 */
+  const [fingerBusy, setFingerBusy] = useState(false);
+  const [fingerPreparing, setFingerPreparing] = useState(false);
+  const [fingerProgress, setFingerProgress] = useState<ModelProgress | null>(null);
 
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
   /** 기하 보정 이미지 (UVDoc 또는 4점 원근/원본) — 손가락 지우기 결과는 이 캔버스에 반영된다 */
@@ -237,6 +246,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const detectionSourceRef = useRef(detectionSource);
   detectionSourceRef.current = detectionSource;
   const inpaintedRef = useRef(false);
+  /** 손가락 지우기 준비(모델 다운로드) 취소용 */
+  const fingerAbortRef = useRef<AbortController | null>(null);
 
   const drawOverlayNow = useCallback(() => {
     overlayRafRef.current = null;
@@ -398,6 +409,11 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     sourceTokenRef.current += 1;
     uvdocAbortRef.current?.abort();
     uvdocAbortRef.current = null;
+    fingerAbortRef.current?.abort();
+    fingerAbortRef.current = null;
+    setFingerBusy(false);
+    setFingerPreparing(false);
+    setFingerProgress(null);
     if (uvdocResultRef.current) {
       uvdocResultRef.current.canvas.width = 0;
       uvdocResultRef.current.canvas.height = 0;
@@ -975,6 +991,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       }
       uvdocAbortRef.current?.abort();
       uvdocAbortRef.current = null;
+      fingerAbortRef.current?.abort();
+      fingerAbortRef.current = null;
     };
   }, [handleClose]);
 
@@ -1173,29 +1191,78 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     setMessage('손가락 영역을 찾았습니다. 미리보기를 확인하고 필요하면 브러쉬로 보정한 뒤 지워 주세요.');
   };
 
-  const handleApplyInpaint = () => {
+  const handleCancelFingerPrepare = useCallback(() => {
+    fingerAbortRef.current?.abort();
+  }, []);
+
+  const handleApplyInpaint = async () => {
     if (filterMode === 'original') {
       setMessage('손가락 지우기는 컬러 · 그레이 · 흑백 필터에서 사용할 수 있습니다.');
       return;
     }
+    if (fingerBusy) return;
     // ③ 손가락 지우기 — 컬러 기하 보정본(④ 그림자 제거 · 스캔 필터 전)에 인페인팅한 뒤
     // ④ 그림자 제거 · 스캔 필터를 다시 입힌다.
     const geom = geomCanvasRef.current;
     const mask = maskRef.current;
     if (!geom || !mask) return;
-    const cleaned = inpaintMask(geom, mask);
-    geomCanvasRef.current = cleaned;
-    inpaintedRef.current = true;
-    maskRef.current = null;
-    setHasMask(false);
-    setMaskPixelCount(0);
-    // 이미지가 바뀌었으므로 이전 마스크 되돌리기 스택은 초기화한다.
-    undoStackRef.current = [];
-    setUndoDepth(0);
-    const filtered = applyScanFilter(cleaned, { mode: filterMode, removeShadow });
-    currentCanvasRef.current = filtered;
-    renderResultToPreview(filtered);
-    setMessage('손가락 영역을 종이 배경으로 지웠습니다. 결과를 확인한 뒤 보정 결과 저장을 눌러 주세요.');
+
+    const controller = new AbortController();
+    fingerAbortRef.current = controller;
+    setFingerBusy(true);
+    if (!isLamaSessionReady()) {
+      // 세션이 없으면 `지우개 기능 준비 중… (NN%)` 진행률을 보여 주고, 준비가 끝나는 즉시 복원한다.
+      setFingerPreparing(true);
+      setFingerProgress({
+        percent: 0,
+        loadedBytes: 0,
+        totalBytes: LAMA_MODEL_SIZE_BYTES,
+        phase: 'downloading',
+      });
+      setMessage('지우개 기능을 준비하는 중… (처음 한 번만 준비합니다)');
+    } else {
+      setMessage('손가락 영역을 복원하는 중…');
+    }
+
+    try {
+      const result = await inpaintWithLama(
+        geom,
+        mask,
+        (progress) => {
+          if (fingerAbortRef.current === controller) setFingerProgress(progress);
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted || fingerAbortRef.current !== controller) return;
+      const cleaned = result.canvas;
+      geomCanvasRef.current = cleaned;
+      inpaintedRef.current = true;
+      maskRef.current = null;
+      setHasMask(false);
+      setMaskPixelCount(0);
+      // 이미지가 바뀌었으므로 이전 마스크 되돌리기 스택은 초기화한다.
+      undoStackRef.current = [];
+      setUndoDepth(0);
+      const filtered = applyScanFilter(cleaned, { mode: filterMode, removeShadow });
+      currentCanvasRef.current = filtered;
+      renderResultToPreview(filtered);
+      setMessage(
+        result.usedLama
+          ? '손가락 영역을 주변 배경에 맞춰 자연스럽게 복원했습니다. 결과를 확인한 뒤 보정 결과 저장을 눌러 주세요.'
+          : '손가락 영역을 종이 배경으로 지웠습니다. 결과를 확인한 뒤 보정 결과 저장을 눌러 주세요.',
+      );
+    } catch (error) {
+      if ((error as { name?: string } | null)?.name === 'AbortError') {
+        setMessage('지우기 준비를 취소했습니다. 선택한 영역은 그대로 유지됩니다.');
+      } else {
+        setMessage('손가락 영역을 지우지 못했습니다. 다시 시도해 주세요.');
+      }
+    } finally {
+      if (fingerAbortRef.current === controller) fingerAbortRef.current = null;
+      setFingerBusy(false);
+      setFingerPreparing(false);
+      setFingerProgress(null);
+    }
   };
 
   const handleResetOriginal = () => {
@@ -1384,8 +1451,12 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                   onBrushSizeChange={setBrushSize}
                   maskPixelCount={maskPixelCount}
                   hasMask={hasMask}
+                  fingerBusy={fingerBusy}
+                  fingerPreparing={fingerPreparing}
+                  fingerProgress={fingerProgress}
+                  onCancelFingerPrepare={handleCancelFingerPrepare}
                   onAutoDetectFinger={handleAutoDetectFinger}
-                  onApplyInpaint={handleApplyInpaint}
+                  onApplyInpaint={() => void handleApplyInpaint()}
                   onResetOriginal={handleResetOriginal}
                 />
               </div>

@@ -19,6 +19,7 @@ import { cn } from '../../../utils/cn';
 import type { ScanFilterMode } from '../../../utils/docScan';
 import type { ModelProgress } from '../../../utils/modelLoader';
 import { UVDOC_MODEL_SIZE_BYTES } from '../../../utils/uvdoc';
+import { LAMA_MODEL_SIZE_BYTES } from '../../../utils/lamaInpaint';
 
 export type BrushMode = 'none' | 'add' | 'erase';
 export type ActiveBrushMode = Exclude<BrushMode, 'none'>;
@@ -110,6 +111,12 @@ export interface ScanControlPanelProps {
   onBrushSizeChange: (size: number) => void;
   maskPixelCount: number;
   hasMask: boolean;
+  /** 손가락 영역 복원 진행 중 (모델 준비 또는 추론) */
+  fingerBusy?: boolean;
+  /** 손가락 지우기 모델을 처음 준비하는 중 — 진행률 바 표시 */
+  fingerPreparing?: boolean;
+  fingerProgress?: ModelProgress | null;
+  onCancelFingerPrepare?: () => void;
   onAutoDetectFinger: () => void;
   onApplyInpaint: () => void;
   onResetOriginal: () => void;
@@ -146,6 +153,10 @@ export default function ScanControlPanel({
   onBrushSizeChange,
   maskPixelCount,
   hasMask,
+  fingerBusy = false,
+  fingerPreparing = false,
+  fingerProgress = null,
+  onCancelFingerPrepare,
   onAutoDetectFinger,
   onApplyInpaint,
   onResetOriginal,
@@ -380,6 +391,20 @@ export default function ScanControlPanel({
         >
           손가락 자동 감지
         </Button>
+        {fingerPreparing && fingerProgress && (
+          <div className="mt-2.5">
+            <ModelProgressBar
+              testId="finger-model-progress"
+              percent={fingerProgress.percent}
+              loadedBytes={fingerProgress.loadedBytes}
+              totalBytes={fingerProgress.totalBytes || LAMA_MODEL_SIZE_BYTES}
+              phase={fingerProgress.phase}
+              label="지우개 기능 준비 중…"
+              ariaLabel="지우개 기능 준비 진행률"
+              onCancel={onCancelFingerPrepare}
+            />
+          </div>
+        )}
         <div className="mt-2.5 flex items-center gap-1.5">
           <button
             type="button"
@@ -457,13 +482,20 @@ export default function ScanControlPanel({
             data-count={maskPixelCount}
             className="text-[11.5px] font-semibold text-slate-600"
           >
-            {maskPixelCount > 0 ? '지울 영역이 선택되었습니다' : '선택된 영역 없음'}
+            {fingerBusy
+              ? fingerPreparing
+                ? '지우개 기능 준비 중…'
+                : '손가락 영역을 복원하는 중…'
+              : maskPixelCount > 0
+                ? '지울 영역이 선택되었습니다'
+                : '선택된 영역 없음'}
           </span>
           <Button
             variant="primary"
             size="sm"
             data-testid="finger-apply"
-            disabled={!hasMask || maskPixelCount === 0}
+            disabled={!hasMask || maskPixelCount === 0 || fingerBusy}
+            loading={fingerBusy}
             onClick={onApplyInpaint}
             icon={<Eraser className="h-3.5 w-3.5" aria-hidden />}
           >
