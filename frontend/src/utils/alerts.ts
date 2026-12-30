@@ -21,13 +21,13 @@ export interface BatchEnhanceChoice {
   filter: ScanFilterMode;
 }
 
-/** 카메라 자동 보정 · 별도 보정 모달의 기본값 — 개별 보정 모달과 같은 기본값(기울기 ON · 곡면 OFF · 손가락 OFF · 그림자 ON · 그레이). */
+/** 카메라 자동 보정 · 별도 보정 모달의 기본값 — 개별 보정 모달과 같은 기본값(기울기 ON · 곡면 OFF · 손가락 OFF · 그림자 ON · 컬러(추천)). */
 export const DEFAULT_BATCH_ENHANCE_CHOICE: BatchEnhanceChoice = {
   usePerspective: true,
   useUvdoc: false,
   removeFinger: false,
   removeShadow: true,
-  filter: 'gray',
+  filter: 'color',
 };
 
 interface EnhanceToggleDef {
@@ -72,8 +72,8 @@ const ENHANCE_TOGGLES: EnhanceToggleDef[] = [
 
 const FILTER_ITEMS: Array<{ value: BatchFilterOption; label: string; recommended?: boolean }> = [
   { value: 'original', label: '원본' },
-  { value: 'color', label: '컬러' },
-  { value: 'gray', label: '그레이', recommended: true },
+  { value: 'color', label: '컬러', recommended: true },
+  { value: 'gray', label: '그레이' },
   { value: 'bw', label: '흑백' },
 ];
 
@@ -212,7 +212,7 @@ function buildEnhanceFieldsHtml(prefix: string, initial: BatchEnhanceChoice): st
         </fieldset>`;
 }
 
-function normalizeBatchFilter(value: string | undefined, fallback: ScanFilterMode = 'gray'): ScanFilterMode {
+function normalizeBatchFilter(value: string | undefined, fallback: ScanFilterMode = 'color'): ScanFilterMode {
   return value === 'original' || value === 'gray' || value === 'color' || value === 'bw' ? value : fallback;
 }
 

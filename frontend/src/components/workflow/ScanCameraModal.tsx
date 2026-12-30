@@ -128,10 +128,35 @@ function compareFrameGrid(current: Float32Array, captured: Float32Array): number
   return changed / Math.max(1, current.length);
 }
 
+type ImageCaptureCtor = new (track: MediaStreamTrack) => {
+  takePhoto?: () => Promise<Blob>;
+};
+
+/**
+ * `ImageCapture.takePhoto()` 로 카메라 센서의 실제 고화질 정지 사진을 캡처한다.
+ * 브라우저 · 기기가 지원하지 않거나 실패하면 null 을 돌려주고, 호출부가 `<video>` 프레임 캡처로 폴백한다.
+ */
+async function capturePhotoWithImageCapture(stream: MediaStream | null): Promise<Blob | null> {
+  try {
+    const track = stream?.getVideoTracks()[0];
+    const Ctor = (window as Window & { ImageCapture?: ImageCaptureCtor }).ImageCapture;
+    if (!track || typeof Ctor !== 'function') return null;
+    const capture = new Ctor(track);
+    if (typeof capture.takePhoto !== 'function') return null;
+    const blob = await capture.takePhoto();
+    return blob && blob.size > 0 ? blob : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 실시간 문서 가이드 카메라 모달.
  *
- * - `getUserMedia({ facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } })`
+ * - `getUserMedia({ facingMode: 'environment', width: { ideal: 3840 }, height: { ideal: 2160 } })` — 4K 요청
+ *   (기기가 1080p까지만 지원하면 브라우저가 자동 협상). 셔터 시 `ImageCapture.takePhoto()` 로 센서의
+ *   실제 고화질 사진을 우선 캡처하고, 미지원(iOS Safari 등) · 실패 시 `<video>` 프레임 캡처로 자동 폴백한다.
+ *   실시간 가이드 검출은 기존 150ms · 최대 320px 저해상도 프레임을 그대로 써 성능을 보존한다.
  * - 카메라가 열리면 **경량 테두리 인식(DocAligner lcnet100 · CDN 지연 로딩)** 을 백그라운드로 준비하고,
  *   준비되는 동안 · 실패/오프라인일 때는 기존 0KB `detectDocumentCorners()` 로 자동 폴백한다.
  * - 150ms 주기로 저해상도 프레임을 검출해 **EMA 스무딩(`CornerSmoother`)** 된 4모서리로 투명
@@ -172,6 +197,8 @@ export default function ScanCameraModal({
   const [captureToast, setCaptureToast] = useState<number | null>(null);
   /** 촬영마다 증가 → 플래시 오버레이를 다시 마운트해 0.15초 애니메이션을 재생한다 */
   const [flashKey, setFlashKey] = useState(0);
+  /** 마지막 촬영 경로 — imagecapture: 고화질 사진 캡처 / video: <video> 프레임 폴백 (진단 · 검증용 속성) */
+  const [captureSource, setCaptureSource] = useState<'imagecapture' | 'video' | null>(null);
   const capturedCountRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -267,55 +294,74 @@ export default function ScanCameraModal({
     // 수동 · 자동 모두 촬영 직후 쿨다운 · 재장전 게이트를 걸어 같은 화면을 중복 자동 촬영하지 않는다.
     smootherRef.current?.markCaptured(performance.now());
     capturedGridRef.current = frameGridRef.current ? new Float32Array(frameGridRef.current) : null;
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
+    const detected = lastGuideRef.current;
+
+    const finish = (blob: Blob | null) => {
       capturingRef.current = false;
       setCapturing(false);
-      return;
-    }
-    // 검출용 저해상도 프레임이 아니라 원본 <video> 프레임 해상도 그대로 캡처한다.
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const detected = lastGuideRef.current;
-    canvas.toBlob(
-      (blob) => {
-        capturingRef.current = false;
-        setCapturing(false);
-        if (!blob) {
-          setErrorInfo({
-            title: '촬영에 실패했습니다',
-            detail: '화면을 캡처하지 못했습니다. 다시 시도하거나 파일에서 선택해 주세요.',
-          });
-          setStatus('error');
-          return;
-        }
-        const file = new File([blob], `camera-scan-${scanTimestamp()}.jpg`, {
-          type: 'image/jpeg',
+      if (!blob) {
+        setErrorInfo({
+          title: '촬영에 실패했습니다',
+          detail: '화면을 캡처하지 못했습니다. 다시 시도하거나 파일에서 선택해 주세요.',
         });
-        // 수동 · 자동 공통: 0.15초 플래시 + 누적 장수 토스트 · 하단 완료 배지 갱신
-        const nextCount = capturedCountRef.current + 1;
-        capturedCountRef.current = nextCount;
-        setCapturedCount(nextCount);
-        setFlashKey((key) => key + 1);
-        setCaptureToast(nextCount);
-        if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-        toastTimerRef.current = window.setTimeout(() => {
-          toastTimerRef.current = null;
-          setCaptureToast(null);
-        }, 2600);
-        onCapturedRef.current({
-          file,
-          corners: detected?.corners ?? null,
-          cornersDetected: Boolean(detected),
-          confidence: detected?.confidence ?? 0,
-          auto,
-        });
-      },
-      'image/jpeg',
-      0.95,
-    );
+        setStatus('error');
+        return;
+      }
+      const file = new File([blob], `camera-scan-${scanTimestamp()}.jpg`, {
+        type: 'image/jpeg',
+      });
+      // 수동 · 자동 공통: 0.15초 플래시 + 누적 장수 토스트 · 하단 완료 배지 갱신
+      const nextCount = capturedCountRef.current + 1;
+      capturedCountRef.current = nextCount;
+      setCapturedCount(nextCount);
+      setFlashKey((key) => key + 1);
+      setCaptureToast(nextCount);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        setCaptureToast(null);
+      }, 2600);
+      onCapturedRef.current({
+        file,
+        corners: detected?.corners ?? null,
+        cornersDetected: Boolean(detected),
+        confidence: detected?.confidence ?? 0,
+        auto,
+      });
+    };
+
+    void (async () => {
+      // ① ImageCapture.takePhoto() 우선 — 카메라 센서의 실제 고화질 사진(기기 최대 해상도)을 받는다.
+      //    미지원(iOS Safari 등) · 권한/포커스 오류 등 실패 시 ② <video> 프레임 캡처로 조용히 폴백한다.
+      let blob = await capturePhotoWithImageCapture(streamRef.current);
+      if (blob) {
+        setCaptureSource('imagecapture');
+        finish(blob);
+        return;
+      }
+      setCaptureSource('video');
+      const currentVideo = videoRef.current;
+      if (!currentVideo || currentVideo.videoWidth === 0) {
+        finish(null);
+        return;
+      }
+      // 검출용 저해상도 프레임이 아니라 원본 <video> 프레임 해상도 그대로 캡처한다.
+      const canvas = document.createElement('canvas');
+      canvas.width = currentVideo.videoWidth;
+      canvas.height = currentVideo.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        finish(null);
+        return;
+      }
+      ctx.drawImage(currentVideo, 0, 0, canvas.width, canvas.height);
+      blob = await new Promise<Blob | null>((resolve) => {
+        canvas.toBlob(resolve, 'image/jpeg', 0.95);
+      });
+      canvas.width = 0;
+      canvas.height = 0;
+      finish(blob);
+    })();
   }, []);
 
   /** 감지 1프레임 — AI(준비 시) 또는 0KB 폴백 → EMA 스무딩 → 오버레이 → 자동 촬영 판정 */
@@ -449,8 +495,9 @@ export default function ScanCameraModal({
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: 'environment' },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
+            // 4K 요청 — 기기가 1080p까지만 지원하면 브라우저가 자동으로 협상한다.
+            width: { ideal: 3840 },
+            height: { ideal: 2160 },
           },
           audio: false,
         });
@@ -743,6 +790,7 @@ export default function ScanCameraModal({
                     : ''
                 }
                 data-guide-source={guideSource}
+                data-capture-source={captureSource ?? ''}
                 data-ai-state={aiState}
                 data-auto={autoCapture ? 'true' : 'false'}
                 data-auto-state={autoState}

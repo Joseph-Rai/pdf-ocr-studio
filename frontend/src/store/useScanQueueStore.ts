@@ -113,11 +113,12 @@ export const DEFAULT_SCAN_QUEUE_OPTIONS: ScanQueueOptions = {
   // 사용자가 스캔 설정 · 보정하기 모달에서 직접 켤 때만 적용한다.
   useUvdoc: false,
   removeFinger: false,
-  filter: 'gray',
+  // 기본 · 추천 필터는 컬러 — 원본 색감(도장 · 빨간 글씨 · 사진)을 살린다.
+  filter: 'color',
   removeShadow: true,
 };
 
-const MAX_WORK_SIDE = 1600;
+const MAX_WORK_SIDE = 2400;
 
 /** 곡면 펴기 결과에서 모서리를 찾지 못했을 때 — 잘라 내지 않고 펴진 프레임 전체를 A4 로 (모달과 동일) */
 const FULL_FRAME_CORNERS: DocCorners = {
@@ -250,7 +251,8 @@ function canvasToJpegBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 /**
  * 이미지 1장 보정 파이프라인.
  * ① 원본 → ② 기하 보정(UVDoc → 4모서리 크롭 또는 4점 원근) → ③ 손가락 자동 제거(선택) → ④ 그림자 제거 · 스캔 필터
- * → replaceFile. 반환값은 실제 사용된 UVDoc 백엔드(사용하지 않았으면 null)와
+ * → 1층 baseFile(필터 · 그림자 전 컬러본) + file(최종본) + lastScanOptions 스냅샷을 replaceFile 로 함께 저장한다.
+ * 반환값은 실제 사용된 UVDoc 백엔드(사용하지 않았으면 null)와
  * 손가락 마스크 픽셀 수(removeFinger OFF 또는 미감지면 null).
  */
 async function processScanQueueItem(
@@ -316,6 +318,7 @@ async function processScanQueueItem(
 
     // ③ 손가락 자동 제거 (기하 보정본 기준) — 감지 픽셀 0이면 정상 스킵(모델 요청·추론 0건)
     let fingerMaskPixels: number | null = null;
+    let inpainted = false;
     if (options.removeFinger) {
       const geomCtx = geomCanvas.getContext('2d', { willReadFrequently: true });
       const geomImage = geomCtx?.getImageData(0, 0, geomCanvas.width, geomCanvas.height);
@@ -335,6 +338,7 @@ async function processScanQueueItem(
           );
           if (signal?.aborted) throw new DOMException('스캔 보정이 취소되었습니다.', 'AbortError');
           cleanedCanvas = result.canvas;
+          inpainted = true;
           // 인페인팅 결과로 교체한 뒤 기존 기하 보정 캔버스는 즉시 메모리 해제
           releaseCanvas(geomCanvas);
           geomCanvas = cleanedCanvas;
@@ -364,15 +368,28 @@ async function processScanQueueItem(
       }
     }
 
-    // ④ 그림자 제거 · 스캔 필터
+    // ④ 그림자 제거 · 스캔 필터 — 그 전에 **1층 baseFile**(기울기 · 곡면 · 손가락 지우기까지 끝난
+    //    필터 · 그림자 전 컬러본)을 JPEG 로 저장해 둔다. 보정 모달을 다시 열면 이 파일 + lastScanOptions 로
+    //    즉시 열려 재추론(LaMa · UVDoc · DocAligner) 0회 · 필터만 바꿀 때도 이 캔버스에 필터만 다시 입힌다.
+    const baseName = sourceFile.name.replace(/\.[^.]+$/, '') || 'scan';
+    const baseBlob = await canvasToJpegBlob(geomCanvas);
+    const baseFile = new File([baseBlob], `${baseName}_기본본.jpg`, { type: 'image/jpeg' });
     filteredCanvas = applyScanFilter(geomCanvas, {
       mode: options.filter,
       removeShadow: options.removeShadow,
     });
     const blob = await canvasToJpegBlob(filteredCanvas);
-    const baseName = sourceFile.name.replace(/\.[^.]+$/, '') || 'scan';
     const enhanced = new File([blob], `${baseName}_보정.jpg`, { type: 'image/jpeg' });
-    const replaced = await usePdfWorkflowStore.getState().replaceFile(itemId, enhanced);
+    const replaced = await usePdfWorkflowStore.getState().replaceFile(itemId, enhanced, {
+      baseFile,
+      lastScanOptions: {
+        usePerspective: options.usePerspective,
+        useUvdoc: options.useUvdoc,
+        removeShadow: options.removeShadow,
+        filter: options.filter,
+        inpainted,
+      },
+    });
     if (!replaced) throw new Error('목록에서 파일이 사라졌습니다.');
     return { provider, fingerMaskPixels };
   } finally {

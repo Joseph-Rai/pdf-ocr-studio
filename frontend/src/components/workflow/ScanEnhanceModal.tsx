@@ -41,6 +41,7 @@ import {
   type UvdocDewarpResult,
 } from '../../utils/uvdoc';
 import type { InferenceSession } from 'onnxruntime-web/wasm';
+import type { ScanOptionsSnapshot, ScanResultMeta } from '../../store/usePdfWorkflowStore';
 
 export interface EnhanceSource {
   /** new: 카메라 촬영 직후 새 페이지로 추가 / replace: 기존 타일 이미지 교체 */
@@ -57,12 +58,27 @@ export interface EnhanceSource {
    * true 면 테두리가 곰 문서 영역이므로 다시 자동 감지 · 재크롭하지 않고 전체 프레임을 문서 영역으로 둔다.
    */
   croppedSource?: boolean;
+  /**
+   * **1층 캐시** — 기울기 · 곡면 펴기 · 손가락 지우기가 끝난 **필터 · 그림자 전 컬러본**.
+   * 있으면 모달을 열자마자 이 캔버스 + `lastScanOptions` 로 복원해 초기 화면이 타일의 `file` 과 일치하고,
+   * 필터 · 그림자 제거만 바꿀 때는 이 캔버스에 필터만 다시 입힌다(재추론 0회).
+   */
+  baseFile?: File | null;
+  /** 마지막으로 저장/일괄 적용된 보정 옵션 스냅샷 — `baseFile` 과 함께 쓴다. */
+  lastScanOptions?: ScanOptionsSnapshot | null;
+  /** 타일의 현재 최종 보정본(`file.file`) — base 모드 초기 미리보기(돋보기와 동일 화면)용. */
+  resultFile?: File | null;
 }
 
 interface ScanEnhanceModalProps {
   source: EnhanceSource;
   onClose: () => void;
-  onSave: (file: File, source: EnhanceSource) => Promise<void> | void;
+  /** `meta` 를 넘기면 1층 `baseFile` · `lastScanOptions` 를 함께 저장한다(`null` 이면 초기화). */
+  onSave: (
+    file: File,
+    source: EnhanceSource,
+    meta?: ScanResultMeta | null,
+  ) => Promise<void> | void;
 }
 
 type Phase = 'loading' | 'ready' | 'error';
@@ -88,9 +104,51 @@ const FULL_FRAME_CORNERS: DocCorners = {
   bl: { x: 0, y: 1 },
 };
 
-const WORK_MAX_SIDE = 1600;
+const WORK_MAX_SIDE = 2400;
+/** 1층 baseFile 로 여는 동안 적용 키 — geomKey 대신 이 값을 써서 원본 재계산을 건너뛴다 */
+const BASE_GEOM_KEY = '__base__';
 /** 한 획 단위 되돌리기 히스토리 최대 단계 */
 const MAX_UNDO_STEPS = 20;
+
+/** 이미지 파일을 최대 변 `maxSide` 이하 캔버스로 디코딩한다. */
+function decodeFileToCanvas(file: File, maxSide: number): Promise<HTMLCanvasElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      URL.revokeObjectURL(url);
+    };
+    const image = new Image();
+    image.onload = () => {
+      try {
+        const naturalW = image.naturalWidth;
+        const naturalH = image.naturalHeight;
+        if (!naturalW || !naturalH) throw new Error('이미지 크기를 확인할 수 없습니다.');
+        const scale = Math.min(1, maxSide / Math.max(naturalW, naturalH));
+        const width = Math.max(1, Math.round(naturalW * scale));
+        const height = Math.max(1, Math.round(naturalH * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) throw new Error('브라우저 캔버스를 사용할 수 없습니다.');
+        ctx.drawImage(image, 0, 0, width, height);
+        release();
+        resolve(canvas);
+      } catch (error) {
+        release();
+        reject(error);
+      }
+    };
+    image.onerror = () => {
+      release();
+      reject(new Error('이미지를 불러오지 못했습니다.'));
+    };
+    image.src = url;
+  });
+}
 
 function stampMaskLine(
   mask: Uint8Array,
@@ -232,6 +290,16 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const uvdocActivePrevRef = useRef(false);
   /** 소스 이미지가 바뀌면 증가 — 이전 소스의 비동기 UVDoc 결과가 새 소스에 반영되지 않게 한다 */
   const sourceTokenRef = useRef(0);
+  /** 1층 baseFile 로 연 상태인지 — true 면 geomCanvasRef 가 이미 기하 · 손가락 보정된 컬러본이다 */
+  const baseModeRef = useRef(false);
+  /** base 모드 시작 시점의 기하 상태 — 이 값이 바뀌면(기울기 · 곡면 · 모서리) 원본에서 다시 계산한다 */
+  const baseInitRef = useRef<{
+    perspectiveOn: boolean;
+    uvdocActive: boolean;
+    cornersKey: string;
+  } | null>(null);
+  /** base 캔버스(geomCanvasRef)가 열린 뒤 바뀌었는지(손가락 지우기 적용 등) — 저장 시 baseFile 재생성 판단 */
+  const baseDirtyRef = useRef(false);
 
   // 최신 값을 rAF · 핸들러에서 읽기 위한 ref 동기화
   const cornersRef = useRef(corners);
@@ -377,6 +445,11 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     (canvas: HTMLCanvasElement) => {
       const preview = previewCanvasRef.current;
       if (!preview) return;
+      // 결과 캔버스를 미리보기 캔버스로 갈음한 경우(같은 캔버스) — 자기 자신으로 다시 그리면 clearRect 에 지워지므로 그냥 둔다.
+      if (canvas === preview) {
+        drawOverlayNow();
+        return;
+      }
       if (preview.width !== canvas.width || preview.height !== canvas.height) {
         preview.width = canvas.width;
         preview.height = canvas.height;
@@ -389,6 +462,31 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       drawOverlayNow();
     },
     [drawOverlayNow],
+  );
+
+  /**
+   * 결과를 미리보기에 그리고 결과 캔버스는 미리보기 캔버스로 갈음한다 — 2400px 캔버스(약 16MB)를 이중으로
+   * 들지 않아 메모리를 아낀다(미리보기와 픽셀이 같으므로 저장 · 자동 감지도 미리보기 캔버스를 그대로 쓴다).
+   */
+  const commitResultCanvas = useCallback(
+    (canvas: HTMLCanvasElement) => {
+      renderResultToPreview(canvas);
+      const preview = previewCanvasRef.current;
+      if (
+        preview &&
+        preview !== canvas &&
+        geomCanvasRef.current !== canvas &&
+        preview.width === canvas.width &&
+        preview.height === canvas.height
+      ) {
+        canvas.width = 0;
+        canvas.height = 0;
+        currentCanvasRef.current = preview;
+      } else {
+        currentCanvasRef.current = canvas;
+      }
+    },
+    [renderResultToPreview],
   );
 
   // 원본 이미지 로드 + 자동 모서리 감지
@@ -441,6 +539,9 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     setUvdocInferMs(null);
     setUvdocError(null);
     setUvdocReady(uvdocSessionRef.current !== null);
+    baseModeRef.current = false;
+    baseInitRef.current = null;
+    baseDirtyRef.current = false;
 
     const url = URL.createObjectURL(source.file);
     let urlReleased = false;
@@ -448,6 +549,73 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       if (urlReleased) return;
       urlReleased = true;
       URL.revokeObjectURL(url);
+    };
+    /**
+     * 1층 baseFile + lastScanOptions 가 있으면: base 캔버스(기하 · 손가락 보정된 컬러본)를 geom 으로,
+     * 타일의 현재 최종본(resultFile)을 미리보기로 즉시 복원한다(재추론 0회 · 돋보기와 같은 화면).
+     * 없으면 기존처럼 원본에서 파이프라인을 처음부터 돌린다.
+     */
+    const enterReady = () => {
+      const baseFile = source.baseFile;
+      const snap = source.lastScanOptions;
+      if (!baseFile || !snap) {
+        setPhase('ready');
+        return;
+      }
+      void (async () => {
+        try {
+          const [baseCanvas, resultCanvas] = await Promise.all([
+            decodeFileToCanvas(baseFile, WORK_MAX_SIDE),
+            decodeFileToCanvas(source.resultFile ?? source.file, WORK_MAX_SIDE),
+          ]);
+          if (cancelled) {
+            baseCanvas.width = 0;
+            baseCanvas.height = 0;
+            resultCanvas.width = 0;
+            resultCanvas.height = 0;
+            return;
+          }
+          setFilterMode(snap.filter);
+          setRemoveShadow(snap.removeShadow);
+          setPerspectiveOn(snap.usePerspective);
+          inpaintedRef.current = snap.inpainted;
+          let uvdocActiveInit = false;
+          if (snap.useUvdoc) {
+            try {
+              const session = uvdocSessionRef.current ?? (await loadUvdocSession({}));
+              if (cancelled) return;
+              uvdocSessionRef.current = session;
+              uvdocReadyRef.current = true;
+              setUvdocReady(true);
+              uvdocOnRef.current = true;
+              setUvdocOn(true);
+              uvdocActiveInit = true;
+            } catch {
+              // 세션 준비 실패 — base 캔버스는 그대로 쓰고, 곡면 펴기는 사용자가 켤 때 다시 준비한다.
+            }
+          }
+          if (cancelled) return;
+          geomCanvasRef.current = baseCanvas;
+          currentCanvasRef.current = resultCanvas;
+          baseInitRef.current = {
+            perspectiveOn: snap.usePerspective,
+            uvdocActive: uvdocActiveInit,
+            cornersKey: CORNER_KEYS.map(
+              (key) =>
+                `${cornersRef.current[key].x.toFixed(5)},${cornersRef.current[key].y.toFixed(5)}`,
+            ).join('|'),
+          };
+          baseModeRef.current = true;
+          baseDirtyRef.current = false;
+          appliedGeomKeyRef.current = BASE_GEOM_KEY;
+          appliedFilterKeyRef.current = `${snap.removeShadow ? 1 : 0}|${snap.filter}`;
+          setMessage('마지막 보정 상태 그대로 열었습니다. 필터 · 그림자만 바꾸면 바로 반영됩니다.');
+          setPhase('ready');
+        } catch {
+          // base 캔버스를 읽지 못하면 기존처럼 원본에서 새로 계산한다.
+          if (!cancelled) setPhase('ready');
+        }
+      })();
     };
     const image = new Image();
     image.onload = () => {
@@ -492,7 +660,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         setPerspectiveOn(true);
         setRemoveShadow(true);
         setFilterMode('color');
-        setPhase('ready');
+        enterReady();
         return;
       }
       if (source.initialCorners) {
@@ -547,7 +715,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       setPerspectiveOn(detectedInfo.detected);
       setRemoveShadow(true);
       setFilterMode('color');
-      setPhase('ready');
+      enterReady();
     };
     image.onerror = () => {
       releaseUrl();
@@ -623,7 +791,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     };
     // runPipeline 은 geomKey · filterKey 로 옵션을 나타낸다
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, adjustingCorners, geomKey, filterKey, renderResultToPreview]);
+  }, [phase, adjustingCorners, geomKey, filterKey, renderResultToPreview, commitResultCanvas]);
 
   /**
    * UVDoc 곡면 펴기(정규화 전 캔버스) — 원본 그대로 입력한다(앞에 4점 원근 보정을 넣지 않는다!).
@@ -723,13 +891,40 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     const src = sourceCanvasRef.current;
     if (!src) return;
 
+    // 1층 baseFile 로 연 상태: 기울기 · 곡면 · 모서리가 그대로면 geomCanvasRef(base 컬러본)를 그대로 써서
+    // 필터 · 그림자 제거만 다시 입힌다(LaMa · UVDoc · DocAligner 재실행 0회). 기하 옵션을 바꾸면 base 모드를
+    // 벗어나 최초 원본(originalFile)에서 다시 계산한다.
+    if (baseModeRef.current) {
+      const init = baseInitRef.current;
+      const cornersKeyNow = CORNER_KEYS.map(
+        (key) =>
+          `${cornersRef.current[key].x.toFixed(5)},${cornersRef.current[key].y.toFixed(5)}`,
+      ).join('|');
+      const geomChangedFromBase =
+        !init ||
+        perspectiveOnRef.current !== init.perspectiveOn ||
+        uvdocActiveRef.current !== init.uvdocActive ||
+        cornersKeyNow !== init.cornersKey;
+      if (geomChangedFromBase) {
+        // base 모드 종료 — 아래 geomChanged 경로가 원본에서 다시 계산하고, 손가락 지우기 결과 초기화 안내도 남긴다.
+        baseModeRef.current = false;
+        baseDirtyRef.current = false;
+        appliedGeomKeyRef.current = null;
+      }
+    }
+
     // 스캔 필터 '원본'도 다른 필터와 같은 파이프라인을 탄다 — 색감 · 명암 필터만 입히지 않고,
     // 선택한 기울기 · 곡면 · 손가락 · 그림자 보정은 그대로 적용한다.
-    const geomChanged = appliedGeomKeyRef.current !== geomKey;
+    const effectiveGeomKey = baseModeRef.current ? BASE_GEOM_KEY : geomKey;
+    const geomChanged = appliedGeomKeyRef.current !== effectiveGeomKey;
     const filterChanged = appliedFilterKeyRef.current !== filterKey;
     if (!geomChanged && !filterChanged && currentCanvasRef.current) {
       // 옵션 변경 없이 모서리 조정에서 돌아온 경우 — 기존 결과(손가락 지우기 포함)를 그대로 다시 표시
-      renderResultToPreview(currentCanvasRef.current);
+      if (currentCanvasRef.current !== previewCanvasRef.current) {
+        commitResultCanvas(currentCanvasRef.current);
+      } else {
+        renderResultToPreview(currentCanvasRef.current);
+      }
       return;
     }
 
@@ -786,8 +981,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     const filtered = applyScanFilter(base, { mode: filterMode, removeShadow });
     if (isCancelled()) return;
     appliedFilterKeyRef.current = filterKey;
-    currentCanvasRef.current = filtered;
-    renderResultToPreview(filtered);
+    commitResultCanvas(filtered);
   }
 
   const handleOpenCornerAdjust = async () => {
@@ -1205,6 +1399,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       const cleaned = result.canvas;
       geomCanvasRef.current = cleaned;
       inpaintedRef.current = true;
+      // 1층(baseFile) 캔버스가 바뀌었으니 저장 시 baseFile 도 다시 만든다.
+      baseDirtyRef.current = true;
       maskRef.current = null;
       setHasMask(false);
       setMaskPixelCount(0);
@@ -1212,8 +1408,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       undoStackRef.current = [];
       setUndoDepth(0);
       const filtered = applyScanFilter(cleaned, { mode: filterMode, removeShadow });
-      currentCanvasRef.current = filtered;
-      renderResultToPreview(filtered);
+      commitResultCanvas(filtered);
       setFingerStatus(
         result.usedLama
           ? '손가락 영역을 주변 배경에 맞춰 자연스럽게 복원했습니다. 결과를 확인한 뒤 보정 결과 저장을 눌러 주세요.'
@@ -1262,6 +1457,9 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     inpaintedRef.current = false;
     appliedGeomKeyRef.current = null;
     appliedFilterKeyRef.current = null;
+    baseModeRef.current = false;
+    baseInitRef.current = null;
+    baseDirtyRef.current = false;
     cornerAdjustBackupRef.current = null;
     adjustingCornersRef.current = false;
     setAdjustingCorners(false);
@@ -1273,8 +1471,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     setFilterMode('original');
     const original = cloneCanvas(src);
     geomCanvasRef.current = original;
-    currentCanvasRef.current = original;
-    renderResultToPreview(original);
+    commitResultCanvas(original);
     setFingerStatus(null);
     setMessage('모든 보정을 지우고 기본 원본(첨부 사진 · 카메라 사각 스캔본)으로 되돌렸습니다.');
   };
@@ -1293,7 +1490,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         !removeShadow &&
         !inpaintedRef.current;
       if (untouchedOriginal) {
-        await onSave(source.file, source);
+        // 보정 내용 없음 — 최초 원본 그대로 저장하고 1층 캐시(baseFile · 스냅샷)는 비운다.
+        await onSave(source.file, source, null);
         return;
       }
       const blob = await new Promise<Blob | null>((resolve) => {
@@ -1305,7 +1503,33 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       }
       const baseName = source.file.name.replace(/\.[^.]+$/, '') || 'scan';
       const file = new File([blob], `${baseName}_보정.jpg`, { type: 'image/jpeg' });
-      await onSave(file, source);
+
+      // 1층(baseFile) — 기울기 · 곡면 · 손가락 지우기까지 끝난 필터 · 그림자 전 컬러본.
+      // base 모드에서 geom 캔버스를 건드리지 않았으면 받은 baseFile 을 그대로 재사용한다(재압축 0).
+      let baseFile: File | null = null;
+      if (baseModeRef.current && !baseDirtyRef.current && source.baseFile) {
+        baseFile = source.baseFile;
+      } else {
+        const geom = geomCanvasRef.current;
+        if (geom) {
+          const baseBlob = await new Promise<Blob | null>((resolve) => {
+            geom.toBlob(resolve, 'image/jpeg', 0.92);
+          });
+          if (baseBlob) {
+            baseFile = new File([baseBlob], `${baseName}_기본본.jpg`, { type: 'image/jpeg' });
+          }
+        }
+      }
+      await onSave(file, source, {
+        baseFile,
+        lastScanOptions: {
+          usePerspective: perspectiveOn,
+          useUvdoc: uvdocActive,
+          removeShadow,
+          filter: filterMode,
+          inpainted: inpaintedRef.current,
+        },
+      });
     } catch {
       setMessage('보정 결과를 저장하지 못했습니다. 다시 시도해 주세요.');
     } finally {

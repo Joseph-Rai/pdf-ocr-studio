@@ -23,9 +23,9 @@ import { LAMA_MODEL_SIZE_BYTES } from '../../../utils/lamaInpaint';
 export type BrushMode = 'none' | 'add' | 'erase';
 export type ActiveBrushMode = Exclude<BrushMode, 'none'>;
 
-export const FILTER_OPTIONS: Array<{ mode: ScanFilterMode; label: string }> = [
+export const FILTER_OPTIONS: Array<{ mode: ScanFilterMode; label: string; recommended?: boolean }> = [
   { mode: 'original', label: '원본' },
-  { mode: 'color', label: '컬러' },
+  { mode: 'color', label: '컬러', recommended: true },
   { mode: 'gray', label: '그레이' },
   { mode: 'bw', label: '흑백' },
 ];
@@ -356,22 +356,31 @@ export default function ScanControlPanel({
               key={option.mode}
               type="button"
               data-testid={`filter-${option.mode}`}
+              data-recommended={option.recommended ? 'true' : 'false'}
               aria-pressed={filterMode === option.mode}
               onClick={() => onFilterModeChange(option.mode)}
               className={cn(
-                'h-8 rounded-lg border text-[12px] font-semibold transition-colors',
+                'relative h-8 rounded-lg border text-[12px] font-semibold transition-colors',
                 filterMode === option.mode
                   ? 'border-blue-500 bg-blue-50 text-blue-700'
                   : 'border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:text-blue-700',
               )}
             >
               {option.label}
+              {option.recommended && (
+                <span
+                  data-testid="filter-recommended-badge"
+                  className="pointer-events-none absolute -right-1 -top-1.5 rounded bg-blue-600 px-1 py-px text-[8.5px] font-bold leading-none text-white shadow-sm"
+                >
+                  추천
+                </span>
+              )}
             </button>
           ))}
         </div>
         <p className="mt-2 break-keep text-[11.5px] leading-relaxed text-slate-500">
-          어두운 그늘과 조명 차이를 밝고 균일하게 폅니다. 컬러 모드에서는 도장과 빨간 글씨 색을 그대로
-          살립니다. ‘원본’은 색감·명암 필터 없이 원본 색감을 유지합니다 (선택한 기울기·곡면·손가락·그림자
+          어두운 그늘과 조명 차이를 밝고 균일하게 폅니다. 기본 추천은 도장과 빨간 글씨 색까지 그대로
+          살리는 ‘컬러’입니다. ‘원본’은 색감·명암 필터 없이 원본 색감을 유지합니다 (선택한 기울기·곡면·손가락·그림자
           보정은 그대로 적용).
         </p>
       </section>

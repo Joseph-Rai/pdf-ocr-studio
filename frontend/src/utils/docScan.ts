@@ -804,13 +804,13 @@ export function cloneCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
 
 /** A4 용지 표준 비율 — 짧은 변 / 긴 변 = 210 / 297 (≈ 0.7071) */
 export const A4_SHORT_RATIO = 210 / 297;
-/** 기하 보정 결과를 정규화하는 A4 캔버스의 긴 변(px) */
-export const A4_LONG_SIDE = 1600;
-/** A4 캔버스의 짧은 변(px) — Math.round(1600 × 210 / 297) = 1131 */
+/** 기하 보정 결과를 정규화하는 A4 캔버스의 긴 변(px) — 약 200 DPI (297mm ≈ 2400px) */
+export const A4_LONG_SIDE = 2400;
+/** A4 캔버스의 짧은 변(px) — Math.round(2400 × 210 / 297) = 1697 */
 export const A4_SHORT_SIDE = Math.round(A4_LONG_SIDE * A4_SHORT_RATIO);
 
 export interface A4FitLayout {
-  /** A4 캔버스 크기(px) — 세로 1131×1600 · 가로 1600×1131 */
+  /** A4 캔버스 크기(px) — 세로 1697×2400 · 가로 2400×1697 */
   canvasWidth: number;
   canvasHeight: number;
   /** 보정 결과가 가로로 긴 문서인지 — true 면 가로 A4(297:210) */
@@ -851,7 +851,7 @@ export function computeA4Layout(width: number, height: number): A4FitLayout {
 
 /**
  * 기하 보정 결과 캔버스를 표준 A4 비율 캔버스(흰 배경 #FFFFFF) 중앙에 종횡비 그대로(contain) 배치한다.
- * 결과 캔버스는 항상 정확히 같은 A4 크기(세로 1131×1600 · 가로 1600×1131)다.
+ * 결과 캔버스는 항상 정확히 같은 A4 크기(세로 1697×2400 · 가로 2400×1697)다.
  */
 export function normalizeToA4(source: HTMLCanvasElement): HTMLCanvasElement {
   const layout = computeA4Layout(source.width, source.height);
@@ -925,6 +925,7 @@ function solveHomography(
 
 /**
  * 4점 호모그래피로 기울어진 문서를 평면 직사각형으로 보정한다.
+ * `maxSide` 기본값은 A4 긴 변(2400px)이다.
  * `corners` 는 정규화 좌표(0~1)이며 반환은 새 캔버스다.
  * 결과는 **표준 A4 비율**로 정규화된다 — 보정된 문서를 종횡비 유지(contain)로 A4 캔버스(흰 배경 #FFFFFF)
  * 중앙에 배치하므로, 촬영 각도 · 검출 박스와 무관하게 모든 사진이 같은 비율(세로 210:297 · 가로 297:210)로 떨어진다.
@@ -932,7 +933,7 @@ function solveHomography(
 export function warpPerspective(
   sourceCanvas: HTMLCanvasElement,
   corners: DocCorners,
-  maxSide = 1600,
+  maxSide = A4_LONG_SIDE,
 ): HTMLCanvasElement {
   const sw = sourceCanvas.width;
   const sh = sourceCanvas.height;

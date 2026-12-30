@@ -23,7 +23,11 @@ import ClearAllButton from './upload/ClearAllButton';
 import SelectionToolbar from './upload/SelectionToolbar';
 import { useGridMultiDrag } from './upload/useGridMultiDrag';
 import { useFileSort } from './upload/useFileSort';
-import { usePdfWorkflowStore, type WorkflowFile } from '../../store/usePdfWorkflowStore';
+import {
+  usePdfWorkflowStore,
+  type ScanResultMeta,
+  type WorkflowFile,
+} from '../../store/usePdfWorkflowStore';
 import { useScanQueueStore } from '../../store/useScanQueueStore';
 import { ko } from '../../i18n/ko';
 import { confirmBatchEnhance, confirmRestoreOriginals, openScanDefaultsModal } from '../../utils/alerts';
@@ -268,19 +272,29 @@ export default function UploadStep() {
 
   const openEnhanceForTile = (file: WorkflowFile) => {
     if (!isImageMode || file.kind !== 'image') return;
-    // 이미 자동 그레이 등으로 보정된 타일이어도 모달은 항상 **최초 컬러 원본**을 입력으로 쓴다.
-    // 카메라 촬영본은 최초 원본이 이미 사각 스캔본 — 모달이 다시 자르지 않는다(croppedSource).
+    // 2층 구조: 입력 소스는 항상 **최초 컬러 원본**(originalFile, 카메라 촬영본은 사각 스캔본).
+    // 1층 baseFile(기울기 · 곡면 · 손가락 보정된 필터·그림자 전 컬러본)이 있으면 모달이 그 캔버스 +
+    // lastScanOptions 로 즉시 열려 초기 화면이 타일 file(돋보기)과 일치하고, 필터만 바꾸면 재추론 0회다.
     setEnhanceSource({
       mode: 'replace',
       file: file.originalFile ?? file.file,
       fileId: file.id,
       croppedSource: file.croppedSource === true,
+      baseFile: file.baseFile ?? null,
+      lastScanOptions: file.lastScanOptions ?? null,
+      resultFile: file.file,
     });
   };
 
-  const handleEnhanceSave = async (savedFile: File, source: EnhanceSource) => {
+  const handleEnhanceSave = async (
+    savedFile: File,
+    source: EnhanceSource,
+    meta?: ScanResultMeta | null,
+  ) => {
     if (source.mode === 'replace' && source.fileId) {
-      await replaceFile(source.fileId, savedFile);
+      // null 은 '1층 캐시(baseFile · 스냅샷) 초기화' 라는 뜻이므로 그대로 넘긴다(undefined 와 구분).
+      if (meta === undefined) await replaceFile(source.fileId, savedFile);
+      else await replaceFile(source.fileId, savedFile, meta);
     } else {
       const { errors: nextErrors } = await attachFiles([savedFile]);
       if (nextErrors.length > 0) setErrors(nextErrors);

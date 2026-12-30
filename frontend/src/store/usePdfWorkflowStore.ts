@@ -1,8 +1,28 @@
 import { create } from 'zustand';
 import { prepareFiles, readImageSize } from '../utils/imageFiles';
 import type { OcrLine } from '../utils/ocr';
+import type { ScanFilterMode } from '../utils/docScan';
 
 export type WorkflowMode = 'image-to-pdf' | 'pdf-to-image';
+
+/**
+ * 마지막으로 저장/일괄 적용된 스캔 보정 옵션 스냅샷 — `baseFile`(필터·그림자 전 컬러본)과 함께 저장해
+ * 보정 모달을 다시 열 때 재추론 없이(`LaMa` · `UVDoc` · `DocAligner` 0회) 같은 화면에서 이어 작업한다.
+ */
+export interface ScanOptionsSnapshot {
+  usePerspective: boolean;
+  useUvdoc: boolean;
+  removeShadow: boolean;
+  filter: ScanFilterMode;
+  /** 손가락 지우기 결과가 적용된 컬러 기하 보정본인지 */
+  inpainted: boolean;
+}
+
+/** `replaceFile` 호출 시 함께 넘기는 1층(baseFile) · 옵션 스냅샷. `null`/undefined 이면 초기화한다. */
+export interface ScanResultMeta {
+  baseFile?: File | null;
+  lastScanOptions?: ScanOptionsSnapshot | null;
+}
 
 /**
  * 워크플로의 항목 1개.
@@ -21,6 +41,16 @@ export interface WorkflowFile {
    *   `원본 되돌리기`(`restoreOriginalFiles`)는 이 파일로 되돌린다. (pdf-page 에는 없다)
    */
   originalFile?: File;
+  /**
+   * **1층 캐시** — `기울기` + `곡면 펴기` + `손가락 지우기` 가 끝난 **필터 · 그림자 전 컬러본**.
+   * 실제 보정/손가락 지우기가 적용된 장에만 저장한다. 보정 모달을 다시 열면 이 파일 + `lastScanOptions`
+   * 로 즉시 열어 초기 화면이 `file`(타일 · 돋보기)과 일치하고, 필터 · 그림자 제거만 바꿀 때는
+   * 이 캔버스에 필터만 다시 입혀 재추론(`LaMa` · `UVDoc` · `DocAligner`) 0회로 반영한다.
+   * `원본 되돌리기`(개별 · 일괄) 시 `undefined` 로 초기화한다. (브라우저 메모리 전용 — 저장소에 남기지 않는다)
+   */
+  baseFile?: File;
+  /** 마지막으로 저장/일괄 적용된 보정 옵션 스냅샷 — `baseFile` 과 함께만 쓰인다. */
+  lastScanOptions?: ScanOptionsSnapshot;
   /**
    * 카메라로 촬영한 순간 이미 문서 테두리로 사각 크롭된 스캔본인지.
    * true 면 `originalFile` 이 곧 사각 컬러 스캔본이다 — 다시 4점 크롭하지 않고(테두리 그대로) 보정한다.
@@ -139,8 +169,12 @@ export interface WorkflowActions {
     onProgress?: (done: number, total: number) => void,
   ) => Promise<{ added: number; errors: string[] }>;
   removeFile: (id: string) => void;
-  /** 기존 항목(같은 순서 · id 유지)을 보정한 새 이미지 파일로 교체한다. 최초 보정이면 지금 파일을 `originalFile`로 스냅샷한다. */
-  replaceFile: (id: string, file: File) => Promise<boolean>;
+  /**
+   * 기존 항목(같은 순서 · id 유지)을 보정한 새 이미지 파일로 교체한다. 최초 보정이면 지금 파일을 `originalFile`로 스냅샷한다.
+   * `meta` 를 넘기면 1층 `baseFile` · `lastScanOptions` 를 함께 저장한다(`null`/undefined 이면 초기화).
+   * `meta` 를 생략하면 기존 `baseFile` · `lastScanOptions` 를 그대로 둔다.
+   */
+  replaceFile: (id: string, file: File, meta?: ScanResultMeta | null) => Promise<boolean>;
   /**
    * 선택한 이미지 항목 중 보정된 항목들을 `originalFile`(첨부 원본 / 카메라 사각 컬러 스캔본)로 한 번에 되돌린다.
    * 순서 · id · `originalFile` 은 그대로 유지하고, 이전 미리보기 ObjectURL 은 1초 뒤 해제한다.
@@ -278,7 +312,7 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
     set((state) => ({ files: state.files.filter((file) => file.id !== id) }));
   },
 
-  replaceFile: async (id, file) => {
+  replaceFile: async (id, file, meta) => {
     const mode = get().mode;
     if (!mode) return false;
     const target = get().files.find((item) => item.id === id);
@@ -301,12 +335,18 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
       const index = state.files.findIndex((item) => item.id === id);
       if (index < 0) return state;
       const next = [...state.files];
+      // 1층(baseFile) · 옵션 스냅샷 — meta 를 넘긴 경우에만 바꾼다(생략 시 기존 값 유지).
+      const hasMeta = meta !== undefined;
+      const baseFile = hasMeta ? (meta?.baseFile ?? undefined) : target.baseFile;
+      const lastScanOptions = hasMeta ? (meta?.lastScanOptions ?? undefined) : target.lastScanOptions;
       next[index] = {
         ...replacement,
         id: target.id,
         kind: target.kind,
         ...(originalFile ? { originalFile } : {}),
         ...(croppedSource ? { croppedSource } : {}),
+        ...(baseFile ? { baseFile } : {}),
+        ...(lastScanOptions ? { lastScanOptions } : {}),
       };
       return { files: next };
     });
@@ -360,13 +400,17 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
         if (!next || item.kind !== 'image') return item;
         changed = true;
         if (item.previewUrl) stalePreviewUrls.push(item.previewUrl);
-        return {
+        // 1층(baseFile) · 옵션 스냅샷도 함께 초기화한다 — 원본으로 되돌린 뒤에는 재추론 없이 열 캐시가 없다.
+        const restored: WorkflowFile = {
           ...item,
           file: next.file,
           previewUrl: next.previewUrl,
           width: next.width,
           height: next.height,
         };
+        delete restored.baseFile;
+        delete restored.lastScanOptions;
+        return restored;
       });
       return changed ? { files } : state;
     });

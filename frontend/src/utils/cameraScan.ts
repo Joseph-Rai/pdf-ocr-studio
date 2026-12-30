@@ -10,8 +10,8 @@
  */
 import { warpPerspective, type DocCorners } from './docScan';
 
-/** 사각 스캔본의 최대 변 — A4 정규화 캔버스(세로 1131×1600 · 가로 1600×1131)와 같은 기준 */
-const CAMERA_SCAN_MAX_SIDE = 1600;
+/** 사각 스캔본의 최대 변 — A4 정규화 캔버스(세로 1697×2400 · 가로 2400×1697)와 같은 기준 */
+const CAMERA_SCAN_MAX_SIDE = 2400;
 const CAMERA_SCAN_JPEG_QUALITY = 0.92;
 
 function decodeToCanvas(file: File): Promise<HTMLCanvasElement> {

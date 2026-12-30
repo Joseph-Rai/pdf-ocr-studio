@@ -159,12 +159,15 @@ export default function ImageTile({
               />
             </div>
           )}
-          {/* 현재 출력 순서 배지 */}
+          {/* 현재 출력 순서 배지 — 차분한 슬레이트 톤의 종이 페이지 배지(p.1, p.2 …). 파란색은 '선택됨' 체크 배지 전용 */}
           <span
             data-testid="order-badge"
-            className="absolute left-1.5 top-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-blue-600/95 px-1.5 text-[11px] font-bold text-white shadow ring-2 ring-white"
+            data-page-index={index + 1}
+            aria-label={`${index + 1}페이지`}
+            title={`${index + 1}페이지`}
+            className="absolute left-1.5 top-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-slate-800/75 px-1.5 text-[10px] font-semibold leading-none tracking-tight text-white shadow-sm ring-1 ring-white/60 backdrop-blur-[2px]"
           >
-            {index + 1}
+            p.{index + 1}
           </span>
           {/* 선택 체크 */}
           <button

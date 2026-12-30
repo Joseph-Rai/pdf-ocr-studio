@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { useState, type RefObject } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -116,6 +116,8 @@ export default function OcrSettingsBar({
   onLanguageChange,
   previousPageCount,
 }: OcrSettingsBarProps) {
+  // 인식 언어 힌트는 `고급 설정 ▾` 를 펼쳤을 때만 표시한다(기본 접힘 · 기본값 'auto').
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   return (
     <>
       {/* 건너뛰기 안내 배너 */}
@@ -196,8 +198,28 @@ export default function OcrSettingsBar({
           API로 직접 호출됩니다. 서버에는 저장되지 않습니다.
         </p>
 
-        {/* 인식 언어 힌트 */}
-        <div className="mt-5 md:mt-6" data-testid="ocr-language-section">
+        {/* 고급 설정 토글 — 평소에는 API 키 입력란만 깔끔하게 보여 준다 */}
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="ocr-advanced-toggle"
+            aria-expanded={advancedOpen}
+            aria-controls="ocr-language-section"
+            onClick={() => setAdvancedOpen((open) => !open)}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] font-semibold text-slate-600 transition-colors hover:border-blue-200 hover:text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+          >
+            {advancedOpen ? '고급 설정 ▴' : '고급 설정 ▾'}
+          </button>
+          <span className="text-[11px] text-slate-400">인식 언어 힌트 등</span>
+        </div>
+
+        {/* 인식 언어 힌트 (고급 설정을 펼쳤을 때만) */}
+        {advancedOpen && (
+        <div
+          id="ocr-language-section"
+          className="mt-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 md:p-4"
+          data-testid="ocr-language-section"
+        >
           <p className="text-sm font-semibold text-slate-800">{ko.ocr.language.title}</p>
           <p
             data-testid="ocr-language-hint-note"
@@ -245,6 +267,7 @@ export default function OcrSettingsBar({
             })}
           </div>
         </div>
+        )}
 
         {/* Searchable PDF 안내 */}
         <div className="mt-5 flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 md:mt-6 md:p-4">
