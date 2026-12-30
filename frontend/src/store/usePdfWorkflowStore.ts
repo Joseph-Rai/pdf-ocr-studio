@@ -96,6 +96,8 @@ export interface WorkflowState {
   ocrApiKey: string;
   ocrLanguage: OcrLanguage;
   ocrPages: OcrPageResult[];
+  /** 텍스트 인식 큐가 실행 중인지 (새로고침 · 이탈 경고 훅에서 사용) */
+  ocrRunning: boolean;
   pdfOptions: PdfOptions;
   imageOptions: ImageOptions;
   result: WorkflowResult | null;
@@ -114,6 +116,7 @@ export interface WorkflowActions {
   clearFiles: () => void;
   setApiKey: (value: string) => void;
   setOcrLanguage: (value: OcrLanguage) => void;
+  setOcrRunning: (value: boolean) => void;
   applyOcr: (pages: OcrPageResult[]) => void;
   skipOcr: () => void;
   setPdfOptions: (value: Partial<PdfOptions>) => void;
@@ -132,6 +135,7 @@ function createInitialState(): WorkflowState {
     ocrApiKey: '',
     ocrLanguage: 'ko+en',
     ocrPages: [],
+    ocrRunning: false,
     pdfOptions: { paper: 'a4', orientation: 'auto', margin: 'narrow' },
     imageOptions: { format: 'png', scale: 2 },
     result: null,
@@ -242,6 +246,8 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
   setApiKey: (value) => set({ ocrApiKey: value }),
 
   setOcrLanguage: (value) => set({ ocrLanguage: value }),
+
+  setOcrRunning: (value) => set({ ocrRunning: value }),
 
   applyOcr: (pages) => set({ ocrEnabled: true, ocrPages: pages }),
 

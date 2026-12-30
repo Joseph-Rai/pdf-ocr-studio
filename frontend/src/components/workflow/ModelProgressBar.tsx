@@ -13,7 +13,7 @@ export interface ModelProgressBarProps {
   testId?: string;
 }
 
-/** 바이트를 MB 문자열로 (소수 첫째 자리) */
+/** 바이트를 MB 문자열로 (소수 첫째 자리) — 화면에는 쓰지 않고 내부 계산용으로만 남겨 둔다. */
 export function formatModelMegabytes(bytes: number): string {
   const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
   return (safe / (1024 * 1024)).toFixed(1);
@@ -21,14 +21,14 @@ export function formatModelMegabytes(bytes: number): string {
 
 const PHASE_LABEL: Record<ModelLoadPhase, string | null> = {
   downloading: null,
-  verifying: '무결성 확인 중…',
-  caching: '캐시 저장 중…',
+  verifying: '거의 다 됐어요…',
+  caching: '마지막 정리 중…',
   ready: '준비 완료',
 };
 
 /**
- * 모델 다운로드 진행률 바 — `모델 준비 중… (NN% · XX / XX MB)` + 취소 버튼.
- * 향후 30MB급 `UVDoc` · LaMa ONNX 를 CDN 에서 지연 로딩할 때 재사용한다.
+ * 보정 기능 준비 진행률 바 — `보정 기능 준비 중… (NN%)` + 취소 버튼.
+ * 화면에는 용량(MB) · 형식 같은 내부 수치를 노출하지 않고 진행률만 친근하게 보여 준다.
  */
 export default function ModelProgressBar({
   percent,
@@ -42,11 +42,15 @@ export default function ModelProgressBar({
   const clamped = Math.max(0, Math.min(100, Math.round(Number.isFinite(percent) ? percent : 0)));
   const phaseLabel = PHASE_LABEL[phase];
   const showCancel = Boolean(onCancel) && phase !== 'ready';
+  const safeLoaded = Number.isFinite(loadedBytes) && loadedBytes > 0 ? loadedBytes : 0;
+  const safeTotal = Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes : 0;
 
   return (
     <div
       data-testid={testId}
       data-phase={phase}
+      data-loaded-bytes={Math.round(safeLoaded)}
+      data-total-bytes={Math.round(safeTotal)}
       className={cn(
         'rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-2.5 text-slate-700',
         className,
@@ -59,8 +63,7 @@ export default function ModelProgressBar({
             aria-hidden
           />
           <span data-testid="model-progress-label" className="min-w-0 break-keep">
-            모델 준비 중… ({clamped}% · {formatModelMegabytes(loadedBytes)} /{' '}
-            {formatModelMegabytes(totalBytes)} MB)
+            보정 기능 준비 중… ({clamped}%)
           </span>
         </p>
         {showCancel && (
@@ -77,7 +80,7 @@ export default function ModelProgressBar({
       </div>
       <div
         role="progressbar"
-        aria-label="모델 준비 진행률"
+        aria-label="보정 기능 준비 진행률"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={clamped}

@@ -1,0 +1,507 @@
+import { create } from 'zustand';
+import { usePdfWorkflowStore, type WorkflowFile } from './usePdfWorkflowStore';
+import {
+  applyScanFilter,
+  cloneCanvas,
+  detectDocumentCorners,
+  warpPerspective,
+  type ScanFilterMode,
+} from '../utils/docScan';
+import type { ModelProgress } from '../utils/modelLoader';
+import { detectEdgeSkinMask, inpaintMask } from '../utils/fingerMask';
+import {
+  dewarpWithUvdoc,
+  getActiveUvdocProvider,
+  isUvdocSessionReady,
+  loadUvdocSession,
+  UVDOC_MODEL_SIZE_BYTES,
+  type UvdocProvider,
+} from '../utils/uvdoc';
+
+/**
+ * 일괄 스캔 보정 큐 (순차 처리 · 동시 실행 수 1).
+ *
+ * - 라우트(`/upload` ↔ `/ocr` ↔ `/merge` ↔ `/complete` ↔ `/`)를 이동해도 작업이 이어지도록
+ *   **모듈 레벨 단일 순차 루프**(한 번에 1장) + Zustand 스토어로 동작한다.
+ * - 상태는 브라우저 메모리에만 둔다. `persist` 미들웨어 금지(localStorage · sessionStorage 저장 금지).
+ * - 파이프라인: ① 원본 → ② 기하 보정(UVDoc 또는 4점 원근 보정) → ③ 손가락 자동 제거(removeFinger ON일 때)
+ *   → ④ 그림자 제거 · 스캔 필터 → `usePdfWorkflowStore.replaceFile(id, 보정된 File)`
+ *   (완료 즉시 중간 캔버스 메모리 해제).
+ * - `useUvdoc === false`이면 UVDoc 세션을 준비하지 않으므로 모델 · ORT 요청이 0건이다.
+ * - 취소 시 진행 중인 모델 다운로드는 `AbortSignal` 로 즉시 중단하고, 남은 `pending` 항목은
+ *   `canceled` 로 표시한다. 이미 시작한 한 장은 완료될 수 있다.
+ */
+
+export type ScanQueueItemStatus = 'pending' | 'processing' | 'done' | 'error' | 'canceled';
+
+export interface ScanQueueItem {
+  id: string;
+  name: string;
+  status: ScanQueueItemStatus;
+  elapsedMs?: number;
+  errorMessage?: string;
+  /** removeFinger ON일 때 감지된 손가락 마스크 픽셀 수 (팽창 포함 · 0이면 정상 스킵) */
+  fingerMaskPixels?: number;
+  /** 이 항목을 큐에 넣을 때의 보정 옵션 스냅샷 (카메라 자동 보정 vs 별도 보정이 섞여도 서로 영향 없음) */
+  options?: ScanQueueOptions;
+}
+
+export interface ScanQueueOptions {
+  useUvdoc: boolean;
+  removeFinger: boolean;
+  filter: ScanFilterMode;
+  removeShadow: boolean;
+}
+
+export interface ScanQueueState {
+  isRunning: boolean;
+  isCanceled: boolean;
+  provider: UvdocProvider | null;
+  modelProgress: ModelProgress | null;
+  itemsById: Record<string, ScanQueueItem>;
+  orderedIds: string[];
+  completedCount: number;
+  failedCount: number;
+  currentId: string | null;
+  /** 현재(마지막) 큐 실행에 쓰는 옵션 */
+  options: ScanQueueOptions;
+  /**
+   * 카메라 스캔 직후 자동 적용되는 기본 보정 설정 (`⚙ 스캔 설정` 모달에서 수정).
+   * 파일 첨부(`addFiles`)에는 적용하지 않고, `보정하기` 모달의 초기 체크값으로도 쓰인다.
+   * 브라우저 메모리 전용 — `persist` 미들웨어 금지.
+   */
+  defaultOptions: ScanQueueOptions;
+  /** 실측 최대 동시 처리 수 (순차 루프 검증용 — 항상 1) */
+  peakConcurrency: number;
+  enqueueBatch: (files: WorkflowFile[], options?: Partial<ScanQueueOptions>) => void;
+  cancelBatch: () => void;
+  dismissBar: () => void;
+  setDefaultOptions: (partial: Partial<ScanQueueOptions>) => void;
+}
+
+export const SCAN_QUEUE_CONCURRENCY = 1;
+
+export const DEFAULT_SCAN_QUEUE_OPTIONS: ScanQueueOptions = {
+  useUvdoc: true,
+  removeFinger: false,
+  filter: 'gray',
+  removeShadow: true,
+};
+
+const MAX_WORK_SIDE = 1600;
+
+function createInitialScanQueueState(): Pick<
+  ScanQueueState,
+  | 'isRunning'
+  | 'isCanceled'
+  | 'provider'
+  | 'modelProgress'
+  | 'itemsById'
+  | 'orderedIds'
+  | 'completedCount'
+  | 'failedCount'
+  | 'currentId'
+  | 'options'
+  | 'defaultOptions'
+  | 'peakConcurrency'
+> {
+  return {
+    isRunning: false,
+    isCanceled: false,
+    provider: null,
+    modelProgress: null,
+    itemsById: {},
+    orderedIds: [],
+    completedCount: 0,
+    failedCount: 0,
+    currentId: null,
+    options: { ...DEFAULT_SCAN_QUEUE_OPTIONS },
+    defaultOptions: { ...DEFAULT_SCAN_QUEUE_OPTIONS },
+    peakConcurrency: 0,
+  };
+}
+
+/** 모듈 레벨 단일 순차 루프 상태 (스토어 밖 — 라우트 이동 · 재렌더링과 무관하게 유지) */
+let loopActive = false;
+let cancelRequested = false;
+let abortController: AbortController | null = null;
+let inFlightCount = 0;
+
+function isAbortError(error: unknown): boolean {
+  return (error as { name?: string } | null)?.name === 'AbortError';
+}
+
+function releaseCanvas(canvas: HTMLCanvasElement | null): void {
+  if (!canvas) return;
+  // 캔버스 백킹 스토어를 즉시 비워 메모리를 해제한다.
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+function fileToCanvas(file: File, maxSide: number): Promise<HTMLCanvasElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      URL.revokeObjectURL(url);
+    };
+    const image = new Image();
+    image.onload = () => {
+      try {
+        const naturalW = image.naturalWidth;
+        const naturalH = image.naturalHeight;
+        if (!naturalW || !naturalH) throw new Error('이미지 크기를 확인할 수 없습니다.');
+        const scale = Math.min(1, maxSide / Math.max(naturalW, naturalH));
+        const width = Math.max(1, Math.round(naturalW * scale));
+        const height = Math.max(1, Math.round(naturalH * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) throw new Error('브라우저 캔버스를 사용할 수 없습니다.');
+        ctx.drawImage(image, 0, 0, width, height);
+        release();
+        resolve(canvas);
+      } catch (error) {
+        release();
+        reject(error);
+      }
+    };
+    image.onerror = () => {
+      release();
+      reject(new Error('이미지를 불러오지 못했습니다.'));
+    };
+    image.src = url;
+  });
+}
+
+function canvasToJpegBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error('보정 결과를 저장하지 못했습니다.'));
+      },
+      'image/jpeg',
+      0.92,
+    );
+  });
+}
+
+/**
+ * 이미지 1장 보정 파이프라인.
+ * ① 원본 → ② 기하 보정(UVDoc 또는 4점 원근) → ③ 손가락 자동 제거(선택) → ④ 그림자 제거 · 스캔 필터
+ * → replaceFile. 반환값은 실제 사용된 UVDoc 백엔드(사용하지 않았으면 null)와
+ * 손가락 마스크 픽셀 수(removeFinger OFF 또는 미감지면 null).
+ */
+async function processScanQueueItem(
+  itemId: string,
+  options: ScanQueueOptions,
+): Promise<{ provider: UvdocProvider | null; fingerMaskPixels: number | null }> {
+  const workflow = usePdfWorkflowStore.getState();
+  const target = workflow.files.find((file) => file.id === itemId);
+  if (!target) throw new Error('목록에서 파일이 사라졌습니다.');
+  if (target.kind !== 'image') throw new Error('이미지 파일만 일괄 보정할 수 있습니다.');
+
+  let sourceCanvas: HTMLCanvasElement | null = null;
+  let geomCanvas: HTMLCanvasElement | null = null;
+  let cleanedCanvas: HTMLCanvasElement | null = null;
+  let filteredCanvas: HTMLCanvasElement | null = null;
+  try {
+    // ① 원본
+    sourceCanvas = await fileToCanvas(target.file, MAX_WORK_SIDE);
+
+    // ② 기하 보정 — UVDoc ON이면 UVDoc만, OFF면 4점 원근 보정(모델 · ORT 요청 0건)
+    let provider: UvdocProvider | null = null;
+    if (options.useUvdoc) {
+      const session = await loadUvdocSession({});
+      const result = await dewarpWithUvdoc(sourceCanvas, session);
+      provider = result.provider;
+      geomCanvas = result.canvas;
+    } else {
+      const ctx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+      const imageData = ctx?.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height);
+      const detection = imageData ? detectDocumentCorners(imageData) : null;
+      geomCanvas = detection
+        ? warpPerspective(sourceCanvas, detection.corners, MAX_WORK_SIDE)
+        : cloneCanvas(sourceCanvas);
+    }
+
+    // ③ 손가락 자동 제거 (0KB · 기하 보정본 기준) — 감지 픽셀 0이면 정상 스킵
+    let fingerMaskPixels: number | null = null;
+    if (options.removeFinger) {
+      const geomCtx = geomCanvas.getContext('2d', { willReadFrequently: true });
+      const geomImage = geomCtx?.getImageData(0, 0, geomCanvas.width, geomCanvas.height);
+      const maskResult = geomImage ? detectEdgeSkinMask(geomImage, { borderRatio: 0.14 }) : null;
+      fingerMaskPixels = maskResult ? maskResult.pixelCount : 0;
+      if (maskResult && maskResult.pixelCount > 0) {
+        cleanedCanvas = inpaintMask(geomCanvas, maskResult.mask);
+        // 인페인팅 결과로 교체한 뒤 기존 기하 보정 캔버스는 즉시 메모리 해제
+        releaseCanvas(geomCanvas);
+        geomCanvas = cleanedCanvas;
+        cleanedCanvas = null;
+      }
+    }
+
+    // ④ 그림자 제거 · 스캔 필터
+    filteredCanvas = applyScanFilter(geomCanvas, {
+      mode: options.filter,
+      removeShadow: options.removeShadow,
+    });
+    const blob = await canvasToJpegBlob(filteredCanvas);
+    const baseName = target.file.name.replace(/\.[^.]+$/, '') || 'scan';
+    const enhanced = new File([blob], `${baseName}_보정.jpg`, { type: 'image/jpeg' });
+    const replaced = await usePdfWorkflowStore.getState().replaceFile(itemId, enhanced);
+    if (!replaced) throw new Error('목록에서 파일이 사라졌습니다.');
+    return { provider, fingerMaskPixels };
+  } finally {
+    // 완료 즉시 중간 캔버스 메모리 해제
+    releaseCanvas(sourceCanvas);
+    releaseCanvas(geomCanvas);
+    releaseCanvas(cleanedCanvas);
+    releaseCanvas(filteredCanvas);
+  }
+}
+
+function failPendingItems(message: string): void {
+  useScanQueueStore.setState((state) => {
+    const items = { ...state.itemsById };
+    let failed = 0;
+    for (const id of state.orderedIds) {
+      if (items[id]?.status === 'pending') {
+        items[id] = { ...items[id], status: 'error', errorMessage: message };
+        failed += 1;
+      }
+    }
+    return { itemsById: items, failedCount: state.failedCount + failed };
+  });
+}
+
+function finalizeLoop(): void {
+  const wasCanceled = cancelRequested;
+  cancelRequested = false;
+  abortController = null;
+  inFlightCount = 0;
+  useScanQueueStore.setState((state) => {
+    const items = { ...state.itemsById };
+    if (wasCanceled) {
+      for (const id of state.orderedIds) {
+        if (items[id]?.status === 'pending') {
+          items[id] = { ...items[id], status: 'canceled' };
+        }
+      }
+    }
+    return {
+      isRunning: false,
+      isCanceled: wasCanceled,
+      currentId: null,
+      modelProgress: null,
+      itemsById: items,
+      provider: state.options.useUvdoc
+        ? (getActiveUvdocProvider() ?? state.provider)
+        : null,
+    };
+  });
+}
+
+async function runLoop(): Promise<void> {
+  const store = useScanQueueStore;
+  for (;;) {
+    const state = store.getState();
+    if (cancelRequested) break;
+
+    const nextId = state.orderedIds.find((id) => state.itemsById[id]?.status === 'pending');
+    if (!nextId) break;
+    // 항목마다 큐에 넣을 때의 옵션 스냅샷을 쓴다(없으면 스토어의 현재 옵션).
+    const nextOptions = state.itemsById[nextId]?.options ?? state.options;
+
+    // 1) UVDoc 모델 준비(첫 1회 다운로드) — 진행률 + 취소
+    if (nextOptions.useUvdoc && !isUvdocSessionReady()) {
+      const controller = new AbortController();
+      abortController = controller;
+      store.setState({
+        modelProgress: {
+          percent: 0,
+          loadedBytes: 0,
+          totalBytes: UVDOC_MODEL_SIZE_BYTES,
+          phase: 'downloading',
+        },
+      });
+      try {
+        await loadUvdocSession({
+          signal: controller.signal,
+          onProgress: (progress) => {
+            if (abortController === controller) store.setState({ modelProgress: progress });
+          },
+        });
+      } catch (error) {
+        if (abortController === controller) abortController = null;
+        store.setState({ modelProgress: null });
+        if (cancelRequested || isAbortError(error)) break;
+        failPendingItems('곡면 펴기 기능을 준비하지 못했습니다.');
+        break;
+      }
+      if (abortController === controller) abortController = null;
+      store.setState({ modelProgress: null, provider: getActiveUvdocProvider() });
+      if (cancelRequested) break;
+    }
+
+    const currentState = store.getState();
+    const item = currentState.itemsById[nextId];
+    if (!item || item.status !== 'pending') continue;
+    const itemOptions = item.options ?? currentState.options;
+
+    // 동시 실행 수는 항상 1 — 한 장이 끝나야 다음 장을 시작한다.
+    inFlightCount += 1;
+    store.setState((s) => ({
+      currentId: nextId,
+      peakConcurrency: Math.max(s.peakConcurrency, inFlightCount),
+      provider: itemOptions.useUvdoc ? (getActiveUvdocProvider() ?? s.provider) : null,
+      itemsById: {
+        ...s.itemsById,
+        [nextId]: {
+          ...(s.itemsById[nextId] ?? item),
+          status: 'processing',
+          errorMessage: undefined,
+        },
+      },
+    }));
+
+    const startedAt = performance.now();
+    try {
+      const result = await processScanQueueItem(nextId, itemOptions);
+      const elapsedMs = Math.round(performance.now() - startedAt);
+      inFlightCount = Math.max(0, inFlightCount - 1);
+      store.setState((s) => {
+        const existing = s.itemsById[nextId] ?? item;
+        return {
+          itemsById: {
+            ...s.itemsById,
+            [nextId]: {
+              ...existing,
+              status: 'done',
+              elapsedMs,
+              fingerMaskPixels: result.fingerMaskPixels ?? existing.fingerMaskPixels,
+            },
+          },
+          completedCount: s.completedCount + 1,
+          provider: itemOptions.useUvdoc
+            ? (result.provider ?? getActiveUvdocProvider() ?? s.provider)
+            : null,
+          currentId: s.currentId === nextId ? null : s.currentId,
+        };
+      });
+    } catch (error) {
+      inFlightCount = Math.max(0, inFlightCount - 1);
+      const message =
+        error instanceof Error && error.message ? error.message : '스캔 보정에 실패했습니다.';
+      store.setState((s) => {
+        const existing = s.itemsById[nextId] ?? item;
+        return {
+          itemsById: {
+            ...s.itemsById,
+            [nextId]: { ...existing, status: 'error', errorMessage: message },
+          },
+          failedCount: s.failedCount + 1,
+          currentId: s.currentId === nextId ? null : s.currentId,
+        };
+      });
+    }
+  }
+  finalizeLoop();
+}
+
+function startLoop(): void {
+  if (loopActive) return;
+  loopActive = true;
+  void runLoop()
+    .catch((error: unknown) => {
+      console.warn('[scan-queue] 일괄 스캔 보정 루프 오류', error);
+      finalizeLoop();
+    })
+    .finally(() => {
+      loopActive = false;
+      const state = useScanQueueStore.getState();
+      if (
+        state.isRunning &&
+        !cancelRequested &&
+        state.orderedIds.some((id) => state.itemsById[id]?.status === 'pending')
+      ) {
+        startLoop();
+      }
+    });
+}
+
+export const useScanQueueStore = create<ScanQueueState>()((set, get) => ({
+  ...createInitialScanQueueState(),
+
+  enqueueBatch: (files, options) => {
+    const targets = files.filter((file) => file.kind === 'image');
+    if (targets.length === 0) return;
+    cancelRequested = false;
+    set((state) => {
+      const effectiveOptions: ScanQueueOptions = { ...state.options, ...options };
+      const nextItems = { ...state.itemsById };
+      const nextOrder = [...state.orderedIds];
+      for (const file of targets) {
+        if (!nextOrder.includes(file.id)) nextOrder.push(file.id);
+        nextItems[file.id] = {
+          id: file.id,
+          name: file.file.name,
+          status: 'pending',
+          options: { ...effectiveOptions },
+        };
+      }
+      let completedCount = 0;
+      let failedCount = 0;
+      for (const id of nextOrder) {
+        const status = nextItems[id]?.status;
+        if (status === 'done') completedCount += 1;
+        else if (status === 'error') failedCount += 1;
+      }
+      return {
+        itemsById: nextItems,
+        orderedIds: nextOrder,
+        isRunning: true,
+        isCanceled: false,
+        completedCount,
+        failedCount,
+        options: effectiveOptions,
+        provider: effectiveOptions.useUvdoc ? state.provider : null,
+      };
+    });
+    startLoop();
+  },
+
+  cancelBatch: () => {
+    const state = get();
+    if (!state.isRunning) return;
+    cancelRequested = true;
+    const controller = abortController;
+    abortController = null;
+    // 진행 중인 모델 다운로드가 있으면 즉시 중단한다.
+    controller?.abort();
+    set((s) => {
+      const items = { ...s.itemsById };
+      for (const id of s.orderedIds) {
+        if (items[id]?.status === 'pending') {
+          items[id] = { ...items[id], status: 'canceled' };
+        }
+      }
+      return { itemsById: items, isCanceled: true };
+    });
+  },
+
+  dismissBar: () => {
+    if (get().isRunning) return;
+    cancelRequested = false;
+    // 기본 스캔 설정(defaultOptions)은 진행 바를 닫아도 유지한다.
+    set((state) => ({ ...createInitialScanQueueState(), defaultOptions: state.defaultOptions }));
+  },
+
+  setDefaultOptions: (partial) => {
+    set((state) => ({ defaultOptions: { ...state.defaultOptions, ...partial } }));
+  },
+}));

@@ -2,24 +2,33 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-// onnxruntime-web WASM 번들(ort.wasm.bundle.min.mjs) 안의
-// `new URL("ort-wasm-simd-threaded.wasm", import.meta.url)` 은 Vite 가 정적 에셋으로 판단해
-// 14.8MB `.wasm` 을 빌드 산출물에 복사한다. 런타임에는 `ort.env.wasm.wasmPaths`
+// onnxruntime-web 번들(ort.wasm.bundle.min.mjs · ort.webgpu.bundle.min.mjs) 안의
+// `new URL("ort-wasm-simd-threaded*.wasm", import.meta.url)` 은 Vite 가 정적 에셋으로 판단해
+// 14.8MB ~ 28.7MB `.wasm` 을 빌드 산출물에 복사한다. 런타임에는 `ort.env.wasm.wasmPaths`
 // (jsDelivr 버전 고정 CDN — `src/utils/uvdoc.ts` 의 UVDOC_ORT_WASM_PATH)를 쓰므로,
 // 이 폴백 URL 도 같은 CDN 절대경로로 고정해 거대 `.wasm` 이 정적 번들에 끼지 않게 한다.
+// (WASM 번들: ort-wasm-simd-threaded.wasm · WebGPU 번들: ort-wasm-simd-threaded.asyncify.wasm)
 const ORT_CDN_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+const ORT_WASM_URLS = [
+  'ort-wasm-simd-threaded.wasm',
+  'ort-wasm-simd-threaded.asyncify.wasm',
+  'ort-wasm-simd-threaded.jsep.wasm',
+];
 
 const ortWasmCdnFallback = (): Plugin => ({
   name: 'ort-wasm-cdn-fallback',
   enforce: 'pre',
   transform(code, id) {
     if (!id.includes('onnxruntime-web') || !id.endsWith('.mjs')) return null;
-    const needle = 'new URL("ort-wasm-simd-threaded.wasm",import.meta.url)';
-    if (!code.includes(needle)) return null;
-    return {
-      code: code.split(needle).join(`new URL("ort-wasm-simd-threaded.wasm","${ORT_CDN_BASE}")`),
-      map: null,
-    };
+    let next = code;
+    for (const file of ORT_WASM_URLS) {
+      const needle = `new URL("${file}",import.meta.url)`;
+      if (next.includes(needle)) {
+        next = next.split(needle).join(`new URL("${file}","${ORT_CDN_BASE}")`);
+      }
+    }
+    if (next === code) return null;
+    return { code: next, map: null };
   },
 });
 
@@ -32,7 +41,7 @@ export default defineConfig({
   optimizeDeps: {
     // onnxruntime-web 은 동적 import 로 지연 로딩되는 별도 청크 — 사전 번들(esbuild)에서 제외해
     // 위 CDN 폴백 변환이 그대로 적용되도록 한다.
-    exclude: ['onnxruntime-web'],
+    exclude: ['onnxruntime-web', 'onnxruntime-web/wasm', 'onnxruntime-web/webgpu'],
   },
   server: {
     port: 5173,

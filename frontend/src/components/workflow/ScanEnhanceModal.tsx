@@ -5,27 +5,10 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import {
-  AlertCircle,
-  BookOpen,
-  Brush,
-  Check,
-  Crop,
-  Eraser,
-  Hand,
-  Info,
-  Loader2,
-  RefreshCw,
-  RotateCcw,
-  ScanLine,
-  SlidersHorizontal,
-  Sparkles,
-  Wand2,
-  X,
-} from 'lucide-react';
+import { AlertCircle, Check, Loader2, Sparkles, X } from 'lucide-react';
 import Button from '../ui/Button';
-import ModelProgressBar from './ModelProgressBar';
-import { cn } from '../../utils/cn';
+import ScanPreviewCanvas, { CORNER_KEYS } from './scan/ScanPreviewCanvas';
+import ScanControlPanel, { type BrushMode } from './scan/ScanControlPanel';
 import {
   applyScanFilter,
   cloneCanvas,
@@ -66,77 +49,11 @@ interface ScanEnhanceModalProps {
 }
 
 type Phase = 'loading' | 'ready' | 'error';
-type BrushMode = 'add' | 'erase';
 type UvdocOutcome =
   | { ok: true; result: UvdocDewarpResult }
   | { ok: false; error: unknown };
 
 const WORK_MAX_SIDE = 1600;
-
-const FILTER_OPTIONS: Array<{ mode: ScanFilterMode; label: string }> = [
-  { mode: 'original', label: '원본' },
-  { mode: 'color', label: '컬러' },
-  { mode: 'gray', label: '그레이' },
-  { mode: 'bw', label: '흑백' },
-];
-
-const FILTER_LABEL: Record<ScanFilterMode, string> = {
-  original: '원본',
-  color: '컬러',
-  gray: '그레이',
-  bw: '흑백',
-};
-
-const CORNER_KEYS: Array<keyof DocCorners> = ['tl', 'tr', 'br', 'bl'];
-
-const CORNER_LABEL: Record<keyof DocCorners, string> = {
-  tl: '왼쪽 위',
-  tr: '오른쪽 위',
-  br: '오른쪽 아래',
-  bl: '왼쪽 아래',
-};
-
-function Switch({
-  checked,
-  onChange,
-  testId,
-  label,
-  disabled = false,
-}: {
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  testId: string;
-  label: string;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      data-testid={testId}
-      data-disabled={disabled ? 'true' : 'false'}
-      onClick={() => {
-        if (!disabled) onChange(!checked);
-      }}
-      className={cn(
-        'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
-        disabled && 'cursor-not-allowed opacity-50',
-        checked ? 'bg-blue-600' : 'bg-slate-300',
-      )}
-    >
-      <span
-        aria-hidden
-        className={cn(
-          'inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform',
-          checked ? 'translate-x-[18px]' : 'translate-x-[2px]',
-        )}
-      />
-    </button>
-  );
-}
 
 function stampMaskLine(
   mask: Uint8Array,
@@ -541,9 +458,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
           }
           canvas = outcome.result.canvas;
           if (!isCancelled()) {
-            setMessage(
-              `곡면 펴기 적용 완료 (UVDoc · WASM 추론 ${Math.round(outcome.result.inferenceMs)}ms · 전체 ${Math.round(outcome.result.elapsedMs)}ms). 이제 손가락 감지·제거 → 그림자 제거·스캔 필터 순서로 이어집니다.`,
-            );
+            setMessage('곡면 펴기 적용 완료');
           }
         }
         if (isCancelled()) return;
@@ -559,7 +474,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       appliedFilterKeyRef.current = null;
       if (inpaintedRef.current) {
         inpaintedRef.current = false;
-        setMessage('기하 보정 옵션이 바뀌어 손가락 지우기 결과가 초기화되었습니다.');
+        setMessage('보정 설정이 바뀌어 손가락 지우기 결과가 초기화되었습니다.');
       }
       maskRef.current = null;
       setHasMask(false);
@@ -642,10 +557,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       setUvdocRunning(false);
       setMessage(
         wasPreparing
-          ? '곡면 펴기 모델 다운로드를 취소했습니다. 기존 보정 설정은 그대로 유지됩니다.'
+          ? '곡면 펴기 준비를 취소했습니다. 기존 보정 설정은 그대로 유지됩니다.'
           : uvdocSessionRef.current
-            ? '곡면 펴기(UVDoc)를 껐습니다. 4점 원근 보정으로 돌아가며 기존 설정은 그대로 유지됩니다.'
-            : '곡면 펴기(UVDoc)를 껐습니다. 기존 보정 설정은 그대로 유지됩니다.',
+            ? '곡면 펴기를 껐습니다. 기울기 보정으로 돌아가며 기존 설정은 그대로 유지됩니다.'
+            : '곡면 펴기를 껐습니다. 기존 보정 설정은 그대로 유지됩니다.',
       );
       return;
     }
@@ -654,7 +569,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     uvdocOnRef.current = true;
     setUvdocOn(true);
     if (uvdocReadyRef.current && uvdocSessionRef.current) {
-      setMessage('곡면 펴기(UVDoc)를 켰습니다. 4점 원근 보정은 자동으로 건너뜁니다.');
+      setMessage('곡면 펴기를 켰습니다. 기울기 보정은 자동으로 건너뜁니다.');
       return;
     }
     if (uvdocPreparing) return;
@@ -668,9 +583,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       totalBytes: UVDOC_MODEL_SIZE_BYTES,
       phase: 'downloading',
     });
-    setMessage(
-      '곡면 펴기 모델을 준비하는 중… (첫 1회만 외부 CDN에서 31.7MB를 받아 브라우저에 저장합니다)',
-    );
+    setMessage('곡면 펴기 기능을 준비하는 중… (처음 한 번만 준비합니다)');
     void (async () => {
       try {
         const loaded = await loadUvdocSession({
@@ -686,7 +599,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         setUvdocPreparing(false);
         setUvdocProgress(null);
         if (uvdocOnRef.current) {
-          setMessage('모델 준비 완료. 곡면 펴기를 자동으로 적용합니다…');
+          setMessage('준비 완료. 곡면 펴기를 자동으로 적용합니다…');
         }
       } catch (error) {
         if (controller.signal.aborted || (error as { name?: string } | null)?.name === 'AbortError') {
@@ -696,9 +609,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
             setUvdocOn(false);
             setUvdocPreparing(false);
             setUvdocProgress(null);
-            setMessage(
-              '곡면 펴기 모델 다운로드를 취소했습니다. 기존 보정 설정은 그대로 유지됩니다.',
-            );
+            setMessage('곡면 펴기 준비를 취소했습니다. 기존 보정 설정은 그대로 유지됩니다.');
           }
           return;
         }
@@ -707,9 +618,9 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         setUvdocPreparing(false);
         setUvdocProgress(null);
         setUvdocError(
-          '곡면 펴기 모델을 준비하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+          '곡면 펴기 기능을 준비하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
         );
-        setMessage('곡면 펴기 모델을 준비하지 못했습니다. 기존 보정 설정은 그대로 유지됩니다.');
+        setMessage('곡면 펴기 기능을 준비하지 못했습니다. 기존 보정 설정은 그대로 유지됩니다.');
       }
     })();
   };
@@ -869,7 +780,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     try {
       imageData = ctx.getImageData(0, 0, detectionSource.width, detectionSource.height);
     } catch {
-      setMessage('이미지 픽셀을 읽지 못했습니다. 다시 시도해 주세요.');
+      setMessage('이미지를 읽지 못했습니다. 다시 시도해 주세요.');
       return;
     }
     const result = detectEdgeSkinMask(imageData, { borderRatio: 0.14 });
@@ -885,9 +796,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     setHasMask(true);
     setMaskPixelCount(result.pixelCount);
     drawOverlayNow();
-    setMessage(
-      `손가락 영역 ${result.pixelCount.toLocaleString()}px 을(를) 감지했습니다. 미리보기를 확인하고 브러시로 보정한 뒤 지워 주세요.`,
-    );
+    setMessage('손가락 영역을 찾았습니다. 미리보기를 확인하고 브러시로 보정한 뒤 지워 주세요.');
   };
 
   const handleApplyInpaint = () => {
@@ -976,9 +885,6 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
             <h2 className="flex flex-wrap items-center gap-2 text-[15px] font-bold text-slate-900 md:text-lg">
               <Sparkles className="h-4 w-4 text-blue-600" aria-hidden />
               스캔 보정 · 손가락 지우기
-              <span className="hidden rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700 ring-1 ring-emerald-200 sm:inline">
-                온디바이스 · 0KB
-              </span>
             </h2>
             <p className="mt-0.5 break-keep text-[11.5px] text-slate-500 md:text-xs">
               모든 처리는 브라우저 안에서만 이뤄지며 파일은 서버로 전송되지 않습니다.
@@ -1019,435 +925,62 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
             <div className="flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5">
               <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_320px] md:gap-6">
                 {/* 미리보기 */}
-                <div className="min-w-0">
-                  <div
-                    data-testid="enhance-stage"
-                    data-detected={detection?.detected ? 'true' : 'false'}
-                    data-confidence={detection ? detection.confidence.toFixed(3) : '0'}
-                    data-adjusting-corners={adjustingCorners ? 'true' : 'false'}
-                    data-uvdoc-on={uvdocOn ? 'true' : 'false'}
-                    data-uvdoc-ready={uvdocReady ? 'true' : 'false'}
-                    data-uvdoc-running={uvdocRunning ? 'true' : 'false'}
-                    data-uvdoc-elapsed-ms={uvdocElapsedMs !== null ? String(uvdocElapsedMs) : ''}
-                    data-uvdoc-infer-ms={uvdocInferMs !== null ? String(uvdocInferMs) : ''}
-                    className="relative mx-auto w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-inner"
-                    style={{
-                      aspectRatio:
-                        previewSize.width > 0 && previewSize.height > 0
-                          ? `${previewSize.width} / ${previewSize.height}`
-                          : '3 / 4',
-                      maxWidth:
-                        previewSize.width > 0 && previewSize.height > 0
-                          ? `min(620px, calc((100vh - 300px) * ${(previewSize.width / previewSize.height).toFixed(4)}))`
-                          : '620px',
-                    }}
-                  >
-                    <canvas
-                      ref={previewCanvasRef}
-                      data-testid="enhance-preview"
-                      className="absolute inset-0 h-full w-full"
-                    />
-                    <canvas
-                      ref={overlayCanvasRef}
-                      data-testid="enhance-overlay"
-                      onPointerDown={handleOverlayPointerDown}
-                      onPointerMove={handleOverlayPointerMove}
-                      onPointerUp={handleOverlayPointerUp}
-                      onPointerCancel={handleOverlayPointerUp}
-                      className={cn(
-                        'absolute inset-0 h-full w-full touch-none select-none',
-                        adjustingCorners ? 'pointer-events-none' : 'cursor-crosshair',
-                      )}
-                    />
-                    {adjustingCorners && (
-                      <span className="pointer-events-none absolute left-2 top-2 z-20 rounded-full bg-slate-900/80 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm">
-                        모서리 조정 중 · 원본 이미지
-                      </span>
-                    )}
-                    {uvdocRunning && !adjustingCorners && (
-                      <span
-                        data-testid="uvdoc-running-badge"
-                        className="pointer-events-none absolute left-2 top-2 z-20 inline-flex items-center gap-1.5 rounded-full bg-indigo-600/90 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm"
-                      >
-                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-                        곡면 펴는 중… (브라우저 WASM)
-                      </span>
-                    )}
-                    {adjustingCorners &&
-                      CORNER_KEYS.map((key) => (
-                        <button
-                          key={key}
-                          type="button"
-                          data-testid={`corner-handle-${key}`}
-                          aria-label={`${CORNER_LABEL[key]} 모서리 맞추기`}
-                          onPointerDown={handleCornerPointerDown(key)}
-                          onPointerMove={handleCornerPointerMove}
-                          onPointerUp={handleCornerPointerUp}
-                          onPointerCancel={handleCornerPointerUp}
-                          className="absolute z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 touch-none items-center justify-center rounded-full border-2 border-blue-600 bg-white shadow-md shadow-blue-600/30 active:scale-110"
-                          style={{
-                            left: `${corners[key].x * 100}%`,
-                            top: `${corners[key].y * 100}%`,
-                          }}
-                        >
-                          <span className="h-2 w-2 rounded-full bg-blue-600" aria-hidden />
-                        </button>
-                      ))}
-                  </div>
-                  <div className="mx-auto mt-2 flex max-w-[620px] flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-slate-500">
-                    <span data-testid="enhance-preview-meta">
-                      {previewSize.width}×{previewSize.height}px ·{' '}
-                      {adjustingCorners
-                        ? '원본 이미지 · 모서리 조정'
-                        : `${FILTER_LABEL[filterMode]}${removeShadow ? ' · 그림자 제거' : ''}${uvdocActive ? ' · 곡면 펴기 (UVDoc)' : perspectiveOn ? ' · 원근 보정' : ''}`}
-                    </span>
-                    <span className="inline-flex items-center gap-1 break-keep text-right">
-                      <Info className="h-3 w-3 shrink-0" aria-hidden />
-                      {adjustingCorners
-                        ? '파란 핸들 4개를 문서 모서리에 맞춘 뒤 원근 보정 적용을 누르세요'
-                        : '손가락은 붉은 마스크로 확인하고 브러시로 보정하세요'}
-                    </span>
-                  </div>
-                </div>
+                <ScanPreviewCanvas
+                  detection={detection}
+                  adjustingCorners={adjustingCorners}
+                  uvdocOn={uvdocOn}
+                  uvdocReady={uvdocReady}
+                  uvdocRunning={uvdocRunning}
+                  uvdocElapsedMs={uvdocElapsedMs}
+                  uvdocInferMs={uvdocInferMs}
+                  previewSize={previewSize}
+                  corners={corners}
+                  filterMode={filterMode}
+                  removeShadow={removeShadow}
+                  uvdocActive={uvdocActive}
+                  perspectiveOn={perspectiveOn}
+                  previewCanvasRef={previewCanvasRef}
+                  overlayCanvasRef={overlayCanvasRef}
+                  onOverlayPointerDown={handleOverlayPointerDown}
+                  onOverlayPointerMove={handleOverlayPointerMove}
+                  onOverlayPointerUp={handleOverlayPointerUp}
+                  onCornerPointerDown={handleCornerPointerDown}
+                  onCornerPointerMove={handleCornerPointerMove}
+                  onCornerPointerUp={handleCornerPointerUp}
+                />
 
                 {/* 컨트롤 */}
-                <div className="flex min-w-0 flex-col gap-3">
-                  <section
-                    data-testid="perspective-section"
-                    className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="flex items-center gap-1.5 text-[13px] font-bold text-slate-800">
-                        <ScanLine className="h-4 w-4 text-blue-600" aria-hidden />
-                        원근 보정
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
-                          기울기 펴기
-                        </span>
-                      </h3>
-                      <Switch
-                        checked={perspectiveOn}
-                        onChange={setPerspectiveOn}
-                        testId="toggle-perspective"
-                        label="원근 보정"
-                        disabled={uvdocOn}
-                      />
-                    </div>
-                    <div className="mt-2 flex items-center justify-between gap-2">
-                      <p className="break-keep text-[11.5px] text-slate-500">
-                        자동 감지{' '}
-                        {detection?.detected
-                          ? `신뢰도 ${Math.round((detection.confidence ?? 0) * 100)}%`
-                          : '실패 — 기본 영역'}
-                      </p>
-                      <span className="shrink-0 text-[11px] font-medium text-slate-400">
-                        4점 원근 변환
-                      </span>
-                    </div>
-                    {uvdocOn ? (
-                      <p
-                        data-testid="uvdoc-bypass-notice"
-                        className="mt-2.5 break-keep rounded-lg bg-indigo-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-indigo-700 ring-1 ring-indigo-200"
-                      >
-                        UVDoc 사용 중 — 자동 크롭·원근 포함. 4점 원근 보정과 모서리 다시 맞추기는 자동으로
-                        건너뜁니다.
-                      </p>
-                    ) : adjustingCorners ? (
-                      <div className="mt-2.5 space-y-2">
-                        <p className="break-keep rounded-lg bg-blue-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-blue-700 ring-1 ring-blue-200">
-                          원본 이미지 위의 파란 핸들 4개를 문서 모서리에 맞춘 뒤 적용하세요. 취소하면
-                          변경한 모서리가 되돌아갑니다.
-                        </p>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Button
-                            size="sm"
-                            data-testid="corner-apply"
-                            onClick={handleApplyCorners}
-                            icon={<Check className="h-3.5 w-3.5" aria-hidden />}
-                          >
-                            원근 보정 적용
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            data-testid="corner-cancel"
-                            onClick={handleCancelCorners}
-                          >
-                            취소
-                          </Button>
-                          <button
-                            type="button"
-                            data-testid="corner-reset"
-                            onClick={handleResetCorners}
-                            className="ml-auto text-[11px] font-semibold text-blue-600 hover:underline"
-                          >
-                            모서리 초기화
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                        <Button
-                          variant="soft"
-                          size="sm"
-                          data-testid="corner-adjust-open"
-                          onClick={handleOpenCornerAdjust}
-                          icon={<Crop className="h-3.5 w-3.5" aria-hidden />}
-                        >
-                          모서리 다시 맞추기
-                        </Button>
-                        <p className="min-w-0 flex-1 basis-40 break-keep text-[11px] leading-snug text-slate-500">
-                          자동 감지가 어긋났다면 원본 위에서 모서리를 직접 조정합니다.
-                        </p>
-                      </div>
-                    )}
-                    {!uvdocOn && !adjustingCorners && detection && !detection.detected && (
-                      <p
-                        data-testid="detect-hint"
-                        className="mt-1.5 break-keep rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-amber-700 ring-1 ring-amber-200"
-                      >
-                        문서 모서리를 자동으로 찾지 못했습니다. 모서리 다시 맞추기를 눌러 파란 핸들
-                        4개를 문서 영역에 맞춰 주세요.
-                      </p>
-                    )}
-                  </section>
-
-                  <section
-                    data-testid="uvdoc-section"
-                    className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="flex flex-wrap items-center gap-1.5 text-[13px] font-bold text-slate-800">
-                        <BookOpen className="h-4 w-4 text-indigo-600" aria-hidden />
-                        곡면 펴기
-                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 ring-1 ring-indigo-200">
-                          UVDoc · 30MB
-                        </span>
-                      </h3>
-                      <Switch
-                        checked={uvdocOn}
-                        onChange={handleToggleUvdoc}
-                        testId="toggle-uvdoc"
-                        label="곡면 펴기 (UVDoc)"
-                      />
-                    </div>
-                    <p className="mt-2 break-keep text-[11.5px] leading-relaxed text-slate-500">
-                      책처럼 휘어진 글줄과 페이지 영역을 한 번에 폅니다. 첫 1회만 외부 CDN에서 31.7MB
-                      모델을 받아 브라우저에 저장합니다.
-                    </p>
-
-                    {uvdocPreparing && uvdocProgress && (
-                      <div className="mt-2.5 space-y-1.5">
-                        <ModelProgressBar
-                          percent={uvdocProgress.percent}
-                          loadedBytes={uvdocProgress.loadedBytes}
-                          totalBytes={uvdocProgress.totalBytes || UVDOC_MODEL_SIZE_BYTES}
-                          phase={uvdocProgress.phase}
-                          onCancel={() => handleToggleUvdoc(false)}
-                        />
-                        <p className="break-keep text-[11px] leading-snug text-slate-500">
-                          모델 준비가 끝나면{' '}
-                          <strong className="font-semibold text-slate-600">
-                            UVDoc → 손가락 지우기 → 그림자 제거·스캔 필터
-                          </strong>{' '}
-                          순서로 자동 적용됩니다. 취소하면 기존 보정 상태가 그대로 유지됩니다.
-                        </p>
-                      </div>
-                    )}
-
-                    {uvdocError && (
-                      <div
-                        data-testid="uvdoc-error"
-                        role="alert"
-                        className="mt-2.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-[11.5px] leading-relaxed text-red-700"
-                      >
-                        <p className="flex items-start gap-1.5 break-keep font-medium">
-                          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                          <span>{uvdocError}</span>
-                        </p>
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <Button
-                            variant="soft"
-                            size="sm"
-                            data-testid="uvdoc-retry"
-                            onClick={() => handleToggleUvdoc(true)}
-                            icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
-                          >
-                            다시 시도
-                          </Button>
-                          <span className="break-keep text-[11px] text-red-600/80">
-                            토글을 끄면 기존 보정 설정으로 그대로 돌아갑니다.
-                          </span>
-                        </div>
-                      </div>
-                    )}
-
-                    {uvdocActive ? (
-                      <p
-                        data-testid="uvdoc-status"
-                        className="mt-2.5 break-keep rounded-lg bg-indigo-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-indigo-700 ring-1 ring-indigo-200"
-                      >
-                        {uvdocRunning
-                          ? '곡면 펴는 중… (브라우저 WASM 추론 · 자동 크롭·원근 포함)'
-                          : uvdocInferMs !== null
-                            ? `곡면 펴기 적용 완료 · WASM 추론 ${uvdocInferMs}ms · 전체 ${uvdocElapsedMs}ms (자동 크롭·원근 포함)`
-                            : 'UVDoc 사용 중 — 자동 크롭·원근 포함'}
-                      </p>
-                    ) : (
-                      !uvdocPreparing &&
-                      !uvdocError &&
-                      uvdocReady && (
-                        <p data-testid="uvdoc-status" className="mt-2 text-[11px] text-slate-500">
-                          모델 준비 완료 · 다시 켜면 즉시 적용됩니다.
-                        </p>
-                      )
-                    )}
-                  </section>
-
-                  <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="flex items-center gap-1.5 text-[13px] font-bold text-slate-800">
-                        <SlidersHorizontal className="h-4 w-4 text-blue-600" aria-hidden />
-                        그림자 제거 · 스캔 필터
-                      </h3>
-                      <Switch
-                        checked={removeShadow}
-                        onChange={setRemoveShadow}
-                        testId="toggle-shadow"
-                        label="그림자 제거"
-                      />
-                    </div>
-                    <div
-                      className="mt-2.5 grid grid-cols-4 gap-1.5"
-                      role="group"
-                      aria-label="스캔 필터"
-                    >
-                      {FILTER_OPTIONS.map((option) => (
-                        <button
-                          key={option.mode}
-                          type="button"
-                          data-testid={`filter-${option.mode}`}
-                          aria-pressed={filterMode === option.mode}
-                          onClick={() => setFilterMode(option.mode)}
-                          className={cn(
-                            'h-8 rounded-lg border text-[12px] font-semibold transition-colors',
-                            filterMode === option.mode
-                              ? 'border-blue-500 bg-blue-50 text-blue-700'
-                              : 'border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:text-blue-700',
-                          )}
-                        >
-                          {option.label}
-                        </button>
-                      ))}
-                    </div>
-                    <p className="mt-2 break-keep text-[11.5px] leading-relaxed text-slate-500">
-                      배경 나눗셈으로 어두운 그림자와 조명 차이를 펴고, 컬러 모드에서는 도장 · 빨간
-                      글씨의 색 비율을 유지합니다.
-                    </p>
-                  </section>
-
-                  <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
-                    <h3 className="flex flex-wrap items-center gap-1.5 text-[13px] font-bold text-slate-800">
-                      <Hand className="h-4 w-4 text-rose-500" aria-hidden />
-                      손가락 지우기
-                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
-                        0KB 자동 감지
-                      </span>
-                    </h3>
-                    <Button
-                      variant="soft"
-                      size="sm"
-                      block
-                      className="mt-2.5"
-                      data-testid="finger-auto-detect"
-                      onClick={handleAutoDetectFinger}
-                      icon={<Wand2 className="h-3.5 w-3.5" aria-hidden />}
-                    >
-                      손가락 자동 감지 (0KB)
-                    </Button>
-                    <div className="mt-2.5 flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        data-testid="brush-add"
-                        aria-pressed={brushMode === 'add'}
-                        onClick={() => setBrushMode('add')}
-                        className={cn(
-                          'inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border text-[12px] font-semibold transition-colors',
-                          brushMode === 'add'
-                            ? 'border-rose-300 bg-rose-50 text-rose-700'
-                            : 'border-slate-200 bg-white text-slate-600 hover:border-rose-200',
-                        )}
-                      >
-                        <Brush className="h-3.5 w-3.5" aria-hidden />
-                        브러시 추가
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="brush-erase"
-                        aria-pressed={brushMode === 'erase'}
-                        onClick={() => setBrushMode('erase')}
-                        className={cn(
-                          'inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border text-[12px] font-semibold transition-colors',
-                          brushMode === 'erase'
-                            ? 'border-slate-400 bg-slate-100 text-slate-800'
-                            : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300',
-                        )}
-                      >
-                        <Eraser className="h-3.5 w-3.5" aria-hidden />
-                        지우개
-                      </button>
-                    </div>
-                    <label className="mt-2.5 flex items-center gap-2 text-[11.5px] font-semibold text-slate-600">
-                      <span className="w-[68px] shrink-0 whitespace-nowrap">브러시 크기</span>
-                      <input
-                        type="range"
-                        min={10}
-                        max={80}
-                        step={2}
-                        value={brushSize}
-                        data-testid="brush-size"
-                        onChange={(event) => setBrushSize(Number(event.target.value))}
-                        className="h-1.5 min-w-0 flex-1 accent-rose-500"
-                      />
-                      <span className="w-8 shrink-0 text-right tabular-nums text-slate-500">
-                        {brushSize}px
-                      </span>
-                    </label>
-                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-2.5 py-2 ring-1 ring-slate-200">
-                      <span
-                        data-testid="finger-mask-count"
-                        className="text-[11.5px] font-semibold text-slate-600"
-                      >
-                        {maskPixelCount > 0
-                          ? `선택된 영역 ${maskPixelCount.toLocaleString()} px`
-                          : '선택된 영역 없음'}
-                      </span>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        data-testid="finger-apply"
-                        disabled={!hasMask || maskPixelCount === 0}
-                        onClick={handleApplyInpaint}
-                        icon={<Eraser className="h-3.5 w-3.5" aria-hidden />}
-                      >
-                        선택 영역 지우기
-                      </Button>
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        data-testid="enhance-reset"
-                        onClick={handleResetOriginal}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11.5px] font-semibold text-slate-600 transition-colors hover:border-slate-300 hover:text-slate-800"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" aria-hidden />
-                        원본 되돌리기
-                      </button>
-                      <p className="break-keep text-[10.5px] leading-snug text-slate-400">
-                        손가락 아래 완전히 가려진 글자는 복원되지 않습니다
-                      </p>
-                    </div>
-                  </section>
-                </div>
+                <ScanControlPanel
+                  perspectiveOn={perspectiveOn}
+                  onPerspectiveChange={setPerspectiveOn}
+                  detection={detection}
+                  uvdocOn={uvdocOn}
+                  uvdocReady={uvdocReady}
+                  uvdocPreparing={uvdocPreparing}
+                  uvdocProgress={uvdocProgress}
+                  uvdocRunning={uvdocRunning}
+                  uvdocElapsedMs={uvdocElapsedMs}
+                  uvdocError={uvdocError}
+                  onToggleUvdoc={handleToggleUvdoc}
+                  adjustingCorners={adjustingCorners}
+                  onOpenCornerAdjust={handleOpenCornerAdjust}
+                  onApplyCorners={handleApplyCorners}
+                  onCancelCorners={handleCancelCorners}
+                  onResetCorners={handleResetCorners}
+                  removeShadow={removeShadow}
+                  onRemoveShadowChange={setRemoveShadow}
+                  filterMode={filterMode}
+                  onFilterModeChange={setFilterMode}
+                  brushMode={brushMode}
+                  onBrushModeChange={setBrushMode}
+                  brushSize={brushSize}
+                  onBrushSizeChange={setBrushSize}
+                  maskPixelCount={maskPixelCount}
+                  hasMask={hasMask}
+                  onAutoDetectFinger={handleAutoDetectFinger}
+                  onApplyInpaint={handleApplyInpaint}
+                  onResetOriginal={handleResetOriginal}
+                />
               </div>
             </div>
 

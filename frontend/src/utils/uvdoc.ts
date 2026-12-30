@@ -1,13 +1,16 @@
 /**
- * UVDoc 온디바이스 곡면 펴기 유틸 (onnxruntime-web WASM · CDN 지연 로딩).
+ * UVDoc 온디바이스 곡면 펴기 유틸 (onnxruntime-web WebGPU 우선 · WASM 자동 폴백 · CDN 지연 로딩).
  *
  * - 모델(`kittypdf/UVDoc-ONNX` · `uvdoc-grid-v1.onnx`, Apache-2.0, 31,682,817 B)은 앱 정적 번들 · 서버에
  *   포함하지 않고 Hugging Face CDN(커밋 고정 URL)에서만 내려받는다.
  * - `modelLoader.fetchModelWithProgress` 로 Cache API 영구 캐시 + `ReadableStream` 진행률 +
  *   SHA-256 무결성 검증 + `AbortSignal` 취소를 그대로 사용한다.
- * - `onnxruntime-web` WASM 런타임은 동적 import 로 지연 로딩하고, `.wasm` 파일은 jsDelivr 버전 고정
- *   CDN 경로(`ort.env.wasm.wasmPaths`)에서 받아 정적 빌드에 거대 `.wasm` 을 끼워 넣지 않는다.
- *   (COOP/COEP 없는 배포에서도 동작하도록 단일 스레드 `numThreads = 1`)
+ * - 백엔드는 WebGPU 우선(`onnxruntime-web/webgpu` 동적 import · `executionProviders: ['webgpu', 'wasm']`).
+ *   WebGPU 미지원 환경이거나 세션 생성 · 추론에서 연산자 미지원/초기화 오류가 나면 즉시
+ *   `onnxruntime-web/wasm` 단일 스레드(`executionProviders: ['wasm']`)로 자동 폴백하고,
+ *   실제 사용된 백엔드를 `activeProvider`(`'webgpu' | 'wasm'`)에 기록한다.
+ * - `.wasm` 파일은 jsDelivr 버전 고정 CDN 경로(`ort.env.wasm.wasmPaths`)에서 받아 정적 빌드에
+ *   거대 `.wasm` 을 끼워 넣지 않는다. (COOP/COEP 없는 배포에서도 동작하도록 단일 스레드 `numThreads = 1`)
  *
  * 검증된 입출력 규격 (HuggingFace UVDocImageProcessor 기준, Python onnxruntime 실측과 동일):
  *   - 입력: `[1, 3, 712, 488]` float32 NCHW, **BGR `0..1`**, `align_corners=true` bilinear 리사이즈
@@ -47,50 +50,129 @@ export interface UvdocDewarpResult {
   canvas: HTMLCanvasElement;
   width: number;
   height: number;
-  /** 전처리 + WASM 추론 + 그리드 업샘플/리샘플 전체 소요 시간(ms) */
+  /** 전처리 + 추론 + 그리드 업샘플/리샘플 전체 소요 시간(ms) */
   elapsedMs: number;
-  /** WASM 추론만의 소요 시간(ms) */
+  /** 추론만의 소요 시간(ms) */
   inferenceMs: number;
   /** 입력 전처리([1,3,712,488] BGR) 소요 시간(ms) */
   preprocessMs: number;
   /** 그리드 업샘플 + 원본 리샘플 소요 시간(ms) */
   resampleMs: number;
+  /** 이 추론에 실제 사용된 백엔드 (`'webgpu'` 또는 WASM 자동 폴백 `'wasm'`) */
+  provider: UvdocProvider;
 }
 
-type OrtModule = typeof import('onnxruntime-web/wasm');
+/** 실제 추론에 사용된 실행 백엔드 */
+export type UvdocProvider = 'webgpu' | 'wasm';
 
-let ortModulePromise: Promise<OrtModule> | null = null;
+type OrtModule = typeof import('onnxruntime-web/wasm');
+type WebgpuOrtModule = typeof import('onnxruntime-web/webgpu');
+
+let wasmOrtPromise: Promise<OrtModule> | null = null;
+let webgpuOrtPromise: Promise<WebgpuOrtModule> | null = null;
 let cachedSession: InferenceSession | null = null;
 let inflightSession: Promise<InferenceSession> | null = null;
+/** 세션 재생성(WebGPU → WASM 폴백)에 필요한 모델 바이트 (메모리 전용) */
+let cachedModelBytes: Uint8Array | null = null;
+/** 현재 캐시된 세션의 실제 백엔드 */
+let activeProvider: UvdocProvider | null = null;
+/** 한 번 WebGPU 가 실패한 뒤에는 다음 세션부터 WASM 으로 바로 시작한다. */
+let webgpuFailed = false;
+let webgpuSupportPromise: Promise<boolean> | null = null;
+const providerListeners = new Set<(provider: UvdocProvider) => void>();
 
 function createAbortError(): Error {
   if (typeof DOMException !== 'undefined') {
-    return new DOMException('곡면 펴기 모델 준비가 취소되었습니다.', 'AbortError');
+    return new DOMException('곡면 펴기 준비가 취소되었습니다.', 'AbortError');
   }
-  const error = new Error('곡면 펴기 모델 준비가 취소되었습니다.');
+  const error = new Error('곡면 펴기 준비가 취소되었습니다.');
   error.name = 'AbortError';
   return error;
 }
 
+function configureOrt(ort: OrtModule | WebgpuOrtModule): void {
+  ort.env.wasm.wasmPaths = UVDOC_ORT_WASM_PATH;
+  // COOP/COEP 없이도 동작하는 단일 스레드 (threaded WASM 은 crossOriginIsolated 필요)
+  ort.env.wasm.numThreads = 1;
+  ort.env.wasm.proxy = false;
+  ort.env.logLevel = 'error';
+}
+
 /** `onnxruntime-web/wasm` 을 동적 import 로 지연 로딩하고 CDN WASM 경로를 고정한다. */
-async function loadOrt(): Promise<OrtModule> {
-  if (!ortModulePromise) {
-    ortModulePromise = import('onnxruntime-web/wasm')
+async function loadWasmOrt(): Promise<OrtModule> {
+  if (!wasmOrtPromise) {
+    wasmOrtPromise = import('onnxruntime-web/wasm')
       .then((mod) => {
         const ort = ((mod as { default?: OrtModule }).default ?? mod) as OrtModule;
-        ort.env.wasm.wasmPaths = UVDOC_ORT_WASM_PATH;
-        // COOP/COEP 없이도 동작하는 단일 스레드 (threaded WASM 은 crossOriginIsolated 필요)
-        ort.env.wasm.numThreads = 1;
-        ort.env.wasm.proxy = false;
-        ort.env.logLevel = 'error';
+        configureOrt(ort);
         return ort;
       })
       .catch((error: unknown) => {
-        ortModulePromise = null;
+        wasmOrtPromise = null;
         throw error;
       });
   }
-  return ortModulePromise;
+  return wasmOrtPromise;
+}
+
+/** `onnxruntime-web/webgpu` 를 동적 import 로 지연 로딩한다 (WebGPU 미지원이면 호출되지 않는다). */
+async function loadWebgpuOrt(): Promise<WebgpuOrtModule> {
+  if (!webgpuOrtPromise) {
+    webgpuOrtPromise = import('onnxruntime-web/webgpu')
+      .then((mod) => {
+        const ort = ((mod as { default?: WebgpuOrtModule }).default ?? mod) as WebgpuOrtModule;
+        configureOrt(ort);
+        return ort;
+      })
+      .catch((error: unknown) => {
+        webgpuOrtPromise = null;
+        throw error;
+      });
+  }
+  return webgpuOrtPromise;
+}
+
+function setActiveProvider(provider: UvdocProvider): void {
+  activeProvider = provider;
+  for (const listener of providerListeners) {
+    try {
+      listener(provider);
+    } catch {
+      // 구독자 오류가 추론을 막지 않게 한다.
+    }
+  }
+}
+
+/** 실제 사용된(또는 사용 중인) 실행 백엔드를 돌려준다. 아직 세션 전이면 null */
+export function getActiveUvdocProvider(): UvdocProvider | null {
+  return activeProvider;
+}
+
+/** 백엔드 변경(예: WebGPU → WASM 자동 폴백) 구독 */
+export function subscribeUvdocProvider(listener: (provider: UvdocProvider) => void): () => void {
+  providerListeners.add(listener);
+  return () => providerListeners.delete(listener);
+}
+
+/** 브라우저가 WebGPU 어댑터를 제공하는지 확인한다(실패 시 Wasm). */
+async function detectWebGpuSupport(): Promise<boolean> {
+  if (webgpuSupportPromise) return webgpuSupportPromise;
+  webgpuSupportPromise = (async () => {
+    try {
+      if (typeof navigator === 'undefined') return false;
+      const gpu = (
+        navigator as Navigator & {
+          gpu?: { requestAdapter?: () => Promise<unknown> };
+        }
+      ).gpu;
+      if (!gpu || typeof gpu.requestAdapter !== 'function') return false;
+      const adapter = await gpu.requestAdapter();
+      return Boolean(adapter);
+    } catch {
+      return false;
+    }
+  })();
+  return webgpuSupportPromise;
 }
 
 /** 모델 세션이 이미 메모리에 준비되어 있는지 */
@@ -103,7 +185,8 @@ export function isUvdocSessionReady(): boolean {
  *
  * 1) Hugging Face CDN(커밋 고정 URL)에서 `fetchModelWithProgress` 로 다운로드
  *    (Cache API 영구 캐시 · 스트리밍 진행률 · SHA-256 검증 · AbortSignal 취소)
- * 2) `onnxruntime-web` WASM 세션 생성 (`executionProviders: ['wasm']`)
+ * 2) WebGPU 지원 환경이면 `onnxruntime-web/webgpu` 로 세션 생성(`executionProviders: ['webgpu', 'wasm']`).
+ *    세션 생성이 실패하면 즉시 `onnxruntime-web/wasm` 단일 스레드(`['wasm']`)로 자동 폴백한다.
  */
 export async function loadUvdocSession(
   options: LoadUvdocSessionOptions = {},
@@ -131,17 +214,47 @@ export async function loadUvdocSession(
     });
     if (signal?.aborted) throw createAbortError();
 
-    const ort = await loadOrt();
-    if (signal?.aborted) throw createAbortError();
+    const bytes = new Uint8Array(buffer);
+    cachedModelBytes = bytes;
 
-    const session = await ort.InferenceSession.create(new Uint8Array(buffer), {
-      executionProviders: ['wasm'],
-      // 모델 그래프 최적화 경고(미사용 initializer 제거 등)를 콘솔에 내보내지 않는다 (ERROR 이상만)
-      logSeverityLevel: 3,
-    });
+    let session: InferenceSession | null = null;
+    let provider: UvdocProvider = 'wasm';
+
+    const tryWebgpu = !webgpuFailed && (await detectWebGpuSupport());
+    if (tryWebgpu) {
+      if (signal?.aborted) throw createAbortError();
+      try {
+        const webgpuOrt = await loadWebgpuOrt();
+        if (signal?.aborted) throw createAbortError();
+        session = await webgpuOrt.InferenceSession.create(bytes, {
+          executionProviders: ['webgpu', 'wasm'],
+          // 모델 그래프 최적화 경고(미사용 initializer 제거 등)를 콘솔에 내보내지 않는다 (ERROR 이상만)
+          logSeverityLevel: 3,
+        }) as unknown as InferenceSession;
+        provider = 'webgpu';
+      } catch (error) {
+        if (signal?.aborted) throw createAbortError();
+        // WebGPU 초기화 · 연산자 미지원 오류 → 즉시 WASM 단일 스레드로 자동 폴백
+        webgpuFailed = true;
+        session = null;
+        console.warn('[uvdoc] WebGPU 세션 준비 실패 → WASM으로 자동 폴백합니다.', error);
+      }
+    }
+
+    if (!session) {
+      if (signal?.aborted) throw createAbortError();
+      const wasmOrt = await loadWasmOrt();
+      if (signal?.aborted) throw createAbortError();
+      session = await wasmOrt.InferenceSession.create(bytes, {
+        executionProviders: ['wasm'],
+        logSeverityLevel: 3,
+      });
+      provider = 'wasm';
+    }
     if (signal?.aborted) throw createAbortError();
 
     cachedSession = session;
+    setActiveProvider(provider);
     return session;
   })();
 
@@ -151,6 +264,33 @@ export async function loadUvdocSession(
   } finally {
     if (inflightSession === pending) inflightSession = null;
   }
+}
+
+/** WebGPU 세션이 추론에 실패했을 때 모델 바이트로 WASM 단일 스레드 세션을 다시 만든다. */
+async function rebuildWasmSession(): Promise<InferenceSession> {
+  if (!cachedModelBytes) {
+    throw new Error('곡면 펴기 준비 정보를 메모리에서 찾지 못했습니다.');
+  }
+  const wasmOrt = await loadWasmOrt();
+  const session = await wasmOrt.InferenceSession.create(cachedModelBytes, {
+    executionProviders: ['wasm'],
+    logSeverityLevel: 3,
+  });
+  cachedSession = session;
+  setActiveProvider('wasm');
+  return session;
+}
+
+/** 현재 provider 에 맞는 ORT 모듈로 입력 텐서를 만들어 추론한다. */
+async function runUvdocInference(
+  session: InferenceSession,
+  input: Float32Array,
+  provider: UvdocProvider,
+): Promise<Record<string, import('onnxruntime-web/wasm').OnnxValue>> {
+  const ort = provider === 'webgpu' ? await loadWebgpuOrt() : await loadWasmOrt();
+  const inputName = session.inputNames?.[0] ?? 'image';
+  const inputTensor = new ort.Tensor('float32', input, [1, 3, INPUT_HEIGHT, INPUT_WIDTH]);
+  return session.run({ [inputName]: inputTensor });
 }
 
 /**
@@ -233,23 +373,36 @@ export async function dewarpWithUvdoc(
   const input = preprocessToBgrInput(sourceCanvas);
   const preprocessMs = performance.now() - preprocessStart;
 
-  const ort = await loadOrt();
-  const inputName = session.inputNames?.[0] ?? 'image';
-  const inputTensor = new ort.Tensor('float32', input, [1, 3, INPUT_HEIGHT, INPUT_WIDTH]);
+  let activeSession: InferenceSession = session;
+  let provider: UvdocProvider = activeProvider ?? 'wasm';
+  let outputs: Record<string, import('onnxruntime-web/wasm').OnnxValue>;
 
   const inferenceStart = performance.now();
-  const outputs = await session.run({ [inputName]: inputTensor });
+  try {
+    outputs = await runUvdocInference(activeSession, input, provider);
+  } catch (error) {
+    if (provider === 'webgpu') {
+      // WebGPU 추론 중 연산자 미지원 · 초기화 오류 → 즉시 WASM 으로 자동 폴백 후 재시도
+      webgpuFailed = true;
+      console.warn('[uvdoc] WebGPU 추론 실패 → WASM으로 자동 폴백해 다시 실행합니다.', error);
+      activeSession = await rebuildWasmSession();
+      provider = 'wasm';
+      outputs = await runUvdocInference(activeSession, input, provider);
+    } else {
+      throw error;
+    }
+  }
   const inferenceMs = performance.now() - inferenceStart;
 
-  const outputName = session.outputNames?.[0] ?? Object.keys(outputs)[0];
+  const outputName = activeSession.outputNames?.[0] ?? Object.keys(outputs)[0];
   const gridTensor = outputs[outputName];
-  if (!gridTensor) throw new Error('곡면 펴기 모델 출력을 읽지 못했습니다.');
+  if (!gridTensor) throw new Error('곡면 펴기 결과를 읽지 못했습니다.');
   const dims = Array.from(gridTensor.dims ?? []);
   const grid = gridTensor.data as Float32Array;
   const gh = dims.length >= 4 ? Number(dims[2]) : 0;
   const gw = dims.length >= 4 ? Number(dims[3]) : 0;
   if (gh < 2 || gw < 2 || !(grid instanceof Float32Array) || grid.length < 2 * gh * gw) {
-    throw new Error('곡면 펴기 모델 출력 형태가 올바르지 않습니다.');
+    throw new Error('곡면 펴기 결과를 해석하지 못했습니다.');
   }
 
   // 1) 그리드가 매핑하는 페이지 bbox (원본 픽셀 좌표)
@@ -396,5 +549,6 @@ export async function dewarpWithUvdoc(
     inferenceMs,
     preprocessMs,
     resampleMs,
+    provider,
   };
 }

@@ -1,0 +1,271 @@
+import { Check, FileText } from 'lucide-react';
+import TextRecognitionSpinner from '../TextRecognitionSpinner';
+import { cn } from '../../../utils/cn';
+import type { OcrErrorInfo } from '../../../utils/ocrError';
+import type { TaskStatus } from '../../../utils/taskQueue';
+import type { WorkflowFile } from '../../../store/usePdfWorkflowStore';
+
+const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
+  queued: '대기 중',
+  running: '인식 중',
+  success: '인식 완료',
+  error: '실패',
+};
+
+export type OcrFilter = 'all' | TaskStatus;
+
+const FILTERS: Array<{ key: OcrFilter; label: string; activeClass: string }> = [
+  { key: 'all', label: '전체', activeClass: 'border-blue-600 bg-blue-600 text-white' },
+  { key: 'running', label: '진행 중', activeClass: 'border-emerald-600 bg-emerald-600 text-white' },
+  { key: 'queued', label: '대기', activeClass: 'border-slate-500 bg-slate-500 text-white' },
+  { key: 'success', label: '완료', activeClass: 'border-emerald-600 bg-emerald-600 text-white' },
+  { key: 'error', label: '실패', activeClass: 'border-red-600 bg-red-600 text-white' },
+];
+
+const FILTER_LABEL: Record<OcrFilter, string> = {
+  all: '전체',
+  running: '진행 중',
+  queued: '대기',
+  success: '완료',
+  error: '실패',
+};
+
+/** 타일 커버에 짧게 보여 주는 오류 문구 (예: `429 · 요청 한도 초과`, `네트워크 오류`) */
+export function shortErrorText(info: OcrErrorInfo): string {
+  return info.httpStatus !== undefined ? `${info.httpStatus} · ${info.label}` : info.label;
+}
+
+/** 타일 커버 title 속성에 넣는 원문 진단 (PC에서 마우스를 올렸을 때만 보인다) */
+export function errorTitle(info: OcrErrorInfo): string {
+  return `${shortErrorText(info)}\n${info.message}\n해결: ${info.hint}`;
+}
+
+export interface OcrTaskView {
+  fileId: string;
+  fileName: string;
+  /** 1-based 표시 순서 */
+  order: number;
+  status: TaskStatus;
+  /** 실행 회차 (최초 1) */
+  attempt: number;
+  error?: OcrErrorInfo;
+}
+
+export interface OcrFilterBarProps {
+  filter: OcrFilter;
+  filterCounts: Record<OcrFilter, number>;
+  onFilterChange: (filter: OcrFilter) => void;
+}
+
+/** 상태 필터 칩 — 1,000장 중 실패·진행 중 항목만 바로 추려 본다 */
+export function OcrFilterBar({ filter, filterCounts, onFilterChange }: OcrFilterBarProps) {
+  return (
+    <div
+      data-testid="ocr-filter-bar"
+      className="no-scrollbar -mx-0.5 flex items-center gap-1 overflow-x-auto px-0.5"
+    >
+      {FILTERS.map((item) => {
+        const selectedFilter = filter === item.key;
+        return (
+          <button
+            key={item.key}
+            type="button"
+            data-testid={`ocr-filter-${item.key}`}
+            data-count={filterCounts[item.key]}
+            data-active={selectedFilter ? 'true' : 'false'}
+            aria-pressed={selectedFilter}
+            onClick={() => onFilterChange(item.key)}
+            className={cn(
+              'inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-bold transition-colors',
+              selectedFilter
+                ? item.activeClass
+                : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50',
+            )}
+          >
+            {item.label}
+            <span
+              className={cn('tabular-nums', selectedFilter ? 'text-white/85' : 'text-slate-400')}
+            >
+              {filterCounts[item.key]}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export interface OcrTaskGridProps {
+  visibleTasks: OcrTaskView[];
+  filter: OcrFilter;
+  fileById: Map<string, WorkflowFile>;
+  onErrorTileClick: (fileId: string) => void;
+  onShowAll: () => void;
+}
+
+/** 라이브 바둑판 그리드 (상태 필터 적용) + 필터 결과 없음 안내 */
+export default function OcrTaskGrid({
+  visibleTasks,
+  filter,
+  fileById,
+  onErrorTileClick,
+  onShowAll,
+}: OcrTaskGridProps) {
+  return (
+    <>
+      {/* 라이브 바둑판 그리드 (상태 필터 적용) */}
+      <ul
+        data-testid="ocr-live-grid"
+        data-filter={filter}
+        className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-2.5 md:mt-4 md:grid-cols-4 md:gap-3"
+      >
+        {visibleTasks.map((task) => {
+          const file = fileById.get(task.fileId);
+          const isError = task.status === 'error';
+          return (
+            <li
+              key={task.fileId}
+              className="tile-cv"
+              data-testid="ocr-live-tile"
+              data-status={task.status}
+              data-file-id={task.fileId}
+              data-order={task.order}
+            >
+              <button
+                type="button"
+                disabled={!isError}
+                aria-label={
+                  isError && task.error
+                    ? `${task.order}번 ${task.fileName} — ${shortErrorText(task.error)}. 눌러서 다시 시도할 항목 선택`
+                    : `${task.order}번 ${task.fileName} — ${TASK_STATUS_LABEL[task.status]}`
+                }
+                onClick={() => {
+                  if (!isError) return;
+                  onErrorTileClick(task.fileId);
+                }}
+                className={cn(
+                  'group relative block w-full overflow-hidden rounded-xl border-2 bg-white text-left shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+                  isError ? 'cursor-pointer' : 'cursor-default',
+                  task.status === 'error'
+                    ? 'border-red-300'
+                    : task.status === 'running'
+                      ? 'border-emerald-300'
+                      : task.status === 'success'
+                        ? 'border-emerald-200'
+                        : 'border-slate-200',
+                )}
+              >
+                <div className="relative aspect-[16/10] overflow-hidden bg-slate-100 sm:aspect-[4/3]">
+                  {file?.previewUrl ? (
+                    <img
+                      src={file.previewUrl}
+                      alt={task.fileName}
+                      loading="lazy"
+                      decoding="async"
+                      draggable={false}
+                      className="absolute inset-0 h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span className="absolute inset-0 flex items-center justify-center">
+                      <FileText className="h-7 w-7 text-slate-400" aria-hidden />
+                    </span>
+                  )}
+
+                  {/* 대기 중: 연한 반투명 커버 + 무채색 T 원형 */}
+                  {task.status === 'queued' && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-slate-200/75 backdrop-blur-[1px]">
+                      <TextRecognitionSpinner status="queued" size="md" />
+                      <span className="rounded-full bg-white/90 px-2 py-0.5 text-[10.5px] font-semibold text-slate-600 shadow-sm">
+                        대기 중
+                      </span>
+                    </div>
+                  )}
+
+                  {/* 진행 중: 반투명 커버 + 녹색 회전 T 스피너 */}
+                  {task.status === 'running' && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-slate-900/45 backdrop-blur-[1px]">
+                      <TextRecognitionSpinner status="running" size="md" />
+                      <span className="rounded-full bg-emerald-500 px-2 py-0.5 text-[10.5px] font-semibold text-white shadow-sm">
+                        인식 중…
+                      </span>
+                    </div>
+                  )}
+
+                  {/* 실패: 붉은 틴트 커버 + 빨간 T 원형 + 짧은 오류 라벨(HTTP 상태 포함) 배지 */}
+                  {task.status === 'error' && task.error && (
+                    <div
+                      data-testid="ocr-error-cover"
+                      title={errorTitle(task.error)}
+                      className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-red-500/25 px-2 backdrop-blur-[1px]"
+                    >
+                      <TextRecognitionSpinner status="error" size="md" />
+                      <span
+                        data-testid="ocr-error-label"
+                        className="max-w-full truncate rounded-full bg-red-600 px-2 py-0.5 text-[10.5px] font-bold text-white shadow-sm"
+                      >
+                        {shortErrorText(task.error)}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* 순서 배지 */}
+                  <span
+                    className={cn(
+                      'absolute left-1.5 top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white shadow ring-2 ring-white',
+                      task.status === 'error' ? 'bg-red-600' : 'bg-blue-600/95',
+                    )}
+                  >
+                    {task.order}
+                  </span>
+
+                  {/* 성공: 커버 벗겨짐 + 우상단 작은 녹색 체크 배지 */}
+                  {task.status === 'success' && (
+                    <span
+                      data-testid="ocr-success-badge"
+                      className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-white shadow ring-2 ring-white"
+                    >
+                      <Check className="h-3 w-3" strokeWidth={3.5} aria-hidden />
+                    </span>
+                  )}
+
+                  {/* 재시도 회차 (2회 이상 시도한 경우) */}
+                  {task.attempt > 1 && task.status !== 'queued' && (
+                    <span className="absolute bottom-1.5 right-1.5 rounded bg-slate-900/75 px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
+                      {task.attempt}회차
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 px-1.5 py-1">
+                  <span className="shrink-0 text-[10px] font-bold text-slate-400">{task.order}</span>
+                  <span
+                    className="min-w-0 truncate text-[10.5px] font-medium text-slate-600"
+                    title={task.fileName}
+                  >
+                    {task.fileName}
+                  </span>
+                </div>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+
+      {/* 상태 필터 결과 없음 */}
+      {visibleTasks.length === 0 && (
+        <div
+          data-testid="ocr-filter-empty"
+          className="mt-3 rounded-xl border border-dashed border-slate-200 bg-white/70 px-4 py-8 text-center text-[13px] text-slate-500"
+        >
+          ‘{FILTER_LABEL[filter]}’ 상태인 항목이 없습니다.{' '}
+          <button
+            type="button"
+            onClick={onShowAll}
+            className="font-semibold text-blue-600 underline underline-offset-2"
+          >
+            전체 보기
+          </button>
+        </div>
+      )}
+    </>
+  );
+}

@@ -346,7 +346,8 @@ export default function ScanCameraModal({
               </span>
             </h2>
             <p className="mt-0.5 break-keep text-[11.5px] text-slate-400">
-              문서 네 모서리를 자동으로 찾아 촬영 범위를 표시합니다.
+              문서 네 모서리를 자동으로 찾아 촬영 범위를 표시합니다. 촬영하면 스캔 설정에 따라 자동으로
+              보정됩니다.
             </p>
           </div>
           <button
@@ -435,7 +436,7 @@ export default function ScanCameraModal({
                         className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/90 px-3 py-1 text-[11.5px] font-bold text-white shadow-lg backdrop-blur"
                       >
                         <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden />
-                        문서 감지됨 · 신뢰도 {Math.round(guide.confidence * 100)}%
+                        문서 감지됨
                       </span>
                     ) : (
                       <span

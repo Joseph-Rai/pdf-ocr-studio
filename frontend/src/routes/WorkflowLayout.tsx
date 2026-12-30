@@ -1,6 +1,8 @@
 import { Outlet, useLocation } from 'react-router-dom';
 import AppHeader from '../components/ui/AppHeader';
 import StepIndicator from '../components/ui/StepIndicator';
+import ScanQueueProgressBar from '../components/workflow/ScanQueueProgressBar';
+import useUnsavedWorkGuard from '../hooks/useUnsavedWorkGuard';
 import { stepFromPath } from '../i18n/ko';
 
 /**
@@ -8,10 +10,14 @@ import { stepFromPath } from '../i18n/ko';
  * 레이아웃 라우트라서 스텝 사이를 이동해도 상태가 유지된다.
  * 상태는 React Context 래퍼 없이 Zustand store(`store/usePdfWorkflowStore`)가
  * 여러 라우트에 걸쳐 전역으로 보관한다.
+ *
+ * - `ScanQueueProgressBar`: 일괄 스캔 보정 큐 진행 바 — 어떤 워크플로 페이지로 이동해도 동일하게 유지된다.
+ * - `useUnsavedWorkGuard`: 첨부 파일 · 실행 중인 작업이 있을 때 새로고침(F5 · Ctrl+R · Cmd+R · beforeunload) 경고.
  */
 export default function WorkflowLayout() {
   const location = useLocation();
   const current = stepFromPath(location.pathname);
+  useUnsavedWorkGuard();
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
@@ -21,6 +27,7 @@ export default function WorkflowLayout() {
           <StepIndicator current={current} />
         </div>
       </div>
+      <ScanQueueProgressBar />
       <main className="relative flex-1">
         <div
           aria-hidden
