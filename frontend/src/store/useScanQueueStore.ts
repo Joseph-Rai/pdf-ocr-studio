@@ -295,7 +295,7 @@ async function processScanQueueItem(
         provider = result.provider;
         geomCanvas = result.canvas;
       } else {
-        // 정규화 전 펴진 캔버스로 받아 뒤이은 4점 크롭이 A4 정규화까지 한 번에 한다(이중 흰 여백 · 이중 리샘플 방지).
+        // 정규화 전 펴진 캔버스로 받아 뒤이은 4점 크롭이 A4 정규화까지 한 번에 한다(이중 A4 정규화 · 이중 리샘플 방지).
         const result = await dewarpWithUvdoc(sourceCanvas, session, { normalizeA4: false });
         provider = result.provider;
         dewarpedCanvas = result.canvas;

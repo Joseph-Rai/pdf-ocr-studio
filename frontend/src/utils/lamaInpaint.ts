@@ -12,10 +12,12 @@
  *   `mask` float32 `[1, 1, 512, 512]` (`1` = 지움, `0` = 유지) /
  *   `output` float32 `[1, 3, 512, 512]` RGB `[0, 255]`.
  * - **본문 화질 100% 보존 — 패치 크롭**:
+ *   ⓪ 원본 해상도 기준 **손가락 안전 여백 팽창**(긴 변의 2.2% ≈ 2400px에서 53px) — 입력 마스크를 손가락 주변
+ *   그림자 · 반투명 후광까지 덮도록 넓힌다(모델 마스크 · 최종 합성 마스크 모두 이 팽창 마스크를 쓴다) →
  *   ① `mask > 0` bounding box → ② 박스 주변 넉넉한 컨텍스트 여백(박스 크기의 1.0배 · 최소 96px · 정사각,
- *   문서 경계는 클램핑) → ③ 패치 크롭 → ④ `512×512` 리사이즈(마스크는 0/1 **이진화 + 12px 안전 팽창**
- *   — soft edge · 손가락 주변 그림자 · 테두리 흔적까지 덮는다) → ⑤ LaMa 추론 → ⑥ 결과를 패치 크기로 복원해
- *   **마스크 영역만** 원본 캔버스에 합성(경계 3px 바깥쪽 페더링) — 마스크 밖 픽셀은 원본 그대로 보존한다.
+ *   문서 경계는 클램핑) → ③ 패치 크롭 → ④ `512×512` 리사이즈(마스크는 0/1 이진화 + 1칸 경계 여유)
+ *   → ⑤ LaMa 추론 → ⑥ 결과를 패치 크기로 복원해
+ *   **팽창 마스크 영역만** 원본 캔버스에 합성(경계 3px 바깥쪽 페더링) — 마스크 밖 픽셀은 원본 그대로 보존한다.
  * - 로드 실패 · 오프라인 · 추론 오류 시 기존 0KB `inpaintMask()`(국소 종이색 복원)로 자동 폴백한다.
  */
 
@@ -40,8 +42,13 @@ const LAMA_INPUT_SIZE = 512;
 /** 패치 주변 컨텍스트 여백 — 마스크 박스 크기의 1.0배 (최소 96px) */
 const PATCH_MARGIN_RATIO = 1.0;
 const PATCH_MIN_MARGIN = 96;
-/** 512 그리드에서 마스크 경계를 안전하게 넓히는 팽창 px (soft edge · 손가락 주변 그림자 · 테두리 흔적까지 덮는다) */
-const MASK_SAFETY_DILATE = 12;
+/**
+ * 손가락 안전 여백 비율(원본 이미지 긴 변 기준) — 2400px → 약 53px.
+ * 손가락 둘레의 그림자 · 반투명 후광까지 지움 영역에 넣는다.
+ */
+export const FINGER_SAFETY_MARGIN_RATIO = 0.022;
+/** 512 패치 그리드에서 마스크 경계를 1칸 더 넓힌다(다운샘플 손실 보정 — 모델 마스크가 합성 마스크를 덮게) */
+const MASK_GRID_EDGE_DILATE = 1;
 /** 원본 합성 경계의 바깥쪽 페더링 폭 px */
 const FEATHER_RADIUS = 3;
 
@@ -324,6 +331,82 @@ interface PatchRect {
   height: number;
 }
 
+/** 원본 이미지 해상도 기준 손가락 안전 여백 px — 긴 변 2400px → 약 53px */
+export function fingerSafetyRadius(width: number, height: number): number {
+  const longSide = Math.max(0, width, height);
+  if (longSide === 0) return 0;
+  return Math.max(1, Math.round(longSide * FINGER_SAFETY_MARGIN_RATIO));
+}
+
+/**
+ * 원본 해상도 이진 마스크 팽창(정사각형 구조 요소 · 분리형) — 행/열의 1 구간을 좌우·위아래로 `radius` 만큼
+ * 확장한다. 구간 확장 + 누적 합(O(W·H))이라 2400px 이미지에서도 수십 ms 안에 끝난다.
+ * 반환은 새 0/1 배열(`Uint8Array`)이며 입력 마스크는 건드리지 않는다.
+ */
+export function dilateMaskBinary(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  radius: number,
+): Uint8Array {
+  const w = Math.max(0, width);
+  const h = Math.max(0, height);
+  const out = new Uint8Array(w * h);
+  const n = Math.min(out.length, mask.length);
+  for (let i = 0; i < n; i += 1) out[i] = mask[i] ? 1 : 0;
+  const r = Math.max(0, Math.round(radius));
+  if (r === 0 || w === 0 || h === 0) return out;
+
+  // ① 가로 — 각 행의 1 구간 [s, e] → [s-r, e+r]
+  const diff = new Int32Array(w + 1);
+  for (let y = 0; y < h; y += 1) {
+    const row = y * w;
+    diff.fill(0);
+    let x = 0;
+    while (x < w) {
+      if (!out[row + x]) {
+        x += 1;
+        continue;
+      }
+      const s = x;
+      while (x < w && out[row + x]) x += 1;
+      const a = Math.max(0, s - r);
+      const b = Math.min(w - 1, x - 1 + r);
+      diff[a] += 1;
+      diff[b + 1] -= 1;
+    }
+    let cover = 0;
+    for (let xx = 0; xx < w; xx += 1) {
+      cover += diff[xx];
+      out[row + xx] = cover > 0 ? 1 : 0;
+    }
+  }
+  // ② 세로 — 각 열의 1 구간 [s, e] → [s-r, e+r]
+  const colDiff = new Int32Array(h + 1);
+  for (let x = 0; x < w; x += 1) {
+    colDiff.fill(0);
+    let y = 0;
+    while (y < h) {
+      if (!out[y * w + x]) {
+        y += 1;
+        continue;
+      }
+      const s = y;
+      while (y < h && out[y * w + x]) y += 1;
+      const a = Math.max(0, s - r);
+      const b = Math.min(h - 1, y - 1 + r);
+      colDiff[a] += 1;
+      colDiff[b + 1] -= 1;
+    }
+    let cover = 0;
+    for (let yy = 0; yy < h; yy += 1) {
+      cover += colDiff[yy];
+      out[yy * w + x] = cover > 0 ? 1 : 0;
+    }
+  }
+  return out;
+}
+
 /**
  * 마스크 bounding box 주변에 컨텍스트 여백을 붙인 정사각 패치 영역을 계산한다.
  * (문서 경계는 클램핑 — 패치가 캔버스 밖으로 나가지 않는다)
@@ -454,7 +537,8 @@ function preprocessPatch(
     }
   }
 
-  const dilated = MASK_SAFETY_DILATE > 0 ? dilateBinary(toBinaryU8(mask), size, MASK_SAFETY_DILATE) : null;
+  const dilated =
+    MASK_GRID_EDGE_DILATE > 0 ? dilateBinary(toBinaryU8(mask), size, MASK_GRID_EDGE_DILATE) : null;
   if (dilated) {
     for (let i = 0; i < plane; i += 1) mask[i] = dilated[i] ? 1 : 0;
   }
@@ -468,8 +552,10 @@ function toBinaryU8(values: Float32Array): Uint8Array {
 }
 
 /**
- * `inpaintWithLama` — 선택 마스크 영역만 LaMa 로 복원한다.
+ * `inpaintWithLama` — 선택 마스크 영역(주변 손가락 안전 여백 포함)만 LaMa 로 복원한다.
  *
+ * - 입력 마스크는 원본 해상도 기준 안전 여백(`fingerSafetyRadius` — 긴 변 2.2%, 2400px에서 약 53px)만큼 먼저 팽창하고,
+ *   모델 입력과 최종 합성에 그 팽창 마스크를 쓴다 — 팽창 밖 픽셀은 원본 그대로다.
  * - 마스크가 비어 있으면(0px) 추론 없이 원본 복사본을 그대로 돌려준다.
  * - 모델이 아직 없으면 `loadLamaSession(onProgress, signal)` 으로 지연 다운로드(진행률 콜백) 후 즉시 추론한다.
  * - 로드 실패 · 오프라인 · 추론 오류 시 기존 0KB `inpaintMask()` 로 자동 폴백한다(에러로 멈추지 않는다).
@@ -495,21 +581,9 @@ export async function inpaintWithLama(
   };
 
   let maskPixels = 0;
-  let minX = width;
-  let minY = height;
-  let maxX = -1;
-  let maxY = -1;
   if (width > 0 && height > 0 && mask.length === width * height) {
-    for (let y = 0; y < height; y += 1) {
-      const row = y * width;
-      for (let x = 0; x < width; x += 1) {
-        if (!mask[row + x]) continue;
-        maskPixels += 1;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
+    for (let i = 0; i < mask.length; i += 1) {
+      if (mask[i]) maskPixels += 1;
     }
   }
 
@@ -527,6 +601,26 @@ export async function inpaintWithLama(
   }
 
   if (signal?.aborted) throw createAbortError();
+
+  // ⓪ 원본 해상도 기준 손가락 안전 여백 팽창(긴 변 2.2% — 2400px에서 약 53px).
+  //    손가락 둘레의 그림자 · 반투명 후광까지 지움 영역으로 넓힌다.
+  //    모델 입력 마스크와 최종 합성 마스크 모두 이 팽창 마스크를 쓰고, 팽창 밖 픽셀은 원본 그대로 보존한다.
+  const safetyRadius = fingerSafetyRadius(width, height);
+  const workMask = dilateMaskBinary(mask, width, height, safetyRadius);
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    const row = y * width;
+    for (let x = 0; x < width; x += 1) {
+      if (!workMask[row + x]) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
 
   let loadMs = 0;
   let inferenceMs = 0;
@@ -562,7 +656,7 @@ export async function inpaintWithLama(
       const srcRow = (rect.y + y) * width + rect.x;
       const dstRow = y * rect.width;
       for (let x = 0; x < rect.width; x += 1) {
-        patchMask[dstRow + x] = mask[srcRow + x] > 0 ? 1 : 0;
+        patchMask[dstRow + x] = workMask[srcRow + x] > 0 ? 1 : 0;
       }
     }
 
@@ -776,7 +870,7 @@ export async function inpaintWithLama(
     if (signal?.aborted || isAbortError(error)) throw error;
     const reason = error instanceof Error && error.message ? error.message : String(error);
     console.warn('[lama] 고화질 복원을 사용할 수 없어 기본 종이색 복원으로 대체합니다.', error);
-    const fallback = inpaintMask(source, mask);
+    const fallback = inpaintMask(source, workMask);
     return {
       canvas: fallback,
       usedLama: false,
