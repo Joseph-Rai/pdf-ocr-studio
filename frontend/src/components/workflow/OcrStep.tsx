@@ -570,13 +570,13 @@ export default function OcrStep() {
         <Button
           variant="secondary"
           size="lg"
-          aria-label="이전"
+          aria-label="이전 단계"
           data-testid="ocr-prev-button-mobile"
-          className="w-12 shrink-0 px-0"
+          className="w-12 shrink-0 p-0"
           disabled={busy}
           onClick={() => navigate('/upload')}
         >
-          <ArrowLeft className="h-5 w-5" aria-hidden />
+          <ArrowLeft className="h-[22px] w-[22px] shrink-0 text-slate-700" strokeWidth={2.2} aria-hidden />
         </Button>
         {!active ? (
           <Button

@@ -37,12 +37,12 @@ export function OcrRunBar({ filesCount, busy, onPrev, onSkip, onRun }: OcrRunBar
           <Button
             variant="secondary"
             size="sm"
-            aria-label="이전"
+            aria-label="이전 단계"
             data-testid="ocr-prev-button"
-            className="w-9 px-0"
+            className="w-9 shrink-0 p-0"
             onClick={onPrev}
           >
-            <ArrowLeft className="h-4 w-4" aria-hidden />
+            <ArrowLeft className="h-5 w-5 shrink-0 text-slate-700" strokeWidth={2.2} aria-hidden />
           </Button>
         </span>
         <Button
