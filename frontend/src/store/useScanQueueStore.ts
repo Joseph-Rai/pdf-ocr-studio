@@ -30,7 +30,9 @@ import {
  * - 상태는 브라우저 메모리에만 둔다. `persist` 미들웨어 금지(localStorage · sessionStorage 저장 금지).
  * - 파이프라인: ① 원본(`originalFile ?? file`) → ② 기하 보정
  *   · `useUvdoc=true` + `usePerspective=true`: 원본 그대로 `UVDoc`(곡면 펴기 · 정규화 전) → 펴진 결과에서
- *     `DocAligner`(준비 시 AI, 아니면 0KB)로 4모서리 검출 → `warpPerspective` 4점 크롭(배경 제거 + A4 정규화)
+ *     `DocAligner`(준비 시 AI, 아니면 0KB)로 4모서리 검출 → `warpPerspective` 4점 크롭(배경 제거 + A4 정규화).
+ *     카메라 촬영본(`croppedSource`, 이미 사각 크롭)이어도 UVDoc 이 다시 휘어 놓으므로 같은 순서로 재크롭한다
+ *     (`useUvdoc=false` + `croppedSource=true` 일 때만 재크롭 없이 `normalizeToA4` 만)
  *   · `useUvdoc=true` + `usePerspective=false`: `UVDoc`만(크롭 없이 A4 정규화)
  *   · `useUvdoc=false` + `usePerspective=true`: 4점 원근 보정(모델 · ORT 요청 0건 · 검출 실패 시 `normalizeToA4`)
  *   · `useUvdoc=false` + `usePerspective=false`: 크롭 없이 `normalizeToA4`만
@@ -286,8 +288,10 @@ async function processScanQueueItem(
     //   · 둘 다 OFF    : 크롭 없이 normalizeToA4 만
     //   (모든 결과 캔버스는 표준 A4 비율로 정규화된다)
     // 카메라 촬영 순간 이미 사각 크롭된 스캔본(`croppedSource`)은 다시 자르지 않는다 — 테두리 그대로 A4 만 맞춘다.
+    // 단, 곡면 펴기(`useUvdoc`)를 켜면 UVDoc 이 이미지를 다시 휘어 놓으므로 펴진 결과에서 4모서리 검출 · 크롭을
+    // 다시 해야 한다(개별 보정 모달과 같은 순서 · 같은 결과). `useUvdoc=false` 이면 기존대로 재크롭하지 않는다.
     const alreadyCropped = target.croppedSource === true;
-    const cropWanted = options.usePerspective && !alreadyCropped;
+    const cropWanted = options.usePerspective && (!alreadyCropped || options.useUvdoc);
     let provider: UvdocProvider | null = null;
     if (options.useUvdoc) {
       const session = await loadUvdocSession({});

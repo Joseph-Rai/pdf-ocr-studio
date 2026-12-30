@@ -1824,10 +1824,11 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       aria-modal="true"
       aria-label="스캔 보정"
       data-testid="enhance-modal"
-      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/65 backdrop-blur-sm sm:py-6"
+      className="fixed inset-0 z-50 overflow-hidden bg-slate-950/65 backdrop-blur-sm sm:py-6"
     >
-      <div className="mx-auto flex min-h-full w-full max-w-6xl flex-col overflow-hidden bg-white shadow-2xl sm:min-h-0 sm:max-h-[calc(100vh-3rem)] sm:rounded-3xl">
-        <header className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 md:px-6">
+      {/* 모바일: 뷰포트 높이를 꽉 채우고(h-full) 본문만 스크롤 · 데스크톱: 내용 높이(최대 calc(100vh-3rem)) · 하단 버튼은 항상 모달 하단에 고정 */}
+      <div className="mx-auto flex h-full w-full max-w-6xl flex-col overflow-hidden bg-white shadow-2xl sm:h-auto sm:max-h-[calc(100vh-3rem)] sm:rounded-3xl">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 md:px-6">
           <div className="min-w-0">
             <h2 className="flex flex-wrap items-center gap-2 text-[15px] font-bold text-slate-900 md:text-lg">
               <Sparkles className="h-4 w-4 text-blue-600" aria-hidden />
@@ -1869,7 +1870,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
 
         {phase === 'ready' && (
           <>
-            <div className="flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5">
+            <div data-testid="enhance-scroll-body" className="min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5">
               <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_320px] md:gap-6">
                 {/* 미리보기 */}
                 <ScanPreviewCanvas
@@ -1938,7 +1939,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
               </div>
             </div>
 
-            <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-4 py-3 md:px-6">
+            <footer data-testid="enhance-footer" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur md:px-6">
               <p
                 data-testid="enhance-message"
                 role="status"
