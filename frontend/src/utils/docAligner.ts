@@ -25,6 +25,7 @@
  */
 
 import { fetchModelWithProgress, type ModelProgress } from './modelLoader';
+import { runOrtExclusive } from './ortMutex';
 import {
   detectDocumentCorners,
   type CornerDetectionResult,
@@ -323,7 +324,9 @@ async function runDocAlignerInference(
     input,
     [1, 3, DOCALIGNER_INPUT_SIZE, DOCALIGNER_INPUT_SIZE],
   );
-  return session.run({ [inputName]: inputTensor });
+  // 전역 ORT 직렬화 락 — 카메라 감지 루프와 스캔 보정 큐가 동시에 같은 세션을 호출해도
+  // 추론이 겹치지 않게 한다(단일 스레드 WASM · proxy:false 환경에서의 세션 충돌 방지).
+  return runOrtExclusive(() => session.run({ [inputName]: inputTensor }));
 }
 
 function sourceToImageData(source: ImageData | HTMLCanvasElement): ImageData {

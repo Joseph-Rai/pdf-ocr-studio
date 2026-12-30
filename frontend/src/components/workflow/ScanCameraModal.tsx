@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Camera, FileImage, Loader2, ScanLine, ShieldAlert, X } from 'lucide-react';
+import { AlertCircle, Camera, Check, FileImage, Loader2, ScanLine, ShieldAlert, X } from 'lucide-react';
 import {
   detectDocumentCorners,
   type CornerDetectionResult,
@@ -140,6 +140,10 @@ function compareFrameGrid(current: Float32Array, captured: Float32Array): number
  *   상태를 0.7초 연속 유지할 때 원형 진행 게이지가 차오르고 자동으로 촬영해 페이지를 추가한다.
  *   촬영 직후 1.5초 쿨다운 + 화면(모서리 또는 프레임)이 일정량 바뀌어야 재장전되어 같은 화면을
  *   중복 촬영하지 않는다. 자동 촬영 중에도 셔터로 직접 촬영할 수 있다(수동 촬영은 모달을 닫는다).
+ * - 자동 촬영 직후에는 0.15초 촬영 플래시와 `N장 촬영됨 ✓ · 다음 페이지를 비추세요` 토스트로
+ *   촬영 완료 · 대기 상태를 즉시 알리고, 쌓인 장수는 `N장 촬영됨 · 완료` 배지로 보여준다.
+ *   자동 촬영본의 무거운 일괄 보정은 카메라가 열려 있는 동안 시작하지 않고(감지 루프와 경합 방지)
+ *   이 모달을 닫는 시점(`완료` · 닫기 · 수동 촬영)에 한꺼번에 시작된다.
  * - 닫거나 언마운트될 때 `track.stop()` 으로 스트림을 반드시 해제한다.
  */
 export default function ScanCameraModal({
@@ -159,6 +163,12 @@ export default function ScanCameraModal({
   const [aiProgress, setAiProgress] = useState<ModelProgress | null>(null);
   const [autoCapture, setAutoCapture] = useState(false);
   const [autoCount, setAutoCount] = useState(0);
+  /** 자동 촬영 직후 토스트에 보여 줄 누적 장수 (2.6초 뒤 사라짐) */
+  const [captureToast, setCaptureToast] = useState<number | null>(null);
+  /** 촬영마다 증가 → 플래시 오버레이를 다시 마운트해 0.15초 애니메이션을 재생한다 */
+  const [flashKey, setFlashKey] = useState(0);
+  const autoCountRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -278,8 +288,18 @@ export default function ScanCameraModal({
             type: 'image/jpeg',
           });
           if (auto) {
-            setAutoCount((count) => count + 1);
+            const nextCount = autoCountRef.current + 1;
+            autoCountRef.current = nextCount;
+            setAutoCount(nextCount);
+            setFlashKey((key) => key + 1);
+            setCaptureToast(nextCount);
+            if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+            toastTimerRef.current = window.setTimeout(() => {
+              toastTimerRef.current = null;
+              setCaptureToast(null);
+            }, 2600);
           } else {
+            setFlashKey((key) => key + 1);
             stopStream();
           }
           onCapturedRef.current({
@@ -381,6 +401,17 @@ export default function ScanCameraModal({
     stopStream();
     onClose();
   }, [onClose, stopStream]);
+
+  // 언마운트 시 토스트 타이머 정리
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   const handlePickFile = () => {
     stopStream();
@@ -586,8 +617,11 @@ export default function ScanCameraModal({
       data-testid="camera-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-0 backdrop-blur-sm sm:p-4"
     >
-      <div className="flex h-full w-full max-w-3xl flex-col overflow-hidden bg-slate-950 text-white shadow-2xl sm:h-auto sm:max-h-[calc(100vh-2rem)] sm:rounded-3xl">
-        <header className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 md:px-5">
+      <div
+        data-testid="camera-card"
+        className="flex h-dvh max-h-dvh w-full max-w-3xl flex-col overflow-hidden bg-slate-950 text-white shadow-2xl sm:h-[min(calc(100dvh-2rem),860px)] sm:max-h-[calc(100dvh-2rem)] sm:rounded-3xl"
+      >
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5 md:px-5 md:py-3">
           <div className="min-w-0">
             <h2 className="flex flex-wrap items-center gap-2 text-[15px] font-bold md:text-base">
               <Camera className="h-4 w-4 text-emerald-400" aria-hidden />
@@ -596,9 +630,14 @@ export default function ScanCameraModal({
                 실시간 가이드
               </span>
             </h2>
-            <p className="mt-0.5 break-keep text-[11.5px] text-slate-400">
-              문서 네 모서리를 자동으로 찾아 촬영 범위를 표시합니다. 자동 촬영을 켜면 안정될 때 스스로
-              촬영하고, 촬영본은 스캔 설정에 따라 자동으로 보정됩니다.
+            <p className="mt-0.5 break-keep text-[11px] leading-snug text-slate-400 sm:text-[11.5px]">
+              <span className="sm:hidden">
+                문서 네 모서리를 찾아 가이드를 표시합니다. 자동 촬영은 안정될 때 스스로 찍습니다.
+              </span>
+              <span className="hidden sm:inline">
+                문서 네 모서리를 자동으로 찾아 촬영 범위를 표시합니다. 자동 촬영을 켜면 안정될 때 스스로
+                촬영하고, 촬영본은 완료를 누를 때 스캔 설정에 따라 보정됩니다.
+              </span>
             </p>
           </div>
           <button
@@ -615,7 +654,7 @@ export default function ScanCameraModal({
         {status === 'error' && errorInfo ? (
           <div
             data-testid="camera-error"
-            className="flex flex-1 flex-col items-center justify-center px-5 py-10 text-center"
+            className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 py-10 text-center"
           >
             <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30">
               <ShieldAlert className="h-7 w-7" aria-hidden />
@@ -652,7 +691,7 @@ export default function ScanCameraModal({
         ) : (
           <>
             {aiState === 'loading' && aiProgress && (
-              <div className="border-b border-white/10 px-3 py-2 md:px-5">
+              <div className="shrink-0 border-b border-white/10 px-3 py-2 md:px-5">
                 <ModelProgressBar
                   percent={aiProgress.percent}
                   loadedBytes={aiProgress.loadedBytes}
@@ -668,7 +707,7 @@ export default function ScanCameraModal({
               <div
                 data-testid="camera-ai-status"
                 data-state={aiState}
-                className="flex items-center justify-between gap-2 border-b border-white/10 bg-slate-950/80 px-4 py-1.5 text-[11px] md:px-5"
+                className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-slate-950/80 px-4 py-1.5 text-[11px] md:px-5"
               >
                 {aiState === 'ready' ? (
                   <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
@@ -686,7 +725,7 @@ export default function ScanCameraModal({
                 )}
               </div>
             )}
-            <div className="flex flex-1 items-center justify-center bg-black">
+            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black p-2 [container-type:size] sm:p-3">
               <div
                 data-testid="camera-guide-stage"
                 data-detected={detected ? 'true' : 'false'}
@@ -708,10 +747,11 @@ export default function ScanCameraModal({
                 data-auto-armed={snapshot?.armed ? 'true' : 'false'}
                 data-auto-count={autoCount}
                 data-stable={snapshot?.frameStable ? 'true' : 'false'}
-                className="relative mx-auto overflow-hidden rounded-xl bg-black"
+                className="relative max-h-full max-w-full overflow-hidden rounded-xl bg-black"
                 style={{
                   aspectRatio: String(aspect),
-                  width: `min(100%, calc(min(calc(100vh - 230px), 720px) * ${aspect.toFixed(4)}))`,
+                  // 프리뷰 영역(content box)을 넘지 않도록 가로·세로 제약 중 작은 쪽에 맞춘다.
+                  width: `min(100cqw, calc(100cqh * ${aspect.toFixed(4)}))`,
                 }}
               >
                 <video
@@ -731,6 +771,15 @@ export default function ScanCameraModal({
                   data-testid="camera-overlay-canvas"
                   className="pointer-events-none absolute inset-0 h-full w-full"
                 />
+                {flashKey > 0 && (
+                  <span
+                    key={flashKey}
+                    data-testid="camera-capture-flash"
+                    data-flash-key={flashKey}
+                    aria-hidden
+                    className="camera-capture-flash pointer-events-none absolute inset-0 z-10 bg-white"
+                  />
+                )}
                 {status === 'live' && (
                   <div className="pointer-events-none absolute inset-x-0 top-2.5 flex justify-center px-3">
                     {detected ? (
@@ -769,6 +818,17 @@ export default function ScanCameraModal({
                     </span>
                   </div>
                 )}
+                {status === 'live' && captureToast !== null && (
+                  <div className="pointer-events-none absolute inset-x-0 top-9 z-20 flex justify-center px-3">
+                    <span
+                      data-testid="camera-capture-toast"
+                      data-count={captureToast}
+                      className="inline-flex max-w-full break-keep items-center rounded-full bg-emerald-500 px-3 py-1 text-[11.5px] font-bold text-white shadow-lg"
+                    >
+                      {captureToast}장 촬영됨 ✓ · 다음 페이지를 비추세요
+                    </span>
+                  </div>
+                )}
                 {status === 'starting' && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-300">
                     <Loader2 className="h-6 w-6 animate-spin" aria-hidden />
@@ -777,7 +837,7 @@ export default function ScanCameraModal({
                 )}
               </div>
             </div>
-            <footer className="flex items-center justify-between gap-2 border-t border-white/10 bg-slate-950 px-3 py-3 md:px-5">
+            <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-white/10 bg-slate-950 px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] md:px-5">
               <div className="flex min-w-0 flex-1 items-center">
                 <button
                   type="button"
@@ -864,18 +924,25 @@ export default function ScanCameraModal({
                 </button>
               </div>
               <div className="flex min-w-0 flex-1 items-center justify-end">
-                <p
-                  data-testid="camera-auto-count"
-                  className="break-keep text-right text-[11px] font-medium text-slate-400"
-                >
-                  {autoCount > 0 ? (
-                    <>
-                      <span className="text-emerald-300">자동 촬영</span> {autoCount}장
-                    </>
-                  ) : (
+                {autoCount > 0 ? (
+                  <button
+                    type="button"
+                    data-testid="camera-done"
+                    aria-label={`${autoCount}장 촬영됨 · 완료`}
+                    onClick={handleClose}
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-sm transition-colors hover:bg-emerald-400 active:scale-95"
+                  >
+                    <Check className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span data-testid="camera-auto-count">{autoCount}장 촬영됨 · 완료</span>
+                  </button>
+                ) : (
+                  <p
+                    data-testid="camera-auto-count"
+                    className="break-keep text-right text-[11px] font-medium text-slate-400"
+                  >
                     <span className="hidden sm:inline">원본 해상도로 촬영됩니다</span>
-                  )}
-                </p>
+                  </p>
+                )}
               </div>
             </footer>
           </>

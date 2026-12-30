@@ -44,6 +44,46 @@ export default function UploadStep() {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [enhanceSource, setEnhanceSource] = useState<EnhanceSource | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  // 카메라 모달이 실제로 열려 있는지(비동기 촬영 완료 시점의 경합 판단용 — 동기 ref)
+  const cameraOpenRef = useRef(false);
+  // 자동 촬영(연속 모드)으로 촬영만 하고 아직 보정 큐에 넣지 않은 페이지 id 들.
+  // 카메라가 열려 있는 동안(150ms 실시간 감지 루프가 같은 메인 스레드 · ORT 런타임을 씀)에는
+  // 무거운 일괄 보정을 시작하지 않고, 모달을 닫을 때(완료 · 닫기 · 수동 촬영) 한꺼번에 큐에 넣는다.
+  const pendingAutoIdsRef = useRef<string[]>([]);
+
+  const openCamera = () => {
+    cameraOpenRef.current = true;
+    setCameraOpen(true);
+  };
+
+  const closeCamera = () => {
+    cameraOpenRef.current = false;
+    setCameraOpen(false);
+  };
+
+  /** 바둑판 순서대로 대상 파일을 모아 일괄 보정 큐에 넣는다. */
+  const enqueueByGridOrder = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const targets = usePdfWorkflowStore
+      .getState()
+      .files.filter((file) => idSet.has(file.id) && file.kind === 'image');
+    if (targets.length > 0) {
+      enqueueBatch(targets, useScanQueueStore.getState().defaultOptions);
+    }
+  };
+
+  /** 연속 자동 촬영으로 모아 둔 페이지를 지금 한꺼번에 일괄 보정 큐에 넣는다. */
+  const flushPendingAutoCaptures = () => {
+    const ids = pendingAutoIdsRef.current;
+    pendingAutoIdsRef.current = [];
+    enqueueByGridOrder(ids);
+  };
+
+  const handleCameraClose = () => {
+    closeCamera();
+    flushPendingAutoCaptures();
+  };
 
   const {
     selecting,
@@ -139,21 +179,33 @@ export default function UploadStep() {
   // 카메라 촬영 → 바둑판에 바로 추가하고, `⚙ 스캔 설정`의 기본값으로 자동 순차 보정을 시작한다.
   // (파일 첨부(`handleIncoming`)는 보정 없이 원본 그대로 추가된다.)
   // 자동 촬영(`capture.auto`)은 페이지를 추가한 뒤 카메라를 열어 둔 채 다음 페이지를 이어서 촬영한다.
+  // → 연속 자동 촬영 중에는 카메라 감지 루프와 보정 큐가 같은 메인 스레드 · ORT 런타임을 놓고
+  //   경합하지 않도록, 촬영본을 바둑판에만 추가해 두고 일괄 보정은 모달을 닫을 때 시작한다.
+  //   (수동 촬영은 기존대로 모달을 닫고 바로 보정한다 — 앞서 모아 둔 자동 촬영본까지 함께)
   const handleCameraCaptured = async (capture: CapturedScan) => {
-    if (!capture.auto) setCameraOpen(false);
+    if (!capture.auto) closeCamera();
     const beforeIds = new Set(usePdfWorkflowStore.getState().files.map((file) => file.id));
     const { errors: nextErrors } = await attachFiles([capture.file]);
     if (nextErrors.length > 0) setErrors(nextErrors);
     const added = usePdfWorkflowStore
       .getState()
       .files.filter((file) => !beforeIds.has(file.id) && file.kind === 'image');
-    if (added.length > 0) {
-      enqueueBatch(added, useScanQueueStore.getState().defaultOptions);
+    if (added.length === 0) return;
+    const addedIds = added.map((file) => file.id);
+    if (capture.auto && cameraOpenRef.current) {
+      // 카메라가 아직 열려 있으면 큐를 시작하지 않고 모달을 닫을 때까지 모아 둔다.
+      pendingAutoIdsRef.current = [...pendingAutoIdsRef.current, ...addedIds];
+      return;
     }
+    // 수동 촬영 · 모달이 이미 닫힌 경우 → 모아 둔 페이지와 함께 즉시 일괄 보정
+    const pendingIds = pendingAutoIdsRef.current;
+    pendingAutoIdsRef.current = [];
+    enqueueByGridOrder([...pendingIds, ...addedIds]);
   };
 
   const handleCameraPickFile = () => {
-    setCameraOpen(false);
+    closeCamera();
+    flushPendingAutoCaptures();
     window.setTimeout(() => inputRef.current?.click(), 0);
   };
 
@@ -236,7 +288,7 @@ export default function UploadStep() {
                     aria-label="카메라 스캔"
                     title="카메라 스캔"
                     data-testid="upload-camera-button"
-                    onClick={() => setCameraOpen(true)}
+                    onClick={openCamera}
                     icon={<Camera className="h-3.5 w-3.5" aria-hidden />}
                     className="flex-1 sm:flex-none"
                   >
@@ -320,7 +372,7 @@ export default function UploadStep() {
             busy={busy}
             inputRef={inputRef}
             onPick={(list) => void handleIncoming(list)}
-            onOpenCamera={() => setCameraOpen(true)}
+            onOpenCamera={openCamera}
           />
 
           {/* PDF 페이지 썸네일 렌더링 진행 상태 */}
@@ -424,7 +476,7 @@ export default function UploadStep() {
       {/* 실시간 가이드 카메라 모달 (Image → PDF 전용) */}
       {cameraOpen && isImageMode && (
         <ScanCameraModal
-          onClose={() => setCameraOpen(false)}
+          onClose={handleCameraClose}
           onCaptured={handleCameraCaptured}
           onPickFile={handleCameraPickFile}
         />

@@ -46,6 +46,19 @@
   display: none;
 }
 
+/* 자동 촬영 직후 0.15초 촬영 플래시 (카메라 프리뷰 위 흰 오버레이) */
+@keyframes camera-capture-flash {
+  0% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.camera-capture-flash {
+  animation: camera-capture-flash 150ms ease-out forwards;
+}
+
 /*
  * 스타터에서 이어받은 로그인 · 샘플(CRUD) 화면 전용 스타일.
  * Tailwind preflight 와 섞이지 않도록 `.legacy-scope` 아래로 범위를 좁혔다.

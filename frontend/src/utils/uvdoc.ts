@@ -23,6 +23,7 @@
  */
 
 import { fetchModelWithProgress, type ModelProgress } from './modelLoader';
+import { runOrtExclusive } from './ortMutex';
 import { normalizeToA4 } from './docScan';
 import type { InferenceSession } from 'onnxruntime-web/wasm';
 
@@ -292,7 +293,8 @@ async function runUvdocInference(
   const ort = provider === 'webgpu' ? await loadWebgpuOrt() : await loadWasmOrt();
   const inputName = session.inputNames?.[0] ?? 'image';
   const inputTensor = new ort.Tensor('float32', input, [1, 3, INPUT_HEIGHT, INPUT_WIDTH]);
-  return session.run({ [inputName]: inputTensor });
+  // 전역 ORT 직렬화 락 — DocAligner(카메라 · 보정 큐)와 같은 onnxruntime-web 런타임을 공유한다.
+  return runOrtExclusive(() => session.run({ [inputName]: inputTensor }));
 }
 
 /**
