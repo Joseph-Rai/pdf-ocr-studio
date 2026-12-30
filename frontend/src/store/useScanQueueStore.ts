@@ -24,9 +24,12 @@ import {
  * - 라우트(`/upload` ↔ `/ocr` ↔ `/merge` ↔ `/complete` ↔ `/`)를 이동해도 작업이 이어지도록
  *   **모듈 레벨 단일 순차 루프**(한 번에 1장) + Zustand 스토어로 동작한다.
  * - 상태는 브라우저 메모리에만 둔다. `persist` 미들웨어 금지(localStorage · sessionStorage 저장 금지).
- * - 파이프라인: ① 원본 → ② 기하 보정(UVDoc 또는 4점 원근 보정) → ③ 손가락 자동 제거(removeFinger ON일 때)
+ * - 파이프라인: ① 원본(`originalFile ?? file`) → ② 기하 보정(UVDoc 또는 4점 원근 보정) → ③ 손가락 자동 제거(removeFinger ON일 때)
  *   → ④ 그림자 제거 · 스캔 필터 → `usePdfWorkflowStore.replaceFile(id, 보정된 File)`
  *   (완료 즉시 중간 캔버스 메모리 해제).
+ * - 입력은 항상 **최초 컬러 원본**(`target.originalFile ?? target.file`)에서 시작한다 — 자동 그레이로 보정된 파일을 다시
+ *   보정해도 컬러가 사라지지 않는다. 스캔 필터가 `original`(원본)이면 보정 없이 원본 파일로 즉시 되돌린다.
+ * - 기하 보정(4점 원근 · UVDoc) 결과는 표준 A4 비율(세로 210:297 · 가로 297:210)로 정규화된다.
  * - `useUvdoc === false`이면 UVDoc 세션을 준비하지 않으므로 모델 · ORT 요청이 0건이다.
  * - 취소 시 진행 중인 모델 다운로드는 `AbortSignal` 로 즉시 중단하고, 남은 `pending` 항목은
  *   `canceled` 로 표시한다. 이미 시작한 한 장은 완료될 수 있다.
@@ -207,15 +210,26 @@ async function processScanQueueItem(
   if (!target) throw new Error('목록에서 파일이 사라졌습니다.');
   if (target.kind !== 'image') throw new Error('이미지 파일만 일괄 보정할 수 있습니다.');
 
+  // 입력은 항상 최초 컬러 원본 — 보정본(file)이 아니라 originalFile 에서 다시 시작한다.
+  const sourceFile = target.originalFile ?? target.file;
+
+  // 스캔 필터 '원본' — 기하 보정 · 그림자 제거 · 필터를 적용하지 않고 최초 원본 사진 그대로 되돌린다.
+  if (options.filter === 'original') {
+    const restored = await usePdfWorkflowStore.getState().replaceFile(itemId, sourceFile);
+    if (!restored) throw new Error('목록에서 파일이 사라졌습니다.');
+    return { provider: null, fingerMaskPixels: null };
+  }
+
   let sourceCanvas: HTMLCanvasElement | null = null;
   let geomCanvas: HTMLCanvasElement | null = null;
   let cleanedCanvas: HTMLCanvasElement | null = null;
   let filteredCanvas: HTMLCanvasElement | null = null;
   try {
     // ① 원본
-    sourceCanvas = await fileToCanvas(target.file, MAX_WORK_SIDE);
+    sourceCanvas = await fileToCanvas(sourceFile, MAX_WORK_SIDE);
 
     // ② 기하 보정 — UVDoc ON이면 UVDoc만, OFF면 4점 원근 보정(모델 · ORT 요청 0건)
+    // (두 경로 모두 결과 캔버스를 표준 A4 비율로 정규화한다: warpPerspective · dewarpWithUvdoc 내부)
     let provider: UvdocProvider | null = null;
     if (options.useUvdoc) {
       const session = await loadUvdocSession({});
@@ -253,7 +267,7 @@ async function processScanQueueItem(
       removeShadow: options.removeShadow,
     });
     const blob = await canvasToJpegBlob(filteredCanvas);
-    const baseName = target.file.name.replace(/\.[^.]+$/, '') || 'scan';
+    const baseName = sourceFile.name.replace(/\.[^.]+$/, '') || 'scan';
     const enhanced = new File([blob], `${baseName}_보정.jpg`, { type: 'image/jpeg' });
     const replaced = await usePdfWorkflowStore.getState().replaceFile(itemId, enhanced);
     if (!replaced) throw new Error('목록에서 파일이 사라졌습니다.');

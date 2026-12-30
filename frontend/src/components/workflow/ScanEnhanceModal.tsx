@@ -8,7 +8,7 @@ import {
 import { AlertCircle, Check, Loader2, Sparkles, X } from 'lucide-react';
 import Button from '../ui/Button';
 import ScanPreviewCanvas, { CORNER_KEYS } from './scan/ScanPreviewCanvas';
-import ScanControlPanel, { type BrushMode } from './scan/ScanControlPanel';
+import ScanControlPanel, { type ActiveBrushMode, type BrushMode } from './scan/ScanControlPanel';
 import {
   applyScanFilter,
   cloneCanvas,
@@ -54,6 +54,8 @@ type UvdocOutcome =
   | { ok: false; error: unknown };
 
 const WORK_MAX_SIDE = 1600;
+/** 한 획 단위 되돌리기 히스토리 최대 단계 */
+const MAX_UNDO_STEPS = 20;
 
 function stampMaskLine(
   mask: Uint8Array,
@@ -97,6 +99,11 @@ function stampMaskLine(
  * - 곡면 펴기 (UVDoc · 30MB, 선택 · 기본 OFF): 켤 때만 CDN에서 지연 로딩(`ModelProgressBar` + 취소),
  *   ON이면 4점 원근 보정 · 모서리 다시 맞추기는 자동 우회(원본 → UVDoc만)
  * - 그림자 제거 토글 + 필터(원본 / 컬러 / 그레이 / 흑백)
+ *   · `원본` 은 보정 없이 **최초 컬러 원본(source.file)을 그대로** 보여 주고, 저장 시에도 재압축 없이
+ *     원본 파일을 그대로 돌려준다. (기울기 · 곡면 · 그림자 · 필터 모두 적용하지 않는다)
+ *   · 기하 보정(4점 원근 · UVDoc) 결과는 표준 A4 비율로 정규화된다(`warpPerspective` · `dewarpWithUvdoc`).
+ * - 모달의 입력 소스는 항상 **최초 컬러 원본**(`originalFile`)이다 — 이미 자동 그레이로 보정된 타일이어도
+ *   컬러 / 그레이 / 흑백을 고르면 원본에서 다시 보정해 컬러가 100% 살아난다.
  * - 손가락 지우기: 테두리 피부톤 자동 감지(0KB) → 붉은 마스크 미리보기 → 브러시 추가/지우개 →
  *   선택 영역 지우기(인페인팅, 컬러 기하 보정본 기준) → 원본 되돌리기
  * - 저장 시 새 페이지로 추가(카메라 촬영) 또는 기존 이미지 교체
@@ -126,7 +133,9 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const [filterMode, setFilterMode] = useState<ScanFilterMode>('color');
   const [maskPixelCount, setMaskPixelCount] = useState(0);
   const [hasMask, setHasMask] = useState(false);
-  const [brushMode, setBrushMode] = useState<BrushMode>('add');
+  // 기본 OFF('none') — 사진을 밀어 스크롤해도 마스크가 칠해지지 않는다. 사용자가 브러쉬/지우개를 직접 눌렀을 때만 켜진다.
+  const [brushMode, setBrushMode] = useState<BrushMode>('none');
+  const [undoDepth, setUndoDepth] = useState(0);
   const [brushSize, setBrushSize] = useState(36);
   const [message, setMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -142,6 +151,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const overlayRafRef = useRef<number | null>(null);
   const cornerDragRef = useRef<{ key: keyof DocCorners; pointerId: number } | null>(null);
   const brushRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
+  /** 한 획(stroke) 시작 전 마스크 스냅샷 스택 — null 은 '마스크 없음' 상태 */
+  const undoStackRef = useRef<Array<Uint8Array | null>>([]);
   const cornerAdjustBackupRef = useRef<{ corners: DocCorners; perspectiveOn: boolean } | null>(null);
   /** 마지막으로 파이프라인에 적용한 기하 보정 키 — 모서리 조정만 다녀온 경우 결과(손가락 지우기 포함)를 유지한다 */
   const appliedGeomKeyRef = useRef<string | null>(null);
@@ -164,6 +175,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   adjustingCornersRef.current = adjustingCorners;
   const brushModeRef = useRef(brushMode);
   brushModeRef.current = brushMode;
+  const handleUndoRef = useRef<() => void>(() => {});
   const brushSizeRef = useRef(brushSize);
   brushSizeRef.current = brushSize;
   const uvdocOnRef = useRef(uvdocOn);
@@ -234,6 +246,41 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     }
   }, []);
 
+  /** 현재 마스크 상태를 되돌리기 스택에 push (최대 20단계) */
+  const pushUndoSnapshot = useCallback(() => {
+    const mask = maskRef.current;
+    undoStackRef.current.push(mask ? new Uint8Array(mask) : null);
+    if (undoStackRef.current.length > MAX_UNDO_STEPS) undoStackRef.current.shift();
+    setUndoDepth(undoStackRef.current.length);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    if (brushRef.current) return;
+    const stack = undoStackRef.current;
+    if (stack.length === 0) return;
+    const snapshot = stack.pop() ?? null;
+    setUndoDepth(stack.length);
+    const preview = previewCanvasRef.current;
+    const expected = preview ? preview.width * preview.height : 0;
+    const mask = snapshot && snapshot.length === expected ? new Uint8Array(snapshot) : null;
+    maskRef.current = mask;
+    let count = 0;
+    if (mask) {
+      for (let i = 0; i < mask.length; i += 1) {
+        if (mask[i]) count += 1;
+      }
+    }
+    setMaskPixelCount(count);
+    setHasMask(count > 0);
+    drawOverlayNow();
+    setMessage(
+      count > 0
+        ? '이전 마스크 상태로 되돌렸습니다.'
+        : '마스크를 모두 지우고 이전 상태로 되돌렸습니다.',
+    );
+  }, [drawOverlayNow]);
+  handleUndoRef.current = handleUndo;
+
   /** 모서리 조정 중에는 원본(미보정) 이미지를 미리보기에 그대로 띄운다 (핸들 좌표 1:1) */
   const renderSourceToPreview = useCallback(() => {
     const src = sourceCanvasRef.current;
@@ -285,6 +332,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     appliedGeomKeyRef.current = null;
     appliedFilterKeyRef.current = null;
     cornerAdjustBackupRef.current = null;
+    brushRef.current = null;
+    undoStackRef.current = [];
+    setUndoDepth(0);
+    setBrushMode('none');
     setAdjustingCorners(false);
     // 새 소스에는 곡면 펴기 기본 OFF — 세션(모델) 캐시는 유지되어 다시 켜면 즉시 적용된다.
     sourceTokenRef.current += 1;
@@ -413,6 +464,32 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   async function runPipeline(isCancelled: () => boolean) {
     const src = sourceCanvasRef.current;
     if (!src) return;
+
+    // 스캔 필터 '원본' — 보정(기울기 · 곡면 · 그림자 · 필터)을 적용하지 않고 최초 사진(source) 그대로 보여 준다.
+    // 다른 필터로 돌아오면 기하 보정부터 다시 계산하도록 캐시 키를 비운다.
+    if (filterMode === 'original') {
+      const enteredNow = appliedFilterKeyRef.current !== filterKey || !currentCanvasRef.current;
+      if (enteredNow) {
+        appliedGeomKeyRef.current = null;
+        appliedFilterKeyRef.current = filterKey;
+        if (maskRef.current) {
+          maskRef.current = null;
+          setHasMask(false);
+          setMaskPixelCount(0);
+        }
+        undoStackRef.current = [];
+        setUndoDepth(0);
+        inpaintedRef.current = false;
+        const raw = cloneCanvas(src);
+        if (isCancelled()) return;
+        currentCanvasRef.current = raw;
+        renderResultToPreview(raw);
+      } else if (currentCanvasRef.current) {
+        renderResultToPreview(currentCanvasRef.current);
+      }
+      return;
+    }
+
     const geomChanged = appliedGeomKeyRef.current !== geomKey;
     const filterChanged = appliedFilterKeyRef.current !== filterKey;
     if (!geomChanged && !filterChanged && currentCanvasRef.current) {
@@ -479,6 +556,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       maskRef.current = null;
       setHasMask(false);
       setMaskPixelCount(0);
+      undoStackRef.current = [];
+      setUndoDepth(0);
     } else {
       const geom = geomCanvasRef.current;
       if (!geom) return;
@@ -496,6 +575,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const handleOpenCornerAdjust = () => {
     if (uvdocOnRef.current) return;
     if (adjustingCornersRef.current) return;
+    // '원본' 필터는 보정을 적용하지 않으므로, 모서리 다시 맞추기를 시작하면 컬러 필터로 돌아간다.
+    if (filterMode === 'original') setFilterMode('color');
     cornerAdjustBackupRef.current = {
       corners: cornersRef.current,
       perspectiveOn: perspectiveOnRef.current,
@@ -566,6 +647,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     }
 
     setUvdocError(null);
+    // '원본' 필터 상태에서 곡면 펴기를 켜면 컬러 필터로 돌아가 곡면 펴기 결과를 보여 준다.
+    if (filterMode === 'original') setFilterMode('color');
     uvdocOnRef.current = true;
     setUvdocOn(true);
     if (uvdocReadyRef.current && uvdocSessionRef.current) {
@@ -633,6 +716,19 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') handleClose();
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'z') {
+        const target = event.target as HTMLElement | null;
+        const tag = target?.tagName ?? '';
+        const isTextEntry =
+          tag === 'TEXTAREA' ||
+          (tag === 'INPUT' &&
+            (target as HTMLInputElement).type !== 'range' &&
+            (target as HTMLInputElement).type !== 'checkbox') ||
+          target?.isContentEditable === true;
+        if (isTextEntry) return;
+        event.preventDefault();
+        if (!event.repeat) handleUndoRef.current();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     const previousOverflow = document.body.style.overflow;
@@ -702,9 +798,15 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
 
   const handleOverlayPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (adjustingCornersRef.current) return;
+    // 브러시/지우개가 꺼져 있으면('none') 아무것도 하지 않는다 — preventDefault 도 하지 않아 스크롤이 그대로 동작한다.
+    if (brushModeRef.current === 'none') return;
+    // '원본' 필터에서는 손가락 지우기를 적용하지 않는다(컬러 · 그레이 · 흑백 필터에서 사용).
+    if (filterMode === 'original') return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
+    // 한 획 시작 전 상태를 되돌리기 스택에 저장
+    pushUndoSnapshot();
     brushRef.current = {
       pointerId: event.pointerId,
       lastX: event.clientX,
@@ -766,7 +868,43 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     }
   };
 
+  const handlePerspectiveChange = (next: boolean) => {
+    // '원본' 필터 상태에서 기울기 보정을 켜면 컬러 필터로 돌아간다.
+    if (next && filterMode === 'original') setFilterMode('color');
+    setPerspectiveOn(next);
+  };
+
+  const handleRemoveShadowChange = (next: boolean) => {
+    // '원본' 필터 상태에서 그림자 제거를 켜면 컬러 필터로 돌아간다.
+    if (next && filterMode === 'original') setFilterMode('color');
+    setRemoveShadow(next);
+  };
+
+  const handleFilterModeChange = (mode: ScanFilterMode) => {
+    setFilterMode(mode);
+    if (mode === 'original') {
+      setBrushMode('none');
+      setMessage('원본 사진 그대로 표시합니다 — 보정 없이 최초 사진을 그대로 복원합니다.');
+    } else {
+      setMessage(null);
+    }
+  };
+
+  /** 사진 위 미니 툴바 · 우측 패널 공용 — 같은 버튼을 다시 누르면 'none'(OFF)으로 해제 */
+  const handleBrushModeToggle = useCallback((mode: ActiveBrushMode) => {
+    if (adjustingCornersRef.current) return;
+    if (filterMode === 'original') {
+      setMessage('손가락 지우기는 컬러 · 그레이 · 흑백 필터에서 사용할 수 있습니다.');
+      return;
+    }
+    setBrushMode((prev) => (prev === mode ? 'none' : mode));
+  }, [filterMode]);
+
   const handleAutoDetectFinger = () => {
+    if (filterMode === 'original') {
+      setMessage('손가락 지우기는 컬러 · 그레이 · 흑백 필터에서 사용할 수 있습니다.');
+      return;
+    }
     const current = currentCanvasRef.current;
     if (!current) return;
     // 피부톤 자동 감지는 그림자 제거 · 필터로 색이 바뀌기 전의 기하 보정 이미지에서 수행한다.
@@ -785,21 +923,28 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     }
     const result = detectEdgeSkinMask(imageData, { borderRatio: 0.14 });
     if (result.pixelCount === 0) {
+      pushUndoSnapshot();
       maskRef.current = null;
       setHasMask(false);
       setMaskPixelCount(0);
       drawOverlayNow();
-      setMessage('테두리에서 손가락을 찾지 못했습니다. 브러시 추가로 직접 칠해 주세요.');
+      setMessage('테두리에서 손가락을 찾지 못했습니다. 브러쉬를 켜서 직접 칠해 주세요.');
       return;
     }
+    // 자동 감지 직전 마스크 상태도 되돌리기로 복원할 수 있게 스택에 저장 (브러시 모드는 켜지 않는다)
+    pushUndoSnapshot();
     maskRef.current = result.mask;
     setHasMask(true);
     setMaskPixelCount(result.pixelCount);
     drawOverlayNow();
-    setMessage('손가락 영역을 찾았습니다. 미리보기를 확인하고 브러시로 보정한 뒤 지워 주세요.');
+    setMessage('손가락 영역을 찾았습니다. 미리보기를 확인하고 필요하면 브러쉬로 보정한 뒤 지워 주세요.');
   };
 
   const handleApplyInpaint = () => {
+    if (filterMode === 'original') {
+      setMessage('손가락 지우기는 컬러 · 그레이 · 흑백 필터에서 사용할 수 있습니다.');
+      return;
+    }
     // ③ 손가락 지우기 — 컬러 기하 보정본(④ 그림자 제거 · 스캔 필터 전)에 인페인팅한 뒤
     // ④ 그림자 제거 · 스캔 필터를 다시 입힌다.
     const geom = geomCanvasRef.current;
@@ -811,6 +956,9 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     maskRef.current = null;
     setHasMask(false);
     setMaskPixelCount(0);
+    // 이미지가 바뀌었으므로 이전 마스크 되돌리기 스택은 초기화한다.
+    undoStackRef.current = [];
+    setUndoDepth(0);
     const filtered = applyScanFilter(cleaned, { mode: filterMode, removeShadow });
     currentCanvasRef.current = filtered;
     renderResultToPreview(filtered);
@@ -830,6 +978,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     maskRef.current = null;
     setHasMask(false);
     setMaskPixelCount(0);
+    brushRef.current = null;
+    undoStackRef.current = [];
+    setUndoDepth(0);
+    setBrushMode('none');
     inpaintedRef.current = false;
     appliedGeomKeyRef.current = null;
     appliedFilterKeyRef.current = null;
@@ -854,6 +1006,11 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     if (!current || saving) return;
     setSaving(true);
     try {
+      // '원본' 필터 — 재압축 없이 최초 원본 파일을 그대로 돌려준다(원본 픽셀 · 원래 크기 그대로 복원).
+      if (filterMode === 'original') {
+        await onSave(source.file, source);
+        return;
+      }
       const blob = await new Promise<Blob | null>((resolve) => {
         current.toBlob(resolve, 'image/jpeg', 0.92);
       });
@@ -939,6 +1096,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                   removeShadow={removeShadow}
                   uvdocActive={uvdocActive}
                   perspectiveOn={perspectiveOn}
+                  brushMode={brushMode}
+                  onBrushModeToggle={handleBrushModeToggle}
+                  undoDepth={undoDepth}
+                  onUndo={handleUndo}
                   previewCanvasRef={previewCanvasRef}
                   overlayCanvasRef={overlayCanvasRef}
                   onOverlayPointerDown={handleOverlayPointerDown}
@@ -952,7 +1113,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                 {/* 컨트롤 */}
                 <ScanControlPanel
                   perspectiveOn={perspectiveOn}
-                  onPerspectiveChange={setPerspectiveOn}
+                  onPerspectiveChange={handlePerspectiveChange}
                   detection={detection}
                   uvdocOn={uvdocOn}
                   uvdocReady={uvdocReady}
@@ -968,11 +1129,13 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                   onCancelCorners={handleCancelCorners}
                   onResetCorners={handleResetCorners}
                   removeShadow={removeShadow}
-                  onRemoveShadowChange={setRemoveShadow}
+                  onRemoveShadowChange={handleRemoveShadowChange}
                   filterMode={filterMode}
-                  onFilterModeChange={setFilterMode}
+                  onFilterModeChange={handleFilterModeChange}
                   brushMode={brushMode}
-                  onBrushModeChange={setBrushMode}
+                  onBrushModeToggle={handleBrushModeToggle}
+                  undoDepth={undoDepth}
+                  onUndo={handleUndo}
                   brushSize={brushSize}
                   onBrushSizeChange={setBrushSize}
                   maskPixelCount={maskPixelCount}

@@ -798,6 +798,82 @@ export function cloneCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
   return copy;
 }
 
+// ---------------------------------------------------------------------------
+// 2-b. 기하 보정 결과의 A4 비율 정규화
+// ---------------------------------------------------------------------------
+
+/** A4 용지 표준 비율 — 짧은 변 / 긴 변 = 210 / 297 (≈ 0.7071) */
+export const A4_SHORT_RATIO = 210 / 297;
+/** 기하 보정 결과를 정규화하는 A4 캔버스의 긴 변(px) */
+export const A4_LONG_SIDE = 1600;
+/** A4 캔버스의 짧은 변(px) — Math.round(1600 × 210 / 297) = 1131 */
+export const A4_SHORT_SIDE = Math.round(A4_LONG_SIDE * A4_SHORT_RATIO);
+
+export interface A4FitLayout {
+  /** A4 캔버스 크기(px) — 세로 1131×1600 · 가로 1600×1131 */
+  canvasWidth: number;
+  canvasHeight: number;
+  /** 보정 결과가 가로로 긴 문서인지 — true 면 가로 A4(297:210) */
+  landscape: boolean;
+  /** A4 캔버스 안에 종횡비 그대로(contain) 중앙 배치되는 내용 영역 */
+  content: { x: number; y: number; width: number; height: number };
+  /** 내용 배율 — 가로·세로 같은 배율이라 글자 · 도형이 찌그러지지 않는다 */
+  scale: number;
+}
+
+/**
+ * 기하 보정 결과 크기(width × height)를 표준 A4 비율로 정규화할 배치를 계산한다.
+ * - 세로 문서(width ≤ height) → 210:297 · 가로 문서(width > height) → 297:210 자동 판별
+ * - 내용은 종횡비 유지(contain)로 A4 캔버스 중앙에 배치 → 찌그러짐 없음, 남는 영역은 흰색 여백
+ */
+export function computeA4Layout(width: number, height: number): A4FitLayout {
+  const sw = Math.max(1, width);
+  const sh = Math.max(1, height);
+  const landscape = sw > sh;
+  const canvasWidth = landscape ? A4_LONG_SIDE : A4_SHORT_SIDE;
+  const canvasHeight = landscape ? A4_SHORT_SIDE : A4_LONG_SIDE;
+  const scale = Math.min(canvasWidth / sw, canvasHeight / sh);
+  const contentWidth = sw * scale;
+  const contentHeight = sh * scale;
+  return {
+    canvasWidth,
+    canvasHeight,
+    landscape,
+    content: {
+      x: (canvasWidth - contentWidth) / 2,
+      y: (canvasHeight - contentHeight) / 2,
+      width: contentWidth,
+      height: contentHeight,
+    },
+    scale,
+  };
+}
+
+/**
+ * 기하 보정 결과 캔버스를 표준 A4 비율 캔버스(흰 배경 #FFFFFF) 중앙에 종횡비 그대로(contain) 배치한다.
+ * 결과 캔버스는 항상 정확히 같은 A4 크기(세로 1131×1600 · 가로 1600×1131)다.
+ */
+export function normalizeToA4(source: HTMLCanvasElement): HTMLCanvasElement {
+  const layout = computeA4Layout(source.width, source.height);
+  const dest = document.createElement('canvas');
+  dest.width = layout.canvasWidth;
+  dest.height = layout.canvasHeight;
+  const ctx = dest.getContext('2d');
+  if (!ctx) return cloneCanvas(source);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, dest.width, dest.height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(
+    source,
+    layout.content.x,
+    layout.content.y,
+    layout.content.width,
+    layout.content.height,
+  );
+  return dest;
+}
+
 /**
  * (u, v) → (x, y) 호모그래피 행렬(3×3, 마지막 원소 1)을 가우스 소거(pivoting)로 푼다.
  * 반환: [h0..h7, 1] (row-major)
@@ -850,6 +926,8 @@ function solveHomography(
 /**
  * 4점 호모그래피로 기울어진 문서를 평면 직사각형으로 보정한다.
  * `corners` 는 정규화 좌표(0~1)이며 반환은 새 캔버스다.
+ * 결과는 **표준 A4 비율**로 정규화된다 — 보정된 문서를 종횡비 유지(contain)로 A4 캔버스(흰 배경 #FFFFFF)
+ * 중앙에 배치하므로, 촬영 각도 · 검출 박스와 무관하게 모든 사진이 같은 비율(세로 210:297 · 가로 297:210)로 떨어진다.
  */
 export function warpPerspective(
   sourceCanvas: HTMLCanvasElement,
@@ -873,43 +951,62 @@ export function warpPerspective(
     outH = Math.max(16, Math.round(outH * scale));
   }
 
+  // 보정된 문서(outW × outH)를 A4 캔버스 중앙에 종횡비 그대로(contain) 배치한다.
+  const layout = computeA4Layout(outW, outH);
+  const destW = layout.canvasWidth;
+  const destH = layout.canvasHeight;
+  const content = layout.content;
+
   const dest = document.createElement('canvas');
-  dest.width = outW;
-  dest.height = outH;
+  dest.width = destW;
+  dest.height = destH;
   const destCtx = dest.getContext('2d');
   const srcCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
   if (!destCtx || !srcCtx) return cloneCanvas(sourceCanvas);
 
   const H = solveHomography(
     [
-      { x: 0, y: 0 },
-      { x: outW, y: 0 },
-      { x: outW, y: outH },
-      { x: 0, y: outH },
+      { x: content.x, y: content.y },
+      { x: content.x + content.width, y: content.y },
+      { x: content.x + content.width, y: content.y + content.height },
+      { x: content.x, y: content.y + content.height },
     ],
     [tl, tr, br, bl],
   );
   if (!H) {
-    destCtx.drawImage(sourceCanvas, 0, 0, outW, outH);
+    destCtx.fillStyle = '#FFFFFF';
+    destCtx.fillRect(0, 0, destW, destH);
+    destCtx.drawImage(sourceCanvas, content.x, content.y, content.width, content.height);
     return dest;
   }
 
   const srcData = srcCtx.getImageData(0, 0, sw, sh).data;
-  const outImage = destCtx.createImageData(outW, outH);
+  const outImage = destCtx.createImageData(destW, destH);
   const out = outImage.data;
   const [h0, h1, h2, h3, h4, h5, h6, h7] = H;
+  const contentRight = content.x + content.width;
+  const contentBottom = content.y + content.height;
   let p = 0;
-  for (let v = 0; v < outH; v += 1) {
+  for (let v = 0; v < destH; v += 1) {
     const vv = v + 0.5;
-    for (let u = 0; u < outW; u += 1) {
+    for (let u = 0; u < destW; u += 1) {
       const uu = u + 0.5;
+      // A4 캔버스의 여백(문서 바깥)은 흰색(#FFFFFF)
+      if (uu < content.x || uu > contentRight || vv < content.y || vv > contentBottom) {
+        out[p] = 255;
+        out[p + 1] = 255;
+        out[p + 2] = 255;
+        out[p + 3] = 255;
+        p += 4;
+        continue;
+      }
       const den = h6 * uu + h7 * vv + 1;
       const sx = (h0 * uu + h1 * vv + h2) / den - 0.5;
       const sy = (h3 * uu + h4 * vv + h5) / den - 0.5;
       if (sx < -1 || sy < -1 || sx > sw || sy > sh) {
-        out[p] = 250;
-        out[p + 1] = 250;
-        out[p + 2] = 250;
+        out[p] = 255;
+        out[p + 1] = 255;
+        out[p + 2] = 255;
         out[p + 3] = 255;
         p += 4;
         continue;

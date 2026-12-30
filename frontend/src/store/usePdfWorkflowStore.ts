@@ -12,8 +12,15 @@ export type WorkflowMode = 'image-to-pdf' | 'pdf-to-image';
  */
 export interface WorkflowFile {
   id: string;
-  /** image: 첨부한 이미지 파일 / pdf-page: 페이지가 속한 원본 PDF File (공유 참조) */
+  /** image: 현재 항목의 이미지 파일(보정 후에는 보정 결과) / pdf-page: 페이지가 속한 원본 PDF File (공유 참조) */
   file: File;
+  /**
+   * image: 최초 첨부·촬영 시점의 **컬러 원본** 스냅샷.
+   * 스캔 보정(`replaceFile`)으로 `file`이 보정 결과로 바뀌어도 원본은 여기 그대로 보존된다.
+   * → 일괄 보정 큐 · 개별 보정 모달은 항상 이 원본을 입력으로 다시 보정하고,
+   *   `원본` 필터는 이 파일로 즉시 되돌린다. (pdf-page 에는 없다)
+   */
+  originalFile?: File;
   /** pdf-page: 원본 PDF File 참조 — 여러 페이지 항목이 같은 File 객체를 공유한다 */
   sourceFile?: File;
   kind: 'image' | 'pdf-page';
@@ -126,7 +133,7 @@ export interface WorkflowActions {
     onProgress?: (done: number, total: number) => void,
   ) => Promise<{ added: number; errors: string[] }>;
   removeFile: (id: string) => void;
-  /** 기존 항목(같은 순서 · id 유지)을 보정한 새 이미지 파일로 교체한다. */
+  /** 기존 항목(같은 순서 · id 유지)을 보정한 새 이미지 파일로 교체한다. 최초 보정이면 지금 파일을 `originalFile`로 스냅샷한다. */
   replaceFile: (id: string, file: File) => Promise<boolean>;
   /** 순서를 옮긴다(드래그 · 묶음 드래그 · 선택 툴바 이동). 순서가 실제로 바뀌면 정렬 기준이 `manual` 로 전환된다. */
   moveFilesTo: (ids: string[], targetId: string | null, before: boolean) => void;
@@ -266,19 +273,33 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
     const replacement = ready[0];
     if (!replacement) return false;
     // 여전히 같은 위치에 항목이 있는지 다시 확인한다.
-    const stillThere = get().files.some((item) => item.id === id);
+    const stillThere = get().files.find((item) => item.id === id);
     if (!stillThere) {
       if (replacement.previewUrl) URL.revokeObjectURL(replacement.previewUrl);
       return false;
     }
+    // 최초 보정 전이면 지금 파일을 컬러 원본으로 스냅샷해 둔다 — 이후 보정은 항상 이 원본에서 다시 시작한다.
+    // (이미 원본이 있으면 그대로 유지해, 여러 번 보정해도 최초 원본이 손실되지 않는다)
+    const originalFile =
+      target.kind === 'image' ? (target.originalFile ?? target.file) : undefined;
     set((state) => {
       const index = state.files.findIndex((item) => item.id === id);
       if (index < 0) return state;
       const next = [...state.files];
-      next[index] = { ...replacement, id: target.id, kind: target.kind };
+      next[index] = {
+        ...replacement,
+        id: target.id,
+        kind: target.kind,
+        ...(originalFile ? { originalFile } : {}),
+      };
       return { files: next };
     });
-    if (target.previewUrl) URL.revokeObjectURL(target.previewUrl);
+    // 이전 미리보기 ObjectURL 은 새 미리보기로 타일 DOM(<img src>)이 바뀐 뒤에 해제한다.
+    // (set 직후 즉시 해제하면 아직 불러오는 중인 썸네일이 해제된 주소를 읽어 콘솔 ERR_FILE_NOT_FOUND 가 난다)
+    const stalePreviewUrl = stillThere.previewUrl;
+    if (stalePreviewUrl) {
+      window.setTimeout(() => URL.revokeObjectURL(stalePreviewUrl), 1000);
+    }
     return true;
   },
 

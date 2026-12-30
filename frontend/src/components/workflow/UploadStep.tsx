@@ -158,7 +158,8 @@ export default function UploadStep() {
 
   const openEnhanceForTile = (file: WorkflowFile) => {
     if (!isImageMode || file.kind !== 'image') return;
-    setEnhanceSource({ mode: 'replace', file: file.file, fileId: file.id });
+    // 이미 자동 그레이 등으로 보정된 타일이어도 모달은 항상 **최초 컬러 원본**을 입력으로 쓴다.
+    setEnhanceSource({ mode: 'replace', file: file.originalFile ?? file.file, fileId: file.id });
   };
 
   const handleEnhanceSave = async (savedFile: File, source: EnhanceSource) => {

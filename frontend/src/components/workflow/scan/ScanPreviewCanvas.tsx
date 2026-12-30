@@ -1,8 +1,8 @@
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
-import { Info, Loader2 } from 'lucide-react';
+import { Brush, Eraser, Info, Loader2, Undo2 } from 'lucide-react';
 import { cn } from '../../../utils/cn';
 import type { DocCorners, ScanFilterMode } from '../../../utils/docScan';
-import { FILTER_LABEL } from './ScanControlPanel';
+import { FILTER_LABEL, type ActiveBrushMode, type BrushMode } from './ScanControlPanel';
 
 export const CORNER_KEYS: Array<keyof DocCorners> = ['tl', 'tr', 'br', 'bl'];
 
@@ -27,6 +27,10 @@ export interface ScanPreviewCanvasProps {
   removeShadow: boolean;
   uvdocActive: boolean;
   perspectiveOn: boolean;
+  brushMode: BrushMode;
+  onBrushModeToggle: (mode: ActiveBrushMode) => void;
+  undoDepth: number;
+  onUndo: () => void;
   previewCanvasRef: RefObject<HTMLCanvasElement | null>;
   overlayCanvasRef: RefObject<HTMLCanvasElement | null>;
   onOverlayPointerDown: (event: ReactPointerEvent<HTMLCanvasElement>) => void;
@@ -56,6 +60,10 @@ export default function ScanPreviewCanvas({
   removeShadow,
   uvdocActive,
   perspectiveOn,
+  brushMode,
+  onBrushModeToggle,
+  undoDepth,
+  onUndo,
   previewCanvasRef,
   overlayCanvasRef,
   onOverlayPointerDown,
@@ -65,6 +73,8 @@ export default function ScanPreviewCanvas({
   onCornerPointerMove,
   onCornerPointerUp,
 }: ScanPreviewCanvasProps) {
+  const brushOn = brushMode !== 'none';
+  const showBrushBar = !adjustingCorners;
   return (
     <div className="min-w-0">
       <div
@@ -77,6 +87,8 @@ export default function ScanPreviewCanvas({
         data-uvdoc-running={uvdocRunning ? 'true' : 'false'}
         data-uvdoc-elapsed-ms={uvdocElapsedMs !== null ? String(uvdocElapsedMs) : ''}
         data-uvdoc-infer-ms={uvdocInferMs !== null ? String(uvdocInferMs) : ''}
+        data-brush-mode={brushMode}
+        data-brush-undo-depth={String(undoDepth)}
         className="relative mx-auto w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-inner"
         style={{
           aspectRatio:
@@ -102,10 +114,71 @@ export default function ScanPreviewCanvas({
           onPointerUp={onOverlayPointerUp}
           onPointerCancel={onOverlayPointerUp}
           className={cn(
-            'absolute inset-0 h-full w-full touch-none select-none',
-            adjustingCorners ? 'pointer-events-none' : 'cursor-crosshair',
+            'absolute inset-0 h-full w-full select-none',
+            adjustingCorners
+              ? 'pointer-events-none touch-none'
+              : brushOn
+                ? 'cursor-crosshair touch-none'
+                : 'touch-pan-y cursor-default',
           )}
+          style={adjustingCorners ? undefined : { touchAction: brushOn ? 'none' : 'pan-y' }}
         />
+        {showBrushBar && (
+          <div
+            data-testid="canvas-brush-toolbar"
+            role="toolbar"
+            aria-label="손가락 지우기 도구"
+            className="absolute bottom-3 left-1/2 z-30 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-nowrap items-center gap-1 rounded-full border border-white/10 bg-slate-900/75 p-1 shadow-lg shadow-slate-900/20 backdrop-blur-sm"
+          >
+            <button
+              type="button"
+              data-testid="canvas-brush-toggle"
+              aria-pressed={brushMode === 'add'}
+              onClick={() => onBrushModeToggle('add')}
+              className={cn(
+                'inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold transition-colors',
+                brushMode === 'add'
+                  ? 'bg-rose-500 text-white shadow'
+                  : 'text-slate-100 hover:bg-white/10',
+              )}
+            >
+              <Brush className="h-3.5 w-3.5" aria-hidden />
+              브러쉬
+            </button>
+            <button
+              type="button"
+              data-testid="canvas-eraser-toggle"
+              aria-pressed={brushMode === 'erase'}
+              onClick={() => onBrushModeToggle('erase')}
+              className={cn(
+                'inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold transition-colors',
+                brushMode === 'erase'
+                  ? 'bg-slate-100 text-slate-900 shadow'
+                  : 'text-slate-100 hover:bg-white/10',
+              )}
+            >
+              <Eraser className="h-3.5 w-3.5" aria-hidden />
+              지우개
+            </button>
+            <span className="mx-0.5 h-5 w-px shrink-0 bg-white/20" aria-hidden />
+            <button
+              type="button"
+              data-testid="canvas-brush-undo"
+              aria-label="되돌리기"
+              disabled={undoDepth === 0}
+              onClick={onUndo}
+              className={cn(
+                'inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold transition-colors',
+                undoDepth === 0
+                  ? 'cursor-not-allowed text-slate-400/70'
+                  : 'text-slate-100 hover:bg-white/10',
+              )}
+            >
+              <Undo2 className="h-3.5 w-3.5" aria-hidden />
+              되돌리기
+            </button>
+          </div>
+        )}
         {adjustingCorners && (
           <span className="pointer-events-none absolute left-2 top-2 z-20 rounded-full bg-slate-900/80 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm">
             모서리 조정 중 · 원본 이미지
@@ -157,7 +230,9 @@ export default function ScanPreviewCanvas({
           <Info className="h-3 w-3 shrink-0" aria-hidden />
           {adjustingCorners
             ? '파란 핸들 4개를 문서 모서리에 맞춘 뒤 기울기 보정 적용을 누르세요'
-            : '손가락은 붉은 마스크로 확인하고 브러시로 보정하세요'}
+            : brushOn
+              ? '사진을 드래그해 붉은 마스크를 칠하거나 지우세요'
+              : '손가락은 붉은 마스크로 확인하세요 · 칠하려면 사진 위 브러쉬를 켜세요'}
         </span>
       </div>
     </div>

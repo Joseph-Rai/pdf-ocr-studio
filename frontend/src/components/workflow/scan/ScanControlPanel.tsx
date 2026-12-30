@@ -10,6 +10,7 @@ import {
   RotateCcw,
   ScanLine,
   SlidersHorizontal,
+  Undo2,
   Wand2,
 } from 'lucide-react';
 import Button from '../../ui/Button';
@@ -19,7 +20,8 @@ import type { ScanFilterMode } from '../../../utils/docScan';
 import type { ModelProgress } from '../../../utils/modelLoader';
 import { UVDOC_MODEL_SIZE_BYTES } from '../../../utils/uvdoc';
 
-export type BrushMode = 'add' | 'erase';
+export type BrushMode = 'none' | 'add' | 'erase';
+export type ActiveBrushMode = Exclude<BrushMode, 'none'>;
 
 export const FILTER_OPTIONS: Array<{ mode: ScanFilterMode; label: string }> = [
   { mode: 'original', label: '원본' },
@@ -99,7 +101,9 @@ export interface ScanControlPanelProps {
   filterMode: ScanFilterMode;
   onFilterModeChange: (mode: ScanFilterMode) => void;
   brushMode: BrushMode;
-  onBrushModeChange: (mode: BrushMode) => void;
+  onBrushModeToggle: (mode: ActiveBrushMode) => void;
+  undoDepth: number;
+  onUndo: () => void;
   brushSize: number;
   onBrushSizeChange: (size: number) => void;
   maskPixelCount: number;
@@ -132,7 +136,9 @@ export default function ScanControlPanel({
   filterMode,
   onFilterModeChange,
   brushMode,
-  onBrushModeChange,
+  onBrushModeToggle,
+  undoDepth,
+  onUndo,
   brushSize,
   onBrushSizeChange,
   maskPixelCount,
@@ -141,6 +147,8 @@ export default function ScanControlPanel({
   onApplyInpaint,
   onResetOriginal,
 }: ScanControlPanelProps) {
+  const brushAvailable = !adjustingCorners;
+  const undoDisabled = undoDepth === 0 || adjustingCorners;
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <section
@@ -375,9 +383,11 @@ export default function ScanControlPanel({
             type="button"
             data-testid="brush-add"
             aria-pressed={brushMode === 'add'}
-            onClick={() => onBrushModeChange('add')}
+            disabled={!brushAvailable}
+            onClick={() => onBrushModeToggle('add')}
             className={cn(
               'inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border text-[12px] font-semibold transition-colors',
+              !brushAvailable && 'cursor-not-allowed opacity-50',
               brushMode === 'add'
                 ? 'border-rose-300 bg-rose-50 text-rose-700'
                 : 'border-slate-200 bg-white text-slate-600 hover:border-rose-200',
@@ -390,9 +400,11 @@ export default function ScanControlPanel({
             type="button"
             data-testid="brush-erase"
             aria-pressed={brushMode === 'erase'}
-            onClick={() => onBrushModeChange('erase')}
+            disabled={!brushAvailable}
+            onClick={() => onBrushModeToggle('erase')}
             className={cn(
               'inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border text-[12px] font-semibold transition-colors',
+              !brushAvailable && 'cursor-not-allowed opacity-50',
               brushMode === 'erase'
                 ? 'border-slate-400 bg-slate-100 text-slate-800'
                 : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300',
@@ -401,7 +413,28 @@ export default function ScanControlPanel({
             <Eraser className="h-3.5 w-3.5" aria-hidden />
             지우개
           </button>
+          <button
+            type="button"
+            data-testid="brush-undo"
+            aria-label="되돌리기"
+            disabled={undoDisabled}
+            onClick={onUndo}
+            className={cn(
+              'inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[12px] font-semibold text-slate-600 transition-colors hover:border-slate-300 hover:text-slate-800',
+              undoDisabled && 'cursor-not-allowed opacity-40 hover:border-slate-200 hover:text-slate-600',
+            )}
+          >
+            <Undo2 className="h-3.5 w-3.5" aria-hidden />
+            되돌리기
+          </button>
         </div>
+        <p className="mt-1.5 break-keep text-[11px] leading-snug text-slate-500">
+          {brushMode === 'none'
+            ? '브러시·지우개는 꺼져 있어 사진을 밀어도 칠해지지 않습니다. 직접 칠할 때만 누르세요.'
+            : brushMode === 'add'
+              ? '브러시가 켜져 있습니다. 사진을 드래그해 지울 영역을 추가하세요. 같은 버튼을 다시 누르면 꺼집니다.'
+              : '지우개가 켜져 있습니다. 사진을 드래그해 마스크를 지우세요. 같은 버튼을 다시 누르면 꺼집니다.'}
+        </p>
         <label className="mt-2.5 flex items-center gap-2 text-[11.5px] font-semibold text-slate-600">
           <span className="w-[68px] shrink-0 whitespace-nowrap">브러시 크기</span>
           <input

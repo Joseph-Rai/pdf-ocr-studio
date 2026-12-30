@@ -23,6 +23,8 @@ export interface PreparedFile {
   id: string;
   /** image: 첨부한 이미지 파일 / pdf-page: 페이지가 속한 원본 PDF File (여러 페이지가 공유) */
   file: File;
+  /** image: 최초 첨부 시점의 컬러 원본 파일(보정 후에도 보존) — pdf-page 에는 없다 */
+  originalFile?: File;
   /** pdf-page: 공유 원본 PDF File 참조 */
   sourceFile?: File;
   kind: 'image' | 'pdf-page';
@@ -73,6 +75,7 @@ export async function prepareFiles(
         ready.push({
           id: createFileId(),
           file,
+          originalFile: file,
           kind: 'image',
           previewUrl,
           width: size.width,
