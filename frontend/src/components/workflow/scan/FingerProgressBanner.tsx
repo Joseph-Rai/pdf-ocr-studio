@@ -1,0 +1,118 @@
+import { AlertCircle, Check, Loader2 } from 'lucide-react';
+import { cn } from '../../../utils/cn';
+
+/**
+ * 상단 고정(fixed) 손가락 지우기 진행 배너의 상태.
+ * - `preparing`: 지우기 도구를 처음 준비하는 중(내려받기 진행률 `percent` 0~100, 모르면 null)
+ * - `restoring`: 선택한 손가락 영역을 실제로 지우는 중(잠시 화면이 멈춰 보일 수 있음)
+ * - `done`: 방금 지우기를 마침 — 잠깐 보여 주고 자동으로 숨긴다
+ * - `warn`: 취소 · 실패 안내 — 잠깐 보여 주고 자동으로 숨긴다
+ */
+export type FingerBannerState =
+  | { kind: 'preparing'; percent: number | null }
+  | { kind: 'restoring' }
+  | { kind: 'done'; message: string }
+  | { kind: 'warn'; message: string };
+
+export interface FingerProgressBannerProps {
+  state: FingerBannerState | null;
+}
+
+/**
+ * 화면 최상단 `fixed` 플로팅 배너 — 손가락 지우기 진행 상태를 모달 스크롤 위치와 무관하게 보여 준다.
+ *
+ * - 모바일 `safe-area-inset-top` 을 반영해 `top-[max(0.75rem,env(safe-area-inset-top))]` 에 띄운다.
+ * - `z-[120]` 으로 모달(`z-50`) · 미리보기 툴바(`z-30`)보다 위에 표시하고, `pointer-events-none` 이라 조작을 막지 않는다.
+ * - 화면 문구는 친근한 표현만 쓰고 기술 용어(모델 · 형식 · 용량 등)는 노출하지 않는다.
+ */
+export default function FingerProgressBanner({ state }: FingerProgressBannerProps) {
+  if (!state) return null;
+
+  const percent =
+    state.kind === 'preparing' && state.percent !== null
+      ? Math.max(0, Math.min(100, Math.round(state.percent)))
+      : null;
+
+  return (
+    <div
+      data-testid="finger-progress-banner"
+      data-state={state.kind}
+      data-percent={percent !== null ? String(percent) : ''}
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none fixed left-1/2 top-[max(0.75rem,env(safe-area-inset-top))] z-[120] w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2 overflow-hidden rounded-2xl border border-white/10 bg-slate-900/90 text-white shadow-xl shadow-slate-950/30 backdrop-blur-md"
+    >
+      <div className="flex items-center gap-2 px-3.5 py-2.5">
+        {state.kind === 'preparing' || state.kind === 'restoring' ? (
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-300" aria-hidden />
+        ) : state.kind === 'done' ? (
+          <span
+            data-testid="finger-progress-banner-icon"
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-300"
+          >
+            <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />
+          </span>
+        ) : (
+          <span
+            data-testid="finger-progress-banner-icon"
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-400/20 text-amber-300"
+          >
+            <AlertCircle className="h-3.5 w-3.5" aria-hidden />
+          </span>
+        )}
+        <div className="min-w-0">
+          {state.kind === 'preparing' ? (
+            <p
+              data-testid="finger-progress-banner-text"
+              className="whitespace-nowrap text-[12.5px] font-semibold leading-5"
+            >
+              지우기 도구 준비 중…{percent !== null ? ` ${percent}%` : ''}
+            </p>
+          ) : state.kind === 'restoring' ? (
+            <>
+              <p
+                data-testid="finger-progress-banner-text"
+                className="whitespace-nowrap text-[12.5px] font-semibold leading-5"
+              >
+                자연스럽게 지우는 중…
+              </p>
+              <p
+                data-testid="finger-progress-banner-sub"
+                className="whitespace-nowrap text-[11px] leading-4 text-slate-300"
+              >
+                잠시 화면이 멈춘 듯 보여도 곧 마무리돼요
+              </p>
+            </>
+          ) : (
+            <p
+              data-testid="finger-progress-banner-text"
+              className="whitespace-nowrap text-[12.5px] font-semibold leading-5"
+            >
+              {state.message}
+            </p>
+          )}
+        </div>
+      </div>
+      {state.kind === 'preparing' && (
+        <div
+          data-testid="finger-progress-banner-track"
+          role="progressbar"
+          aria-label="지우기 도구 준비 진행률"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent ?? undefined}
+          className="h-[3px] w-full bg-white/10"
+        >
+          <div
+            data-testid="finger-progress-banner-fill"
+            className={cn(
+              'h-full rounded-r-full bg-sky-400 transition-[width] duration-150',
+              percent === null && 'w-1/2 animate-pulse',
+            )}
+            style={percent !== null ? { width: `${percent}%` } : undefined}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

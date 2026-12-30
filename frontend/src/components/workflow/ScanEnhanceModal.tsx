@@ -5,10 +5,12 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertCircle, Check, Loader2, Sparkles, X } from 'lucide-react';
 import Button from '../ui/Button';
 import ScanPreviewCanvas, { CORNER_KEYS } from './scan/ScanPreviewCanvas';
 import ScanControlPanel, { type ActiveBrushMode, type BrushMode } from './scan/ScanControlPanel';
+import FingerProgressBanner, { type FingerBannerState } from './scan/FingerProgressBanner';
 import {
   applyScanFilter,
   cloneCanvas,
@@ -253,6 +255,15 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const [fingerBusy, setFingerBusy] = useState(false);
   const [fingerPreparing, setFingerPreparing] = useState(false);
   const [fingerProgress, setFingerProgress] = useState<ModelProgress | null>(null);
+  /**
+   * 방금 끝난 손가락 지우기의 완료 · 취소 · 실패 안내 — 상단 고정 배너에 잠깐 보여 주고 자동으로 숨긴다.
+   * (진행 중 상태는 `fingerBusy` · `fingerPreparing` · `fingerProgress` 로 계산한다)
+   */
+  const [fingerOutcome, setFingerOutcome] = useState<{
+    kind: 'done' | 'warn';
+    message: string;
+  } | null>(null);
+  const fingerOutcomeTimerRef = useRef<number | null>(null);
 
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
   /** `모서리 다시 맞추기` 중인 캔버스(원본 또는 UVDoc 으로 펴진 캔버스) — `자동 인식` 대상 */
@@ -1247,6 +1258,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       uvdocAbortRef.current = null;
       fingerAbortRef.current?.abort();
       fingerAbortRef.current = null;
+      if (fingerOutcomeTimerRef.current !== null) {
+        window.clearTimeout(fingerOutcomeTimerRef.current);
+        fingerOutcomeTimerRef.current = null;
+      }
     };
   }, [handleClose]);
 
@@ -1440,6 +1455,30 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     fingerAbortRef.current?.abort();
   }, []);
 
+  /** 상단 고정 배너의 완료 · 취소 · 실패 안내를 지운다(예약된 자동 숨김 타이머도 함께 정리) */
+  const clearFingerOutcome = useCallback(() => {
+    if (fingerOutcomeTimerRef.current !== null) {
+      window.clearTimeout(fingerOutcomeTimerRef.current);
+      fingerOutcomeTimerRef.current = null;
+    }
+    setFingerOutcome(null);
+  }, []);
+
+  /** 상단 고정 배너에 완료 · 취소 · 실패 안내를 `durationMs` 동안 보여 주고 자동으로 숨긴다 */
+  const showFingerOutcome = useCallback(
+    (outcome: { kind: 'done' | 'warn'; message: string }, durationMs = 1800) => {
+      if (fingerOutcomeTimerRef.current !== null) {
+        window.clearTimeout(fingerOutcomeTimerRef.current);
+      }
+      setFingerOutcome(outcome);
+      fingerOutcomeTimerRef.current = window.setTimeout(() => {
+        fingerOutcomeTimerRef.current = null;
+        setFingerOutcome(null);
+      }, durationMs);
+    },
+    [],
+  );
+
   const handleApplyInpaint = async () => {
     if (fingerBusy) return;
     // ③ 손가락 지우기 — 컬러 기하 보정본(④ 그림자 제거 · 스캔 필터 전)에 인페인팅한 뒤
@@ -1448,6 +1487,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     const mask = maskRef.current;
     if (!geom || !mask) return;
 
+    clearFingerOutcome();
     const controller = new AbortController();
     fingerAbortRef.current = controller;
     setFingerBusy(true);
@@ -1493,11 +1533,21 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
           ? '손가락 영역을 주변 배경에 맞춰 자연스럽게 복원했습니다. 결과를 확인한 뒤 보정 결과 저장을 눌러 주세요.'
           : '손가락 영역을 종이 배경으로 지웠습니다. 결과를 확인한 뒤 보정 결과 저장을 눌러 주세요.',
       );
+      // 상단 고정 배너에 짧은 완료 표시 — 약 1.8초 뒤 자동으로 숨긴다.
+      showFingerOutcome({
+        kind: 'done',
+        message: result.usedLama ? '손가락을 자연스럽게 지웠어요' : '손가락 영역을 지웠어요',
+      });
     } catch (error) {
       if ((error as { name?: string } | null)?.name === 'AbortError') {
         setFingerStatus('지우기 준비를 취소했습니다. 선택한 영역은 그대로 유지됩니다.');
+        showFingerOutcome({ kind: 'warn', message: '지우기를 취소했어요' }, 2000);
       } else {
         setFingerStatus('손가락 영역을 지우지 못했습니다. 다시 시도해 주세요.');
+        showFingerOutcome(
+          { kind: 'warn', message: '손가락을 지우지 못했어요. 다시 시도해 주세요.' },
+          2400,
+        );
       }
     } finally {
       if (fingerAbortRef.current === controller) fingerAbortRef.current = null;
@@ -1541,6 +1591,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     baseDirtyRef.current = false;
     cornerAdjustBackupRef.current = null;
     adjustCanvasRef.current = null;
+    clearFingerOutcome();
     setCornerAutoStatus(null);
     adjustingCornersRef.current = false;
     setAdjustingCorners(false);
@@ -1618,7 +1669,23 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     }
   };
 
+  /**
+   * 화면 상단 고정 배너 상태 — 손가락 지우기가 진행 중이면 진행(준비 · 복원)을, 아니면 방금 끝난 결과를 보여 준다.
+   * 준비 중에는 진행률을 아는 만큼(`phase !== 'ready'`), 준비가 끝난 뒤 추론 단계(`phase === 'ready'`)는 '지우는 중'으로 바꾼다.
+   */
+  const fingerBannerState: FingerBannerState | null = fingerBusy
+    ? fingerPreparing && fingerProgress?.phase !== 'ready'
+      ? {
+          kind: 'preparing',
+          percent: fingerProgress && Number.isFinite(fingerProgress.percent)
+            ? fingerProgress.percent
+            : null,
+        }
+      : { kind: 'restoring' }
+    : fingerOutcome;
+
   return (
+    <>
     <div
       role="dialog"
       aria-modal="true"
@@ -1786,5 +1853,13 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         )}
       </div>
     </div>
+    {/*
+      모달 스크롤 위치와 무관하게 화면 최상단에 고정되는 손가락 지우기 진행 배너.
+      모달 루트의 `backdrop-blur` · `overflow-y-auto` 안에서는 fixed 가 스크롤을 따라갈 수 있어
+      `document.body` 로 포털 렌더한다(`z-[120]` 이라 모달 `z-50` 보다 위).
+    */}
+    {phase === 'ready' &&
+      createPortal(<FingerProgressBanner state={fingerBannerState} />, document.body)}
+    </>
   );
 }

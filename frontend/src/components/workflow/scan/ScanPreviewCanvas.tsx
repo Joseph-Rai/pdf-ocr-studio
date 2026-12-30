@@ -326,7 +326,7 @@ export default function ScanPreviewCanvas({
             data-finger-busy={fingerBusy ? 'true' : 'false'}
             role="toolbar"
             aria-label="손가락 지우기 도구"
-            className="absolute bottom-2.5 left-1/2 z-30 flex w-max max-w-[calc(100%-16px)] -translate-x-1/2 flex-nowrap items-center gap-0.5 whitespace-nowrap rounded-full border border-white/10 bg-slate-900/80 p-1 shadow-lg shadow-slate-900/20 backdrop-blur-sm sm:bottom-3 sm:gap-1"
+            className="absolute bottom-2.5 left-1/2 z-30 flex w-max max-w-[calc(100%-16px)] -translate-x-1/2 flex-nowrap items-center gap-0.5 whitespace-nowrap rounded-full border border-white/10 bg-slate-900/90 p-1.5 shadow-lg shadow-slate-900/25 backdrop-blur-md sm:bottom-3 sm:gap-1"
           >
             {/* ✨ 자동 — 테두리 피부톤으로 손가락 마스크를 바로 잡아 준다 */}
             <button
@@ -377,44 +377,44 @@ export default function ScanPreviewCanvas({
               <Eraser className="h-3.5 w-3.5 shrink-0" aria-hidden />
               지우개
             </button>
+            {/* 모바일(sm 미만)에서는 아이콘만 — 5개 버튼이 한 줄에 여유롭게 들어가도록 */}
             <button
               type="button"
               data-testid="canvas-brush-undo"
-              aria-label="마스크 되돌리기"
+              aria-label="되돌리기"
               title="마스크 되돌리기"
               disabled={undoDepth === 0 || fingerBusy}
               onClick={onUndo}
               className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed sm:h-9 sm:px-2.5 sm:text-[12px]',
+                'inline-flex h-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed sm:h-9 sm:px-2.5 sm:text-[12px]',
                 undoDepth === 0 || fingerBusy
                   ? 'text-slate-400/70'
                   : 'text-slate-100 hover:bg-white/10',
               )}
             >
               <Undo2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              되돌리기
+              <span className="hidden sm:inline">되돌리기</span>
             </button>
-            {/* 지울 영역이 잡히면 오른쪽에 파란 강조 `지우기`가 쏙 등장 */}
+            {/* 지울 영역이 잡히면 오른쪽에 화이트 pill `지우기`가 쏙 등장 — 다크 글래스 툴바 위에서 선명하게 대비된다 */}
             {hasMask && (
-              <>
-                <span className="mx-0.5 h-5 w-px shrink-0 bg-white/20" aria-hidden />
-                <button
-                  type="button"
-                  data-testid="floating-erase-button"
-                  aria-label="선택 영역 지우기"
-                  title="선택한 손가락 영역을 주변 배경에 맞춰 지웁니다"
-                  disabled={fingerBusy}
-                  onClick={onApplyInpaint}
-                  className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-blue-500 px-1.5 text-[11px] font-bold text-white shadow-md shadow-blue-900/30 transition-colors hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-70 sm:h-9 sm:px-2.5 sm:text-[12px]"
-                >
-                  {fingerBusy ? (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
-                  ) : (
-                    <Eraser className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                  )}
-                  지우기
-                </button>
-              </>
+              <button
+                type="button"
+                data-testid="floating-erase-button"
+                data-busy={fingerBusy ? 'true' : 'false'}
+                aria-label="선택 영역 지우기"
+                aria-busy={fingerBusy}
+                title="선택한 손가락 영역을 주변 배경에 맞춰 지웁니다"
+                disabled={fingerBusy}
+                onClick={onApplyInpaint}
+                className="ml-0.5 inline-flex h-8 min-w-[68px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full bg-white px-2.5 text-[11px] font-bold text-slate-900 shadow-sm ring-1 ring-black/5 transition-transform hover:bg-slate-100 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-85 sm:ml-1 sm:h-9 sm:min-w-[76px] sm:px-3 sm:text-[12px]"
+              >
+                {fingerBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-slate-700" aria-hidden />
+                ) : (
+                  <Eraser className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                )}
+                <span>지우기</span>
+              </button>
             )}
           </div>
         )}
