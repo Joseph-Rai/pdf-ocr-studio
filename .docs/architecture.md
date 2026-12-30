@@ -450,6 +450,7 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 3. 검출된 문서 영역에 **EMA 스무딩된 4모서리**(`CornerSmoother` · alpha 0.4 · 히스테리시스 3프레임 · 큰 변화 0.12 이상이면 리셋)로 부드러운 반투명 에메랄드 다각형 + 4코너 포인트를 그려 촬영될 범위를 보여 준다.
 4. **셔터 촬영 시** 검출용 저해상도 프레임이 아니라 **원본 고해상도 `<video>` 프레임**을 캡처해 원근 보정 + 그림자 제거(ADR-013 파이프라인)로 넘긴다.
 5. **자동 촬영 토글**(기본 OFF · 브라우저 저장소에 남기지 않는 메모리 상태): ON 이면 4모서리 모두 신뢰도 이상 + 직전 프레임 대비 최대 모서리 이동량 ≤ 0.02(화면 2% 이내)가 **0.7초 연속 유지**될 때 원형 진행 게이지가 차오르고 자동으로 촬영해 페이지를 추가한다. 촬영 직후 **1.5초 쿨다운** + 촬영 시점 대비 모서리 이동(또는 16×12 블록 프레임 변화 점수) ≥ 0.06 이어야 재장전되어 같은 화면을 중복 촬영하지 않는다. 자동 촬영은 모달을 닫지 않고 이어서 촬영하며, 수동 셔터는 기존처럼 촬영 후 모달을 닫는다.
+6. **촬영 직후 피드백 · 보정 시점 분리(2026-12-30 멈춤 수정)**: 자동 촬영 직후 0.15초 촬영 플래시(`camera-capture-flash` 키프레임)와 `N장 촬영됨 ✓ · 다음 페이지를 비추세요` 토스트(2.6초)를 띄우고, 하단에 누적 장수를 담은 `N장 촬영됨 · 완료` 배지 버튼을 표시한다. 연속 자동 촬영 중에는 무거운 일괄 보정(1600px 원근 보정 · DocAligner 재추론 · 그림자 제거 필터)을 시작하지 않고 촬영본을 바둑판에만 추가해 두었다가, 모달을 닫을 때(`완료` · 닫기 · 수동 촬영) `UploadStep` 이 모아 둔 페이지를 한꺼번에 `enqueueBatch` 로 넣는다 — 카메라 150ms 감지 루프와 보정 큐가 같은 메인 스레드 · ORT 런타임을 놓고 경합해 프리뷰가 수 초 멈추던 문제를 제거. 안전망으로 `utils/ortMutex.ts` 의 전역 promise 체인(`runOrtExclusive`)이 `docAligner.ts` · `uvdoc.ts` 의 모든 `session.run()` 을 직렬화한다.
 
 **모델 · 표시 규칙**
 
@@ -543,7 +544,7 @@ pdf-ocr-studio/
 | `i18n/` | 다국어 메시지 리소스와 언어 설정. 화면 문자열은 키로 분리해 두고 언어 확장 시 여기에 연결한다 | 사용 중 — `ko.ts` (스텝 메타데이터 · 공통 액션 문구 · 경로→스텝 매핑) |
 | `store/` | 여러 페이지(라우트)에 걸친 전역 클라이언트 상태 관리 — Zustand store | 사용 중 — `usePdfWorkflowStore.ts` (PDF 변환 · 텍스트 인식 워크플로 상태 · 액션, persist 미사용 · 메모리 전용) |
 | `routes/` | 라우트 정의(경로 ↔ 화면 매핑, 인증 가드 라우트 구성). 현재 `App.tsx`에 있는 라우팅을 옮겨 온다 | 사용 중 — `AppRoutes.tsx`, `WorkflowLayout.tsx` (스텝 공통 레이아웃) |
-| `utils/` | 도메인과 무관한 순수 유틸 함수(형식 변환 · 파일 크기 · 다운로드 · 날짜 등) | 사용 중 — `cn.ts`, `format.ts`, `download.ts`, `zip.ts`, `imageFiles.ts`, `pdfjs.ts`, `pdfToImages.ts`, `pdfEngine.ts`, `ocr.ts`, `taskQueue.ts`(5병렬 슬라이딩 윈도우 태스크 큐), `ocrError.ts`(텍스트 인식 오류 진단 분류), `docAligner.ts`(경량 AI 문서 테두리 감지 — DocAligner lcnet100 CDN 지연 로딩), `cornerSmoother.ts`(EMA 모서리 스무딩 · 안정도 판별 · 자동 촬영 게이트) |
+| `utils/` | 도메인과 무관한 순수 유틸 함수(형식 변환 · 파일 크기 · 다운로드 · 날짜 등) | 사용 중 — `cn.ts`, `format.ts`, `download.ts`, `zip.ts`, `imageFiles.ts`, `pdfjs.ts`, `pdfToImages.ts`, `pdfEngine.ts`, `ocr.ts`, `taskQueue.ts`(5병렬 슬라이딩 윈도우 태스크 큐), `ocrError.ts`(텍스트 인식 오류 진단 분류), `docAligner.ts`(경량 AI 문서 테두리 감지 — DocAligner lcnet100 CDN 지연 로딩), `cornerSmoother.ts`(EMA 모서리 스무딩 · 안정도 판별 · 자동 촬영 게이트), `ortMutex.ts`(onnxruntime-web `session.run()` 전역 직렬화 락 — 카메라 감지 루프 · 보정 큐 동시 추론 방지) |
 
 **스타터에서 이어받은 폴더 (현행 유지 · 전환 전)**
 
