@@ -91,6 +91,8 @@ let activeProvider: LamaProvider | null = null;
 let webgpuFailed = false;
 let webgpuSupportPromise: Promise<boolean> | null = null;
 const providerListeners = new Set<(provider: LamaProvider) => void>();
+/** 진행 중인 다운로드를 구독하는 콜백들 (StrictMode 재마운트 · 동시 호출에도 진행률 공유) */
+const progressListeners = new Set<(progress: ModelProgress) => void>();
 
 function createAbortError(): Error {
   if (typeof DOMException !== 'undefined') {
@@ -99,6 +101,16 @@ function createAbortError(): Error {
   const error = new Error('지우개 기능 준비가 취소되었습니다.');
   error.name = 'AbortError';
   return error;
+}
+
+function emitProgress(progress: ModelProgress): void {
+  for (const listener of progressListeners) {
+    try {
+      listener(progress);
+    } catch {
+      // 구독자 오류가 다운로드를 막지 않게 한다.
+    }
+  }
 }
 
 function isAbortError(error: unknown): boolean {
@@ -231,80 +243,88 @@ function lamaSessionOptions(executionProviders: Array<'webgpu' | 'wasm'>): LamaS
  * 2) WebGPU 지원 환경이면 `onnxruntime-web/webgpu` 로 세션 생성(`['webgpu', 'wasm']`).
  *    세션 생성이 실패하면 즉시 `onnxruntime-web/wasm` 단일 스레드(`['wasm']`)로 자동 폴백한다.
  * 3) 입출력 이름 메타데이터(`image`, `mask` → `output`)를 확인한 세션만 캐시한다.
+ *
+ * 진행 중에 여러 호출부가 붙어도(onProgress 리스너 공유) 다운로드는 한 번만 일어난다.
  */
 export async function loadLamaSession(
   onProgress?: (progress: ModelProgress) => void,
   signal?: AbortSignal,
 ): Promise<InferenceSession> {
   if (signal?.aborted) throw createAbortError();
+  if (onProgress) progressListeners.add(onProgress);
 
-  if (cachedSession) {
-    onProgress?.({
-      percent: 100,
-      loadedBytes: LAMA_MODEL_SIZE_BYTES,
-      totalBytes: LAMA_MODEL_SIZE_BYTES,
-      phase: 'ready',
-    });
-    return cachedSession;
-  }
-  if (inflightSession) return inflightSession;
-
-  const pending = (async () => {
-    const buffer = await fetchModelWithProgress({
-      url: LAMA_MODEL_URL,
-      expectedSha256: LAMA_MODEL_SHA256,
-      signal,
-      onProgress,
-    });
-    if (signal?.aborted) throw createAbortError();
-
-    const bytes = new Uint8Array(buffer);
-    cachedModelBytes = bytes;
-
-    let session: InferenceSession | null = null;
-    let provider: LamaProvider = 'wasm';
-
-    const tryWebgpu = !webgpuFailed && (await detectWebGpuSupport());
-    if (tryWebgpu) {
-      if (signal?.aborted) throw createAbortError();
-      try {
-        const webgpuOrt = await loadWebgpuOrt();
-        if (signal?.aborted) throw createAbortError();
-        session = (await webgpuOrt.InferenceSession.create(
-          bytes,
-          lamaSessionOptions(['webgpu', 'wasm']),
-        )) as unknown as InferenceSession;
-        validateLamaSession(session);
-        provider = 'webgpu';
-      } catch (error) {
-        if (signal?.aborted || isAbortError(error)) throw error;
-        // WebGPU 초기화 · 연산자 미지원 오류 → 즉시 WASM 단일 스레드로 자동 폴백
-        webgpuFailed = true;
-        session = null;
-        console.warn('[lama] WebGPU 세션 준비 실패 → WASM으로 자동 폴백합니다.', error);
-      }
-    }
-
-    if (!session) {
-      if (signal?.aborted) throw createAbortError();
-      const wasmOrt = await loadWasmOrt();
-      if (signal?.aborted) throw createAbortError();
-      session = await wasmOrt.InferenceSession.create(bytes, lamaSessionOptions(['wasm']));
-      validateLamaSession(session);
-      provider = 'wasm';
-    }
-    if (signal?.aborted) throw createAbortError();
-
-    cachedSession = session;
-    setActiveProvider(provider);
-    return session;
-  })();
-
-  inflightSession = pending;
   try {
-    return await pending;
+    if (cachedSession) {
+      onProgress?.({
+        percent: 100,
+        loadedBytes: LAMA_MODEL_SIZE_BYTES,
+        totalBytes: LAMA_MODEL_SIZE_BYTES,
+        phase: 'ready',
+      });
+      return cachedSession;
+    }
+    if (inflightSession) return await inflightSession;
+
+    const pending = (async () => {
+      const buffer = await fetchModelWithProgress({
+        url: LAMA_MODEL_URL,
+        expectedSha256: LAMA_MODEL_SHA256,
+        expectedTotalBytes: LAMA_MODEL_SIZE_BYTES,
+        signal,
+        onProgress: (progress) => emitProgress(progress),
+      });
+      if (signal?.aborted) throw createAbortError();
+
+      const bytes = new Uint8Array(buffer);
+      cachedModelBytes = bytes;
+
+      let session: InferenceSession | null = null;
+      let provider: LamaProvider = 'wasm';
+
+      const tryWebgpu = !webgpuFailed && (await detectWebGpuSupport());
+      if (tryWebgpu) {
+        if (signal?.aborted) throw createAbortError();
+        try {
+          const webgpuOrt = await loadWebgpuOrt();
+          if (signal?.aborted) throw createAbortError();
+          session = (await webgpuOrt.InferenceSession.create(
+            bytes,
+            lamaSessionOptions(['webgpu', 'wasm']),
+          )) as unknown as InferenceSession;
+          validateLamaSession(session);
+          provider = 'webgpu';
+        } catch (error) {
+          if (signal?.aborted || isAbortError(error)) throw error;
+          // WebGPU 초기화 · 연산자 미지원 오류 → 즉시 WASM 단일 스레드로 자동 폴백
+          webgpuFailed = true;
+          session = null;
+          console.warn('[lama] WebGPU 세션 준비 실패 → WASM으로 자동 폴백합니다.', error);
+        }
+      }
+
+      if (!session) {
+        if (signal?.aborted) throw createAbortError();
+        const wasmOrt = await loadWasmOrt();
+        if (signal?.aborted) throw createAbortError();
+        session = await wasmOrt.InferenceSession.create(bytes, lamaSessionOptions(['wasm']));
+        validateLamaSession(session);
+        provider = 'wasm';
+      }
+      if (signal?.aborted) throw createAbortError();
+
+      cachedSession = session;
+      setActiveProvider(provider);
+      return session;
+    })();
+
+    inflightSession = pending;
+    try {
+      return await pending;
+    } finally {
+      if (inflightSession === pending) inflightSession = null;
+    }
   } finally {
-    if (inflightSession === pending) inflightSession = null;
+    if (onProgress) progressListeners.delete(onProgress);
   }
 }
 

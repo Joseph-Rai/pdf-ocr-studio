@@ -1671,16 +1671,11 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
 
   /**
    * 화면 상단 고정 배너 상태 — 손가락 지우기가 진행 중이면 진행(준비 · 복원)을, 아니면 방금 끝난 결과를 보여 준다.
-   * 준비 중에는 진행률을 아는 만큼(`phase !== 'ready'`), 준비가 끝난 뒤 추론 단계(`phase === 'ready'`)는 '지우는 중'으로 바꾼다.
+   * 준비 중에는 숫자(% · MB) 없이 `지우기 도구 준비 중…` + indeterminate 바만, 추론 단계(`phase === 'ready'`)는 `지우는 중`으로 바꾼다.
    */
   const fingerBannerState: FingerBannerState | null = fingerBusy
     ? fingerPreparing && fingerProgress?.phase !== 'ready'
-      ? {
-          kind: 'preparing',
-          percent: fingerProgress && Number.isFinite(fingerProgress.percent)
-            ? fingerProgress.percent
-            : null,
-        }
+      ? { kind: 'preparing' }
       : { kind: 'restoring' }
     : fingerOutcome;
 

@@ -3,13 +3,13 @@ import { cn } from '../../../utils/cn';
 
 /**
  * 상단 고정(fixed) 손가락 지우기 진행 배너의 상태.
- * - `preparing`: 지우기 도구를 처음 준비하는 중(내려받기 진행률 `percent` 0~100, 모르면 null)
+ * - `preparing`: 지우기 도구를 처음 준비하는 중 — 숫자(% · MB) 없이 `지우기 도구 준비 중…` + indeterminate 바만 보여 준다
  * - `restoring`: 선택한 손가락 영역을 실제로 지우는 중(잠시 화면이 멈춰 보일 수 있음)
  * - `done`: 방금 지우기를 마침 — 잠깐 보여 주고 자동으로 숨긴다
  * - `warn`: 취소 · 실패 안내 — 잠깐 보여 주고 자동으로 숨긴다
  */
 export type FingerBannerState =
-  | { kind: 'preparing'; percent: number | null }
+  | { kind: 'preparing' }
   | { kind: 'restoring' }
   | { kind: 'done'; message: string }
   | { kind: 'warn'; message: string };
@@ -23,21 +23,16 @@ export interface FingerProgressBannerProps {
  *
  * - 모바일 `safe-area-inset-top` 을 반영해 `top-[max(0.75rem,env(safe-area-inset-top))]` 에 띄운다.
  * - `z-[120]` 으로 모달(`z-50`) · 미리보기 툴바(`z-30`)보다 위에 표시하고, `pointer-events-none` 이라 조작을 막지 않는다.
- * - 화면 문구는 친근한 표현만 쓰고 기술 용어(모델 · 형식 · 용량 등)는 노출하지 않는다.
+ * - 준비 중에는 숫자(% · MB)를 표시하지 않고 `지우기 도구 준비 중…` 문구와 은은한 indeterminate(펄스) 바만 보여 준다.
+ *   화면 문구는 친근한 표현만 쓰고 기술 용어(모델 · 형식 · 용량 등)는 노출하지 않는다.
  */
 export default function FingerProgressBanner({ state }: FingerProgressBannerProps) {
   if (!state) return null;
-
-  const percent =
-    state.kind === 'preparing' && state.percent !== null
-      ? Math.max(0, Math.min(100, Math.round(state.percent)))
-      : null;
 
   return (
     <div
       data-testid="finger-progress-banner"
       data-state={state.kind}
-      data-percent={percent !== null ? String(percent) : ''}
       role="status"
       aria-live="polite"
       className="pointer-events-none fixed left-1/2 top-[max(0.75rem,env(safe-area-inset-top))] z-[120] w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2 overflow-hidden rounded-2xl border border-white/10 bg-slate-900/90 text-white shadow-xl shadow-slate-950/30 backdrop-blur-md"
@@ -66,7 +61,7 @@ export default function FingerProgressBanner({ state }: FingerProgressBannerProp
               data-testid="finger-progress-banner-text"
               className="whitespace-nowrap text-[12.5px] font-semibold leading-5"
             >
-              지우기 도구 준비 중…{percent !== null ? ` ${percent}%` : ''}
+              지우기 도구 준비 중…
             </p>
           ) : state.kind === 'restoring' ? (
             <>
@@ -96,20 +91,16 @@ export default function FingerProgressBanner({ state }: FingerProgressBannerProp
       {state.kind === 'preparing' && (
         <div
           data-testid="finger-progress-banner-track"
+          data-indeterminate="true"
           role="progressbar"
           aria-label="지우기 도구 준비 진행률"
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-valuenow={percent ?? undefined}
           className="h-[3px] w-full bg-white/10"
         >
           <div
             data-testid="finger-progress-banner-fill"
-            className={cn(
-              'h-full rounded-r-full bg-sky-400 transition-[width] duration-150',
-              percent === null && 'w-1/2 animate-pulse',
-            )}
-            style={percent !== null ? { width: `${percent}%` } : undefined}
+            className={cn('h-full w-1/2 rounded-r-full bg-sky-400 animate-pulse')}
           />
         </div>
       )}

@@ -26,9 +26,21 @@ export interface FetchModelOptions {
   onProgress?: (progress: ModelProgress) => void;
   /** Cache API 이름 (기본 `pdf-ocr-models-v1`) */
   cacheName?: string;
+  /**
+   * 응답 헤더에서 `Content-Length` 를 읽을 수 없을 때(CORS 비노출 · chunked · 압축 전송)
+   * 진행률 나눗셈 기준으로 쓸 전체 바이트 수 — 호출부가 알고 있는 모델 파일 크기 상수.
+   */
+  expectedTotalBytes?: number;
 }
 
 export const DEFAULT_MODEL_CACHE_NAME = 'pdf-ocr-models-v1';
+
+/** 진행률 콜백 최소 간격(ms) — 잦은 청크로 인한 리렌더 폭주를 막는다. */
+const PROGRESS_EMIT_INTERVAL_MS = 80;
+
+function nowMs(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
 
 function createAbortError(): Error {
   if (typeof DOMException !== 'undefined') {
@@ -94,9 +106,20 @@ export async function fetchModelWithProgress(options: FetchModelOptions): Promis
   }
 
   const headerTotal = Number(response.headers.get('content-length')) || 0;
-  let totalBytes = headerTotal;
+  const expectedTotal =
+    typeof options.expectedTotalBytes === 'number' &&
+    Number.isFinite(options.expectedTotalBytes) &&
+    options.expectedTotalBytes > 0
+      ? Math.floor(options.expectedTotalBytes)
+      : 0;
+  // CDN 이 CORS 로 Content-Length 를 노출하지 않거나 chunked/compressed 로 내려보내면
+  // headerTotal 이 0 이 되어 진행률이 0% 에 고정된다 → 호출부가 아는 모델 크기로 폴백한다.
+  let totalBytes = headerTotal > 0 ? headerTotal : expectedTotal;
   const chunks: Uint8Array[] = [];
   let loadedBytes = 0;
+  let lastEmitAt = Number.NEGATIVE_INFINITY;
+  let lastEmitLoadedBytes = -1;
+  let lastEmitPercent = -1;
 
   if (response.body) {
     const reader = response.body.getReader();
@@ -113,7 +136,20 @@ export async function fetchModelWithProgress(options: FetchModelOptions): Promis
         loadedBytes += value.byteLength;
         const percent =
           totalBytes > 0 ? Math.min(99, Math.floor((loadedBytes / totalBytes) * 100)) : 0;
-        emit({ percent, loadedBytes, totalBytes, phase: 'downloading' });
+        // 80ms 스로틀: 청크가 잦아도 리렌더가 폭주하지 않게 한다.
+        // 마지막 99% 는 간격과 무관하게 즉시 emit 한다. totalBytes 가 0 이어도
+        // loadedBytes 는 계속 emit 해 UI 가 받은 용량(MB)으로 진행을 보여 줄 수 있다.
+        const at = nowMs();
+        const isFinalPercent = totalBytes > 0 && percent >= 99 && lastEmitPercent < 99;
+        if (
+          isFinalPercent ||
+          (loadedBytes !== lastEmitLoadedBytes && at - lastEmitAt >= PROGRESS_EMIT_INTERVAL_MS)
+        ) {
+          lastEmitAt = at;
+          lastEmitLoadedBytes = loadedBytes;
+          lastEmitPercent = percent;
+          emit({ percent, loadedBytes, totalBytes, phase: 'downloading' });
+        }
       }
     } finally {
       reader.releaseLock?.();

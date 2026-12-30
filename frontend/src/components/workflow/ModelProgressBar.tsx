@@ -50,6 +50,15 @@ export default function ModelProgressBar({
   const showCancel = Boolean(onCancel) && phase !== 'ready';
   const safeLoaded = Number.isFinite(loadedBytes) && loadedBytes > 0 ? loadedBytes : 0;
   const safeTotal = Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes : 0;
+  // 전체 크기를 모를 때(헤더 미노출 · 폴백 상수 없음)는 0% 로 멈추지 않고 받은 용량을 보여 준다.
+  const hasTotal = safeTotal > 0;
+  const showReceivedBytes = !hasTotal && safeLoaded > 0;
+  const receivedMegabytes = formatModelMegabytes(safeLoaded);
+  const labelText = hasTotal
+    ? `${label} (${clamped}%)`
+    : showReceivedBytes
+      ? `${label} (${receivedMegabytes}MB)`
+      : label;
 
   return (
     <div
@@ -57,6 +66,7 @@ export default function ModelProgressBar({
       data-phase={phase}
       data-loaded-bytes={Math.round(safeLoaded)}
       data-total-bytes={Math.round(safeTotal)}
+      data-indeterminate={hasTotal ? 'false' : 'true'}
       className={cn(
         'rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-2.5 text-slate-700',
         className,
@@ -69,7 +79,7 @@ export default function ModelProgressBar({
             aria-hidden
           />
           <span data-testid="model-progress-label" className="min-w-0 break-keep">
-            {label} ({clamped}%)
+            {labelText}
           </span>
         </p>
         {showCancel && (
@@ -89,13 +99,17 @@ export default function ModelProgressBar({
         aria-label={ariaLabel}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={clamped}
+        aria-valuenow={hasTotal ? clamped : undefined}
+        aria-valuetext={showReceivedBytes ? `${receivedMegabytes}MB` : undefined}
         className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-blue-100"
       >
         <div
           data-testid="model-progress-fill"
-          className="h-full rounded-full bg-blue-600 transition-[width] duration-150"
-          style={{ width: `${clamped}%` }}
+          className={cn(
+            'h-full rounded-full bg-blue-600 transition-[width] duration-150',
+            !hasTotal && 'w-1/2 animate-pulse',
+          )}
+          style={hasTotal ? { width: `${clamped}%` } : undefined}
         />
       </div>
       {phaseLabel && (

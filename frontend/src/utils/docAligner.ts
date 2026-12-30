@@ -236,6 +236,7 @@ export async function loadDocAlignerSession(
       const buffer = await fetchModelWithProgress({
         url: DOCALIGNER_MODEL_URL,
         expectedSha256: DOCALIGNER_MODEL_SHA256,
+        expectedTotalBytes: DOCALIGNER_MODEL_SIZE_BYTES,
         signal,
         onProgress: (progress) => emitProgress(progress),
       });
