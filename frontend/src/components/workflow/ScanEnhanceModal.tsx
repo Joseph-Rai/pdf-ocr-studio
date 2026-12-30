@@ -1939,7 +1939,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
               </div>
             </div>
 
-            <footer data-testid="enhance-footer" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur md:px-6">
+            <footer data-testid="enhance-footer" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-200 bg-white/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur md:px-6">
               <p
                 data-testid="enhance-message"
                 role="status"
@@ -1950,21 +1950,24 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                     ? '촬영한 문서를 보정한 뒤 저장하면 파일 목록에 새 페이지로 추가됩니다.'
                     : '보정한 결과로 기존 이미지를 바꿉니다.')}
               </p>
-              <div className="flex shrink-0 items-center gap-2">
+              {/* 모바일 하단 고정 바(MobileActionBar)와 같은 크기 — 취소 작게 · 저장은 오른쪽 끝까지 꽉 채움 */}
+              <div className="flex w-full items-center gap-2.5 sm:w-auto sm:shrink-0">
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="lg"
                   data-testid="enhance-cancel"
+                  className="h-12 shrink-0 px-5"
                   onClick={handleClose}
                 >
                   취소
                 </Button>
                 <Button
-                  size="sm"
+                  size="lg"
                   data-testid="enhance-save"
                   loading={saving}
                   onClick={() => void handleSave()}
                   icon={<Check className="h-4 w-4" aria-hidden />}
+                  className="h-12 flex-1 text-base font-semibold sm:min-w-[220px] sm:flex-none sm:px-6"
                 >
                   보정 결과 저장
                 </Button>
