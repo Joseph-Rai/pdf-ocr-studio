@@ -931,6 +931,27 @@ export function warpPerspective(
   corners: DocCorners,
   maxSide = A4_LONG_SIDE,
 ): HTMLCanvasElement {
+  return warpPerspectiveDetailed(sourceCanvas, corners, maxSide).canvas;
+}
+
+export interface PerspectiveWarpResult {
+  /** A4 로 정규화된 원근 보정 결과 캔버스 */
+  canvas: HTMLCanvasElement;
+  /** 결과(A4) 픽셀 좌표 → 원본 픽셀 좌표 호모그래피 `[h0..h7, 1]` (픽셀 중심 = index + 0.5 기준). 계산 실패 시 null */
+  destToSource: number[] | null;
+  destWidth: number;
+  destHeight: number;
+}
+
+/**
+ * `warpPerspective` 와 같은 4점 원근 보정을 하되, 결과(A4) → 원본 호모그래피 `destToSource` 도 함께 돌려준다.
+ * 손가락 지우기 결과를 원본 작업 캔버스로 역투영(`projectInpaintToSource`)할 때 쓴다.
+ */
+export function warpPerspectiveDetailed(
+  sourceCanvas: HTMLCanvasElement,
+  corners: DocCorners,
+  maxSide = A4_LONG_SIDE,
+): PerspectiveWarpResult {
   const sw = sourceCanvas.width;
   const sh = sourceCanvas.height;
   const pixelCorners = normalizedToPixelCorners(corners, sw, sh);
@@ -951,7 +972,9 @@ export function warpPerspective(
   dest.height = destH;
   const destCtx = dest.getContext('2d');
   const srcCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
-  if (!destCtx || !srcCtx) return cloneCanvas(sourceCanvas);
+  if (!destCtx || !srcCtx) {
+    return { canvas: cloneCanvas(sourceCanvas), destToSource: null, destWidth: destW, destHeight: destH };
+  }
 
   // A4 캔버스 네 꼭짓점(0,0)~(W-1,H-1) ↔ 문서 네 모서리(tl · tr · br · bl) 직접 호모그래피 — 흰 여백 없음
   const H = solveHomography(
@@ -967,7 +990,7 @@ export function warpPerspective(
     destCtx.imageSmoothingEnabled = true;
     destCtx.imageSmoothingQuality = 'high';
     destCtx.drawImage(sourceCanvas, 0, 0, destW, destH);
-    return dest;
+    return { canvas: dest, destToSource: null, destWidth: destW, destHeight: destH };
   }
 
   const srcData = srcCtx.getImageData(0, 0, sw, sh).data;
@@ -1017,7 +1040,7 @@ export function warpPerspective(
     }
   }
   destCtx.putImageData(outImage, 0, 0);
-  return dest;
+  return { canvas: dest, destToSource: H, destWidth: destW, destHeight: destH };
 }
 
 // ---------------------------------------------------------------------------

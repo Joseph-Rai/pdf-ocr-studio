@@ -16,6 +16,11 @@ export type FingerBannerState =
 
 export interface FingerProgressBannerProps {
   state: FingerBannerState | null;
+  /**
+   * 준비 중(지연 다운로드)에만 나타나는 작은 `취소` 버튼 핸들러.
+   * 없으면 버튼을 그리지 않는다(배너 자체는 `pointer-events-none` 이라 조작을 막지 않는다).
+   */
+  onCancel?: () => void;
 }
 
 /**
@@ -26,7 +31,7 @@ export interface FingerProgressBannerProps {
  * - 준비 중에는 숫자(% · MB)를 표시하지 않고 `지우기 도구 준비 중…` 문구와 은은한 indeterminate(펄스) 바만 보여 준다.
  *   화면 문구는 친근한 표현만 쓰고 기술 용어(모델 · 형식 · 용량 등)는 노출하지 않는다.
  */
-export default function FingerProgressBanner({ state }: FingerProgressBannerProps) {
+export default function FingerProgressBanner({ state, onCancel }: FingerProgressBannerProps) {
   if (!state) return null;
 
   return (
@@ -87,6 +92,17 @@ export default function FingerProgressBanner({ state }: FingerProgressBannerProp
             </p>
           )}
         </div>
+        {state.kind === 'preparing' && onCancel && (
+          <button
+            type="button"
+            data-testid="finger-progress-banner-cancel"
+            aria-label="지우기 준비 취소"
+            onClick={onCancel}
+            className="pointer-events-auto ml-1 inline-flex h-6 shrink-0 items-center rounded-full bg-white/10 px-2.5 text-[11px] font-semibold text-slate-100 transition-colors hover:bg-white/20 active:scale-[0.97]"
+          >
+            취소
+          </button>
+        )}
       </div>
       {state.kind === 'preparing' && (
         <div

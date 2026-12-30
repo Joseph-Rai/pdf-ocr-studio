@@ -19,6 +19,7 @@ import {
   moveCorner,
   normalizeToA4,
   warpPerspective,
+  warpPerspectiveDetailed,
   type CornerDetectionResult,
   type DocCorners,
   type ScanFilterMode,
@@ -26,10 +27,14 @@ import {
 import { detectEdgeSkinMask } from '../../utils/fingerMask';
 import { useModalHistoryBack } from '../../hooks/useModalHistoryBack';
 import {
+  dilateMaskBinary,
+  fingerSafetyRadius,
   inpaintWithLama,
   isLamaSessionReady,
   LAMA_MODEL_SIZE_BYTES,
 } from '../../utils/lamaInpaint';
+import { projectInpaintToSource, type InpaintMapping } from '../../utils/inpaintProjection';
+import { confirmResetInpaintForOriginal, isAlertOpen } from '../../utils/alerts';
 import {
   detectCornersWithDocAligner,
   detectDocumentCornersSmart,
@@ -109,6 +114,14 @@ const FULL_FRAME_CORNERS: DocCorners = {
 const WORK_MAX_SIDE = 2400;
 /** 1층 baseFile 로 여는 동안 적용 키 — geomKey 대신 이 값을 써서 원본 재계산을 건너뛴다 */
 const BASE_GEOM_KEY = '__base__';
+/** `normalizeToA4`(전체 프레임을 A4 캔버스에 꽉 채우기)의 dest(A4) → source 아핀 매핑 */
+function a4FillMapping(sw: number, sh: number, dw: number, dh: number): InpaintMapping {
+  return {
+    destToSource: [sw / dw, 0, 0, 0, sh / dh, 0, 0, 0, 1],
+    destWidth: dw,
+    destHeight: dh,
+  };
+}
 /** 한 획 단위 되돌리기 히스토리 최대 단계 */
 const MAX_UNDO_STEPS = 20;
 
@@ -207,6 +220,14 @@ function stampMaskLine(
  *   컬러 / 그레이 / 흑백을 고르면 원본에서 다시 보정해 컬러가 100% 살아난다.
  * - 손가락 지우기: 테두리 피부톤 자동 감지(0KB) → 붉은 마스크 미리보기 → 브러시 추가/지우개 →
  *   선택 영역 지우기(인페인팅, 컬러 기하 보정본 기준) — `원본` 필터에서도 그대로 활성화된다
+ *   · 조작은 사진 하단 1줄 스마트 툴바(`ScanPreviewCanvas`, 브러시/지우개를 켰을 때만 그 위에 얇은 크기 슬라이더 pill),
+ *     진행/완료/취소/실패는 상단 고정 배너(`FingerProgressBanner`)가 담당한다 — 우측 컨트롤 패널은 핵심 카드 3개만 둔다.
+ *   · **역투영 유지(2026-12-31)**: 4점 기울기 보정 · 기울기 OFF(A4 정규화) 결과에서 손가락을 지우면, 지운 영역만
+ *     `destToSource` 호모그래피 역변환(`invertHomography` · `projectInpaintToSource`)으로 모달 작업용 원본
+ *     (`workingSourceRef`) 위에 덮어쓴다. 이후 모서리를 안쪽·바깥으로 바꾸거나 기울기 보정을 껐다 켜도
+ *     재추론 없이 지운 손가락이 그대로 유지되고, `원본 되돌리기` 때만 최초 `originalFile` 로 되돌린다.
+ *   · 예외: 곡면 펴기(UVDoc) 상태에서 지운 경우(비선형 곡선 — 4점 역행렬 없음) · 저장된 보정본(base)에서 연 경우만
+ *     기하를 바꿀 때 `confirmResetInpaintForOriginal` 확인 후 원본에서 다시 계산하며 지운 손가락이 다시 나타난다.
  * - 저장 시 새 페이지로 추가(카메라 촬영) 또는 기존 이미지 교체
  * - 모든 처리는 100% 브라우저 온디바이스(서버 업로드 없음)
  */
@@ -234,18 +255,12 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const [uvdocError, setUvdocError] = useState<string | null>(null);
   const [removeShadow, setRemoveShadow] = useState(true);
   const [filterMode, setFilterMode] = useState<ScanFilterMode>('color');
-  const [maskPixelCount, setMaskPixelCount] = useState(0);
   const [hasMask, setHasMask] = useState(false);
   // 기본 OFF('none') — 사진을 밀어 스크롤해도 마스크가 칠해지지 않는다. 사용자가 브러쉬/지우개를 직접 눌렀을 때만 켜진다.
   const [brushMode, setBrushMode] = useState<BrushMode>('none');
   const [undoDepth, setUndoDepth] = useState(0);
   const [brushSize, setBrushSize] = useState(36);
   const [message, setMessage] = useState<string | null>(null);
-  /**
-   * 손가락 지우기 실행 결과 · 진행 상태 문구 — footer 가 아니라 우측 `손가락 지우기` 카드 안쪽
-   * (`선택 영역 지우기` 버튼 바로 아래)에 인라인으로 보여 준다.
-   */
-  const [fingerStatus, setFingerStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   /** `모서리 다시 맞추기` 안의 `자동 인식` 진행 중 여부 */
   const [cornerAutoBusy, setCornerAutoBusy] = useState(false);
@@ -265,7 +280,18 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   } | null>(null);
   const fingerOutcomeTimerRef = useRef<number | null>(null);
 
+  /** 최초 원본(첨부 원본 / 카메라 사각 스캔본) — 불변. `원본 되돌리기` 전용 */
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  /**
+   * 모달 작업용 원본 — 최초 원본의 사본. 기하 보정(4점 원근 · A4 정규화 · 곡면 펴기)은 항상 이 캔버스에서 계산한다.
+   * 손가락을 지우면 지운 영역을 호모그래피 역변환으로 이 캔버스에 되돌려 덮어써서, 이후 모서리 · 기울기 보정을
+   * 바꿔도 지운 손가락이 되살아나지 않는다(최초 `originalFile` 은 건드리지 않는다).
+   */
+  const workingSourceRef = useRef<HTMLCanvasElement | null>(null);
+  /** 현재 `geomCanvasRef` → 작업용 원본 매핑(4점 호모그래피 또는 A4 꽉 채우기 아핀). 곡면 펴기 · base 캐시에서는 null */
+  const geomMappingRef = useRef<InpaintMapping | null>(null);
+  /** 마지막 손가락 지우기가 작업용 원본에 역투영되었는지 — false 면 기하를 바꿀 때 원본 재계산 확인이 필요하다 */
+  const inpaintProjectedRef = useRef(false);
   /** `모서리 다시 맞추기` 중인 캔버스(원본 또는 UVDoc 으로 펴진 캔버스) — `자동 인식` 대상 */
   const adjustCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const cornerAutoBusyRef = useRef(false);
@@ -429,14 +455,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         if (mask[i]) count += 1;
       }
     }
-    setMaskPixelCount(count);
     setHasMask(count > 0);
     drawOverlayNow();
-    setFingerStatus(
-      count > 0
-        ? '이전 마스크 상태로 되돌렸습니다.'
-        : '마스크를 모두 지우고 이전 상태로 되돌렸습니다.',
-    );
   }, [drawOverlayNow]);
   handleUndoRef.current = handleUndo;
 
@@ -513,14 +533,15 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     setPhase('loading');
     setLoadError(null);
     setMessage(null);
-    setFingerStatus(null);
     setPreviewSize({ width: 0, height: 0 });
     maskRef.current = null;
     setHasMask(false);
-    setMaskPixelCount(0);
     currentCanvasRef.current = null;
     geomCanvasRef.current = null;
+    workingSourceRef.current = null;
+    geomMappingRef.current = null;
     inpaintedRef.current = false;
+    inpaintProjectedRef.current = false;
     appliedGeomKeyRef.current = null;
     appliedFilterKeyRef.current = null;
     cornerAdjustBackupRef.current = null;
@@ -601,6 +622,9 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
           setRemoveShadow(snap.removeShadow);
           setPerspectiveOn(snap.usePerspective);
           inpaintedRef.current = snap.inpainted;
+          // base 캔버스는 저장된 보정본이라 작업용 원본과의 호모그래피가 없다 — 기하를 바꿀 때는 원본 재계산 확인을 받는다.
+          inpaintProjectedRef.current = false;
+          geomMappingRef.current = null;
           let uvdocActiveInit = false;
           if (snap.useUvdoc) {
             try {
@@ -667,6 +691,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       }
       ctx.drawImage(image, 0, 0, width, height);
       sourceCanvasRef.current = canvas;
+      workingSourceRef.current = cloneCanvas(canvas);
 
       let initial: DocCorners;
       let detectedInfo: { detected: boolean; confidence: number };
@@ -952,11 +977,14 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
 
     let base: HTMLCanvasElement;
     if (geomChanged) {
+      // 기하 보정은 항상 **작업용 원본**에서 한다 — 손가락을 지우면 지운 픽셀이 호모그래피 역투영으로
+      // 작업용 원본에 덮여 있어, 모서리를 안쪽·바깥으로 바꾸거나 기울기 보정을 껐다 켜도 지운 손가락이 되살아나지 않는다.
+      const workSrc = workingSourceRef.current ?? src;
       if (uvdocActive) {
-        // ② UVDoc 곡면 펴기 — 원본에 직접 적용(과교정·좌우 잘림 0)
+        // ② UVDoc 곡면 펴기 — 작업용 원본에 직접 적용(과교정·좌우 잘림 0)
         const token = sourceTokenRef.current;
         const hadDewarp = uvdocResultRef.current !== null;
-        const dewarped = await ensureUvdocDewarped(src);
+        const dewarped = await ensureUvdocDewarped(workSrc);
         if (!dewarped || isCancelled()) return;
         // ③ 펴진 결과에서 4모서리 검출 → 기울기 보정 ON이면 4점 크롭(배경 제거 + A4 정규화), OFF면 A4 정규화만
         const det = await ensureUvdocDetection(dewarped.canvas, token);
@@ -965,6 +993,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         base = perspectiveOn
           ? warpPerspective(dewarped.canvas, effectiveCorners, WORK_MAX_SIDE)
           : normalizeToA4(dewarped.canvas);
+        // 곡면 펴기는 비선형이라 결과 → 원본 역행렬이 없다(지운 손가락을 원본으로 되돌릴 수 없다).
+        geomMappingRef.current = null;
         if (!hadDewarp && !isCancelled()) {
           setMessage(
             perspectiveOn
@@ -972,25 +1002,37 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
               : '곡면 펴기 적용 완료 (기울기 보정을 켜면 배경까지 잘라냅니다)',
           );
         }
+      } else if (perspectiveOn) {
+        // 기울기 보정 ON — 4점 원근 크롭 + 결과 → 작업용 원본 호모그래피를 보관한다.
+        const warped = warpPerspectiveDetailed(workSrc, corners, WORK_MAX_SIDE);
+        base = warped.canvas;
+        geomMappingRef.current = warped.destToSource
+          ? {
+              destToSource: warped.destToSource,
+              destWidth: warped.destWidth,
+              destHeight: warped.destHeight,
+            }
+          : null;
       } else {
-        // 기울기 보정 ON이면 4점 원근 크롭, OFF면 크롭 없이 A4 비율로만 정규화한다(일괄 보정 큐와 동일).
-        base = perspectiveOn
-          ? warpPerspective(src, corners, WORK_MAX_SIDE)
-          : normalizeToA4(src);
+        // 기울기 보정 OFF — 크롭 없이 A4 비율로만 정규화한다(일괄 보정 큐와 동일). 전체 프레임 꽉 채우기라 아핀 매핑이 그대로 통한다.
+        base = normalizeToA4(workSrc);
+        geomMappingRef.current = a4FillMapping(workSrc.width, workSrc.height, base.width, base.height);
       }
       if (isCancelled()) return;
       geomCanvasRef.current = base;
       appliedGeomKeyRef.current = geomKey;
       appliedFilterKeyRef.current = null;
-      if (inpaintedRef.current) {
+      if (inpaintedRef.current && !inpaintProjectedRef.current) {
+        // 작업용 원본에 되돌려지지 않은 손가락 지우기(곡면 펴기 중 지움 · 캐시에서 연 경우)만 여기서 초기화된다.
         inpaintedRef.current = false;
-        setFingerStatus('보정 설정이 바뀌어 손가락 지우기 결과가 초기화되었습니다.');
-      } else {
-        setFingerStatus(null);
+        setMessage('원본에서 다시 계산해 손가락 지우기 결과가 초기화되었습니다. 필요하면 다시 지워 주세요.');
+        showFingerOutcome(
+          { kind: 'warn', message: '지운 손가락이 다시 나타났어요. 다시 지워 주세요.' },
+          3000,
+        );
       }
       maskRef.current = null;
       setHasMask(false);
-      setMaskPixelCount(0);
       undoStackRef.current = [];
       setUndoDepth(0);
     } else {
@@ -1006,9 +1048,34 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     commitResultCanvas(filtered);
   }
 
+  /**
+   * 손가락 지우기 결과가 아직 작업용 원본에 반영되지 않았는지 — 곡면 펴기 상태에서 지웠거나 저장된 보정본(base)으로 연 경우다.
+   * 이 상태에서 기하 보정을 바꾸면 원본에서 다시 계산해야 해서 지운 손가락이 다시 나타난다 → 확인을 받는다.
+   * 4점 기울기 보정 · 기울기 OFF 상태에서 지운 경우에는 호모그래피 역투영으로 작업용 원본에 덮어 두었기 때문에 확인 없이 그대로 유지된다.
+   */
+  const needsOriginalRecompute = () => inpaintedRef.current && !inpaintProjectedRef.current;
+
+  /** 확인을 받은 뒤 원본 재계산 모드로 전환한다 — 다음 파이프라인이 originalFile(작업용 원본)에서 처음부터 다시 계산한다. */
+  const resetInpaintForOriginal = () => {
+    inpaintedRef.current = false;
+    inpaintProjectedRef.current = false;
+    if (baseModeRef.current) {
+      baseModeRef.current = false;
+      baseInitRef.current = null;
+      baseDirtyRef.current = false;
+    }
+    appliedGeomKeyRef.current = null;
+    // 원본에서 다시 계산하면 지운 손가락이 다시 나타난다 — 상단 배너로 잠깐 알린다.
+    showFingerOutcome(
+      { kind: 'warn', message: '지운 손가락이 다시 나타났어요. 다시 지워 주세요.' },
+      3000,
+    );
+  };
+
   const handleOpenCornerAdjust = async () => {
     if (adjustingCornersRef.current) return;
-    const src = sourceCanvasRef.current;
+    // 작업용 원본(손가락 지운 픽셀이 역투영되어 있을 수 있다) 위에서 모서리를 조정한다 — 화면도 지운 상태와 일관된다.
+    const src = workingSourceRef.current ?? sourceCanvasRef.current;
     if (!src) return;
     if (uvdocOnRef.current && !uvdocActiveRef.current) {
       setMessage('곡면 펴기 준비가 끝난 뒤 모서리를 맞출 수 있습니다.');
@@ -1094,12 +1161,19 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     }
   };
 
-  const handleApplyCorners = () => {
+  const handleApplyCorners = async () => {
+    if (needsOriginalRecompute()) {
+      const ok = await confirmResetInpaintForOriginal('corners');
+      if (!ok) return; // 모서리 조정 화면과 지운 손가락 상태를 그대로 유지한다.
+      resetInpaintForOriginal();
+    }
     cornerAdjustBackupRef.current = null;
     adjustCanvasRef.current = null;
     setCornerAutoStatus(null);
     adjustingCornersRef.current = false;
     setAdjustingCorners(false);
+    // 모서리 조정 화면이 미리보기 캔버스를 덮어썼으므로 필터를 한 번 다시 입혀 결과 화면을 복원한다.
+    appliedFilterKeyRef.current = null;
     // 핸들로 맞춘 모서리로 원근 보정을 적용한다 (꺼져 있었다면 켜진다)
     setPerspectiveOn(true);
   };
@@ -1115,6 +1189,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       setCorners(backup.corners);
       setPerspectiveOn(backup.perspectiveOn);
     }
+    // 모서리 조정 화면이 미리보기 캔버스를 덮어썼으므로 필터를 한 번 다시 입혀 기존 결과 화면을 복원한다.
+    appliedFilterKeyRef.current = null;
     setAdjustingCorners(false);
   };
 
@@ -1139,7 +1215,14 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
    *   원본 → 곡면 펴기 → 펴진 결과에서 4모서리 크롭 → 손가락 지우기 → 그림자 제거·스캔 필터를 다시 그린다.
    * - OFF / 다운로드 취소: 토글 자동 OFF, 기존 보정 상태(원근 · 모서리 · 그림자 · 필터)는 그대로 유지.
    */
-  const handleToggleUvdoc = (next: boolean) => {
+  const handleToggleUvdoc = async (next: boolean) => {
+    // 곡면 펴기 준비 다운로드 취소(아직 적용 전)는 기하가 바뀌지 않으므로 확인 없이 그대로 진행한다.
+    const cancellingPrepareOnly = !next && uvdocOnRef.current && !uvdocActiveRef.current;
+    if (!cancellingPrepareOnly && needsOriginalRecompute()) {
+      const ok = await confirmResetInpaintForOriginal('uvdoc');
+      if (!ok) return;
+      resetInpaintForOriginal();
+    }
     if (!next) {
       const wasPreparing = uvdocPreparing;
       stopUvdocDownload();
@@ -1229,7 +1312,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   // Esc 닫기 + 배경 스크롤 잠금
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') handleClose();
+      if (event.key === 'Escape') {
+        if (isAlertOpen()) return;
+        handleClose();
+      }
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'z') {
         const target = event.target as HTMLElement | null;
         const tag = target?.tagName ?? '';
@@ -1311,7 +1397,6 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     for (let i = 0; i < mask.length; i += 1) {
       if (mask[i]) count += 1;
     }
-    setMaskPixelCount(count);
     setHasMask(count > 0);
     drawOverlayNow();
   };
@@ -1390,7 +1475,15 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     }
   };
 
-  const handlePerspectiveChange = (next: boolean) => {
+  const handlePerspectiveChange = async (next: boolean) => {
+    if (adjustingCornersRef.current) return;
+    if (next === perspectiveOnRef.current) return;
+    // 작업용 원본에 역투영된 손가락 지우기는 그대로 유지되지만, 곡면 펴기 중 · 캐시로 연 경우만 원본 재계산 확인을 받는다.
+    if (needsOriginalRecompute()) {
+      const ok = await confirmResetInpaintForOriginal('perspective');
+      if (!ok) return;
+      resetInpaintForOriginal();
+    }
     setPerspectiveOn(next);
   };
 
@@ -1429,7 +1522,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     try {
       imageData = ctx.getImageData(0, 0, detectionSource.width, detectionSource.height);
     } catch {
-      setFingerStatus('이미지를 읽지 못했습니다. 다시 시도해 주세요.');
+      setMessage('이미지를 읽지 못했습니다. 다시 시도해 주세요.');
       return;
     }
     const result = detectEdgeSkinMask(imageData, { borderRatio: 0.14 });
@@ -1437,18 +1530,21 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       pushUndoSnapshot();
       maskRef.current = null;
       setHasMask(false);
-      setMaskPixelCount(0);
       drawOverlayNow();
-      setFingerStatus('테두리에서 손가락을 찾지 못했습니다. 브러쉬를 켜서 직접 칠해 주세요.');
+      setMessage('테두리에서 손가락을 찾지 못했습니다. 사진 위 브러쉬를 켜서 직접 칠해 주세요.');
+      showFingerOutcome(
+        { kind: 'warn', message: '손가락을 찾지 못했어요. 브러쉬로 직접 칠해 주세요.' },
+        3200,
+      );
       return;
     }
     // 자동 감지 직전 마스크 상태도 되돌리기로 복원할 수 있게 스택에 저장 (브러시 모드는 켜지 않는다)
     pushUndoSnapshot();
     maskRef.current = result.mask;
     setHasMask(true);
-    setMaskPixelCount(result.pixelCount);
     drawOverlayNow();
-    setFingerStatus('손가락 영역을 찾았습니다. 미리보기를 확인하고 필요하면 브러쉬로 보정한 뒤 지워 주세요.');
+    setMessage('손가락 영역을 찾았습니다. 미리보기를 확인하고 필요하면 브러쉬로 보정한 뒤 지우기를 눌러 주세요.');
+    showFingerOutcome({ kind: 'done', message: '지울 손가락 영역을 찾았어요' }, 1800);
   };
 
   const handleCancelFingerPrepare = useCallback(() => {
@@ -1479,6 +1575,17 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     [],
   );
 
+  /** 곡면 펴기 캐시(펴진 캔버스 · 검출 모서리)를 버린다 — 작업용 원본이 바뀌었을 때 다음에 켜면 새로 계산한다 */
+  const disposeUvdocCache = () => {
+    if (uvdocResultRef.current) {
+      uvdocResultRef.current.canvas.width = 0;
+      uvdocResultRef.current.canvas.height = 0;
+      uvdocResultRef.current = null;
+    }
+    uvdocDetectRef.current = null;
+    uvdocAutoCornersRef.current = null;
+  };
+
   const handleApplyInpaint = async () => {
     if (fingerBusy) return;
     // ③ 손가락 지우기 — 컬러 기하 보정본(④ 그림자 제거 · 스캔 필터 전)에 인페인팅한 뒤
@@ -1492,7 +1599,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     fingerAbortRef.current = controller;
     setFingerBusy(true);
     if (!isLamaSessionReady()) {
-      // 세션이 없으면 `지우개 기능 준비 중… (NN%)` 진행률을 보여 주고, 준비가 끝나는 즉시 복원한다.
+      // 세션이 없으면 상단 고정 배너가 `지우기 도구 준비 중…` 을 보여 주고, 준비가 끝나는 즉시 복원한다.
       setFingerPreparing(true);
       setFingerProgress({
         percent: 0,
@@ -1500,9 +1607,6 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         totalBytes: LAMA_MODEL_SIZE_BYTES,
         phase: 'downloading',
       });
-      setFingerStatus('지우개 기능을 준비하는 중… (처음 한 번만 준비합니다)');
-    } else {
-      setFingerStatus('손가락 영역을 복원하는 중…');
     }
 
     try {
@@ -1516,22 +1620,50 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       );
       if (controller.signal.aborted || fingerAbortRef.current !== controller) return;
       const cleaned = result.canvas;
+      // 🔁 지운 영역만 호모그래피 역변환으로 **작업용 원본** 위에 되돌려 덮어쓴다(지우지 않은 픽셜 · 바깥 배경은 원본 그대로).
+      // → 이후 모서리를 안쪽·바깥으로 바꾸거나 기울기 보정을 껐다 켜도 재추론 없이 지운 손가락이 유지된다.
+      let projected = false;
+      const mapping = geomMappingRef.current;
+      const working = workingSourceRef.current;
+      if (mapping && working) {
+        const safetyMask = dilateMaskBinary(
+          mask,
+          geom.width,
+          geom.height,
+          fingerSafetyRadius(geom.width, geom.height),
+        );
+        const writeBack = projectInpaintToSource(
+          working,
+          cleaned,
+          safetyMask,
+          mapping,
+          dilateMaskBinary,
+          4,
+        );
+        projected = writeBack !== null && writeBack.pixels > 0;
+      }
+      if (projected) {
+        // 곡면 펴기 캐시는 손가락 지우기 이전 원본으로 계산된 것이라 버린다 — 다시 켜면 지워진 원본에서 새로 편다.
+        disposeUvdocCache();
+      }
       geomCanvasRef.current = cleaned;
       inpaintedRef.current = true;
+      inpaintProjectedRef.current = projected;
       // 1층(baseFile) 캔버스가 바뀌었으니 저장 시 baseFile 도 다시 만든다.
       baseDirtyRef.current = true;
       maskRef.current = null;
       setHasMask(false);
-      setMaskPixelCount(0);
       // 이미지가 바뀌었으므로 이전 마스크 되돌리기 스택은 초기화한다.
       undoStackRef.current = [];
       setUndoDepth(0);
       const filtered = applyScanFilter(cleaned, { mode: filterMode, removeShadow });
       commitResultCanvas(filtered);
-      setFingerStatus(
-        result.usedLama
-          ? '손가락 영역을 주변 배경에 맞춰 자연스럽게 복원했습니다. 결과를 확인한 뒤 보정 결과 저장을 눌러 주세요.'
-          : '손가락 영역을 종이 배경으로 지웠습니다. 결과를 확인한 뒤 보정 결과 저장을 눌러 주세요.',
+      setMessage(
+        projected
+          ? '손가락을 지웠습니다. 이후 모서리나 기울기 보정을 바꿔도 지운 상태가 그대로 유지됩니다.'
+          : uvdocActiveRef.current
+            ? '손가락을 지웠습니다. 곡면 펴기 상태에서는 곡면 펴기나 기울기 보정을 바꾸면 원본에서 다시 계산되어 지운 손가락이 다시 나타납니다.'
+            : '손가락을 지웠습니다. 저장된 보정본에서 열었기 때문에 기울기 · 곡면 · 모서리를 바꾸면 원본에서 다시 계산되어 지운 손가락이 다시 나타납니다.',
       );
       // 상단 고정 배너에 짧은 완료 표시 — 약 1.8초 뒤 자동으로 숨긴다.
       showFingerOutcome({
@@ -1540,10 +1672,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       });
     } catch (error) {
       if ((error as { name?: string } | null)?.name === 'AbortError') {
-        setFingerStatus('지우기 준비를 취소했습니다. 선택한 영역은 그대로 유지됩니다.');
+        setMessage('지우기 준비를 취소했습니다. 선택한 영역은 그대로 유지됩니다.');
         showFingerOutcome({ kind: 'warn', message: '지우기를 취소했어요' }, 2000);
       } else {
-        setFingerStatus('손가락 영역을 지우지 못했습니다. 다시 시도해 주세요.');
+        setMessage('손가락 영역을 지우지 못했습니다. 다시 시도해 주세요.');
         showFingerOutcome(
           { kind: 'warn', message: '손가락을 지우지 못했어요. 다시 시도해 주세요.' },
           2400,
@@ -1578,12 +1710,12 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     }
     maskRef.current = null;
     setHasMask(false);
-    setMaskPixelCount(0);
     brushRef.current = null;
     undoStackRef.current = [];
     setUndoDepth(0);
     setBrushMode('none');
     inpaintedRef.current = false;
+    inpaintProjectedRef.current = false;
     appliedGeomKeyRef.current = null;
     appliedFilterKeyRef.current = null;
     baseModeRef.current = false;
@@ -1601,10 +1733,16 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     setPerspectiveOn(false);
     setRemoveShadow(false);
     setFilterMode('original');
+    // ★ 최초 originalFile(원하는 손가락까지 포함)로 완전히 되돌린다 — 작업용 원본도 새 사본으로 초기화한다.
     const original = cloneCanvas(src);
+    workingSourceRef.current = cloneCanvas(src);
+    geomMappingRef.current = {
+      destToSource: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      destWidth: original.width,
+      destHeight: original.height,
+    };
     geomCanvasRef.current = original;
     commitResultCanvas(original);
-    setFingerStatus(null);
     setMessage('모든 보정을 지우고 기본 원본(첨부 사진 · 카메라 사각 스캔본)으로 되돌렸습니다.');
   };
 
@@ -1751,6 +1889,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                   perspectiveOn={perspectiveOn}
                   brushMode={brushMode}
                   onBrushModeToggle={handleBrushModeToggle}
+                  brushSize={brushSize}
+                  onBrushSizeChange={setBrushSize}
                   undoDepth={undoDepth}
                   onUndo={handleUndo}
                   hasMask={hasMask}
@@ -1768,10 +1908,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                   onCornerPointerUp={handleCornerPointerUp}
                 />
 
-                {/* 컨트롤 */}
+                {/* 컨트롤 — 핵심 카드 3개(기울기 보정 · 곡면 펴기 · 그림자 제거·스캔 필터). 손가락 지우기 조작은 사진 위 툴바 · 상단 배너가 담당한다 */}
                 <ScanControlPanel
                   perspectiveOn={perspectiveOn}
-                  onPerspectiveChange={handlePerspectiveChange}
+                  onPerspectiveChange={(next) => void handlePerspectiveChange(next)}
                   detection={detection}
                   croppedSource={source.croppedSource === true}
                   uvdocOn={uvdocOn}
@@ -1781,10 +1921,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                   uvdocRunning={uvdocRunning}
                   uvdocElapsedMs={uvdocElapsedMs}
                   uvdocError={uvdocError}
-                  onToggleUvdoc={handleToggleUvdoc}
+                  onToggleUvdoc={(next) => void handleToggleUvdoc(next)}
                   adjustingCorners={adjustingCorners}
-                  onOpenCornerAdjust={handleOpenCornerAdjust}
-                  onApplyCorners={handleApplyCorners}
+                  onOpenCornerAdjust={() => void handleOpenCornerAdjust()}
+                  onApplyCorners={() => void handleApplyCorners()}
                   onCancelCorners={handleCancelCorners}
                   onResetCorners={handleResetCorners}
                   cornerAutoBusy={cornerAutoBusy}
@@ -1794,21 +1934,6 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                   onRemoveShadowChange={handleRemoveShadowChange}
                   filterMode={filterMode}
                   onFilterModeChange={handleFilterModeChange}
-                  brushMode={brushMode}
-                  onBrushModeToggle={handleBrushModeToggle}
-                  undoDepth={undoDepth}
-                  onUndo={handleUndo}
-                  brushSize={brushSize}
-                  onBrushSizeChange={setBrushSize}
-                  maskPixelCount={maskPixelCount}
-                  hasMask={hasMask}
-                  fingerBusy={fingerBusy}
-                  fingerPreparing={fingerPreparing}
-                  fingerProgress={fingerProgress}
-                  fingerStatus={fingerStatus}
-                  onCancelFingerPrepare={handleCancelFingerPrepare}
-                  onAutoDetectFinger={handleAutoDetectFinger}
-                  onApplyInpaint={() => void handleApplyInpaint()}
                 />
               </div>
             </div>
@@ -1854,7 +1979,13 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       `document.body` 로 포털 렌더한다(`z-[120]` 이라 모달 `z-50` 보다 위).
     */}
     {phase === 'ready' &&
-      createPortal(<FingerProgressBanner state={fingerBannerState} />, document.body)}
+      createPortal(
+        <FingerProgressBanner
+          state={fingerBannerState}
+          onCancel={fingerBannerState?.kind === 'preparing' ? handleCancelFingerPrepare : undefined}
+        />,
+        document.body,
+      )}
     </>
   );
 }

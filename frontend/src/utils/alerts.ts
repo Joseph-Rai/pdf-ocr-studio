@@ -308,6 +308,40 @@ export async function confirmBatchEnhance(
   };
 }
 
+/**
+ * 손가락 지우기 결과를 원본에서 다시 계산해야 하는 변경(곡면 펴기 중 지운 상태에서 기울기 · 곡면 · 모서리 변경)을 확인한다.
+ * 확인(`계속`)을 누른 경우에만 true 를 돌려준다.
+ */
+export type OriginalRecomputeReason = 'perspective' | 'uvdoc' | 'corners';
+
+export async function confirmResetInpaintForOriginal(
+  reason: OriginalRecomputeReason = 'perspective',
+): Promise<boolean> {
+  const lead =
+    reason === 'uvdoc'
+      ? '곡면 펴기를 바꾸면 원본에서 다시 계산해야 해서 <strong class="font-semibold text-slate-700">지운 손가락이 다시 나타납니다.</strong>'
+      : reason === 'perspective'
+        ? '기울기 보정을 끄면 잘라 낸 바깥 영역까지 원본에서 다시 꺼내야 해서 <strong class="font-semibold text-slate-700">지운 손가락이 다시 나타납니다.</strong>'
+        : '모서리를 바꾸면 원본에서 다시 계산해야 해서 <strong class="font-semibold text-slate-700">지운 손가락이 다시 나타납니다.</strong>';
+  const result = await Swal.fire({
+    ...BASE_OPTIONS,
+    icon: 'warning',
+    iconColor: '#f59e0b',
+    title: '원본에서 다시 계산할까요?',
+    html: `<p class="break-keep">${lead}<br/>원본에서 다시 계산하면 지운 손가락을 다시 지워야 합니다. 계속할까요?</p>`,
+    confirmButtonText: '계속',
+    cancelButtonText: '취소',
+    showCancelButton: true,
+    focusCancel: true,
+  });
+  return result.isConfirmed;
+}
+
+/** 지금 확인(알림) 창이 열려 있는지 — 모달의 Esc 닫기가 확인 창을 함께 닫지 않게 한다 */
+export function isAlertOpen(): boolean {
+  return Boolean(document.querySelector('.swal2-container.swal2-shown, .swal2-container.swal2-backdrop-show'));
+}
+
 /** 오류 알림 (확인 버튼 하나) */
 export async function showErrorAlert(title: string, text: string): Promise<void> {
   await Swal.fire({

@@ -106,6 +106,9 @@ export interface ScanPreviewCanvasProps {
   perspectiveOn: boolean;
   brushMode: BrushMode;
   onBrushModeToggle: (mode: ActiveBrushMode) => void;
+  /** 브러쉬 · 지우개 반지름(화면 px 기준) — 브러쉬/지우개가 켜졌을 때만 툴바 위 얇은 pill 로 조절한다 */
+  brushSize: number;
+  onBrushSizeChange: (size: number) => void;
   undoDepth: number;
   onUndo: () => void;
   /** 지울 마스크 영역이 선택되어 있는지 — true 면 하단 미니 툴바에 `지우기` 버튼이 나타난다 */
@@ -175,6 +178,8 @@ export default function ScanPreviewCanvas({
   perspectiveOn,
   brushMode,
   onBrushModeToggle,
+  brushSize,
+  onBrushSizeChange,
   undoDepth,
   onUndo,
   hasMask,
@@ -319,6 +324,33 @@ export default function ScanPreviewCanvas({
           )}
           style={adjustingCorners ? undefined : { touchAction: brushOn ? 'none' : 'pan-y' }}
         />
+        {showBrushBar && brushOn && (
+          <div
+            data-testid="canvas-brush-size-pill"
+            role="group"
+            aria-label="브러시 크기"
+            className="absolute bottom-[3.65rem] left-1/2 z-30 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-white/10 bg-slate-900/90 px-3 py-1.5 shadow-lg shadow-slate-900/25 backdrop-blur-md sm:bottom-[4.15rem]"
+          >
+            <span className="text-[11px] font-semibold text-slate-300">크기</span>
+            <span
+              data-testid="brush-size-value"
+              className="w-5 text-right text-[11.5px] font-bold tabular-nums text-white"
+            >
+              {brushSize}
+            </span>
+            <input
+              type="range"
+              min={10}
+              max={80}
+              step={2}
+              value={brushSize}
+              data-testid="brush-size"
+              aria-label="브러시 크기"
+              onChange={(event) => onBrushSizeChange(Number(event.target.value))}
+              className="h-1.5 w-[132px] min-w-0 flex-1 accent-rose-500 sm:w-[168px]"
+            />
+          </div>
+        )}
         {showBrushBar && (
           <div
             data-testid="canvas-brush-toolbar"
