@@ -165,7 +165,7 @@ async function capturePhotoWithImageCapture(stream: MediaStream | null): Promise
  *   `<canvas>` 오버레이에 부드러운 반투명 에메랄드 다각형 + 4코너 포인트를 그린다.
  *   검출이 1~2프레임 끊겨도 유지(히스테리시스)하고 크게 바뀌면 리셋한다.
  * - **자동 촬영 토글**(기본 OFF · 메모리 상태): ON 이면 4모서리가 안정(신뢰도 이상 · 이동량 2% 이하)된
- *   상태를 0.7초 연속 유지할 때 원형 진행 게이지가 차오르고 자동으로 촬영해 페이지를 추가한다.
+ *   상태를 3초 연속 유지할 때 원형 진행 게이지가 차오르고 자동으로 촬영해 페이지를 추가한다.
  *   촬영 직후 1.5초 쿨다운 + 화면(모서리 또는 프레임)이 일정량 바뀌어야 재장전되어 같은 화면을
  *   중복 촬영하지 않는다.
  * - **연속 촬영(수동 · 자동 공통)**: 수동 셔터도 자동 촬영과 똑같이 스트림과 모달을 유지한 채 페이지를
@@ -445,7 +445,7 @@ export default function ScanCameraModal({
     lastGuideRef.current =
       snap.visible && snap.corners ? { corners: snap.corners, confidence: snap.confidence } : null;
 
-    // 자동 촬영 — 안정 유지(0.7초) + 게이트 통과 시에만 1회 발동
+    // 자동 촬영 — 안정 유지(3초) + 게이트 통과 시에만 1회 발동
     if (autoRef.current && snap.ready && snap.armed && !capturingRef.current) {
       performCapture(true);
     }
