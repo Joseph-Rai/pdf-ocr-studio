@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { prepareFiles } from '../utils/imageFiles';
+import { prepareFiles, readImageSize } from '../utils/imageFiles';
 import type { OcrLine } from '../utils/ocr';
 
 export type WorkflowMode = 'image-to-pdf' | 'pdf-to-image';
@@ -18,7 +18,7 @@ export interface WorkflowFile {
    * image: 최초 첨부·촬영 시점의 **컬러 원본** 스냅샷.
    * 스캔 보정(`replaceFile`)으로 `file`이 보정 결과로 바뀌어도 원본은 여기 그대로 보존된다.
    * → 일괄 보정 큐 · 개별 보정 모달은 항상 이 원본을 입력으로 다시 보정하고,
-   *   `원본` 필터는 이 파일로 즉시 되돌린다. (pdf-page 에는 없다)
+   *   `원본 되돌리기`(`restoreOriginalFiles`)는 이 파일로 되돌린다. (pdf-page 에는 없다)
    */
   originalFile?: File;
   /**
@@ -141,6 +141,12 @@ export interface WorkflowActions {
   removeFile: (id: string) => void;
   /** 기존 항목(같은 순서 · id 유지)을 보정한 새 이미지 파일로 교체한다. 최초 보정이면 지금 파일을 `originalFile`로 스냅샷한다. */
   replaceFile: (id: string, file: File) => Promise<boolean>;
+  /**
+   * 선택한 이미지 항목 중 보정된 항목들을 `originalFile`(첨부 원본 / 카메라 사각 컬러 스캔본)로 한 번에 되돌린다.
+   * 순서 · id · `originalFile` 은 그대로 유지하고, 이전 미리보기 ObjectURL 은 1초 뒤 해제한다.
+   * 되돌린 장수를 돌려준다. (상태는 브라우저 메모리 전용)
+   */
+  restoreOriginalFiles: (ids: string[]) => Promise<number>;
   /** 항목을 '카메라 촬영 순간 사각 크롭된 스캔본'으로 표시한다 — 다시 4점 크롭하지 않는다. */
   markCroppedSource: (id: string) => void;
   /** 순서를 옮긴다(드래그 · 묶음 드래그 · 선택 툴바 이동). 순서가 실제로 바뀌면 정렬 기준이 `manual` 로 전환된다. */
@@ -311,6 +317,70 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
       window.setTimeout(() => URL.revokeObjectURL(stalePreviewUrl), 1000);
     }
     return true;
+  },
+
+  restoreOriginalFiles: async (ids) => {
+    if (ids.length === 0) return 0;
+    const idSet = new Set(ids);
+    const targets = get().files.filter(
+      (item) =>
+        idSet.has(item.id) &&
+        item.kind === 'image' &&
+        item.originalFile !== undefined &&
+        item.file !== item.originalFile,
+    );
+    if (targets.length === 0) return 0;
+    const prepared: Array<{ id: string; file: File; previewUrl: string; width: number; height: number }> =
+      [];
+    for (const target of targets) {
+      const original = target.originalFile;
+      if (!original) continue;
+      const previewUrl = URL.createObjectURL(original);
+      try {
+        const size = await readImageSize(previewUrl);
+        prepared.push({
+          id: target.id,
+          file: original,
+          previewUrl,
+          width: size.width,
+          height: size.height,
+        });
+      } catch {
+        // 읽지 못한 항목은 되돌리지 않는다.
+        URL.revokeObjectURL(previewUrl);
+      }
+    }
+    if (prepared.length === 0) return 0;
+    const byId = new Map(prepared.map((entry) => [entry.id, entry]));
+    const stalePreviewUrls: string[] = [];
+    set((state) => {
+      let changed = false;
+      const files = state.files.map((item) => {
+        const next = byId.get(item.id);
+        if (!next || item.kind !== 'image') return item;
+        changed = true;
+        if (item.previewUrl) stalePreviewUrls.push(item.previewUrl);
+        return {
+          ...item,
+          file: next.file,
+          previewUrl: next.previewUrl,
+          width: next.width,
+          height: next.height,
+        };
+      });
+      return changed ? { files } : state;
+    });
+    // 적용되지 않은 새 ObjectURL(그사이 삭제된 항목)은 즉시 해제한다.
+    const current = get().files;
+    for (const entry of prepared) {
+      const item = current.find((file) => file.id === entry.id);
+      if (!item || item.previewUrl !== entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+    }
+    // 이전 미리보기 ObjectURL 은 새 미리보기로 타일 DOM(<img src>)이 바뀐 뒤에 해제한다.
+    for (const url of stalePreviewUrls) {
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    return stalePreviewUrls.length;
   },
 
   markCroppedSource: (id) => {

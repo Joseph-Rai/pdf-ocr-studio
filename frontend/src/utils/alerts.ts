@@ -141,6 +141,26 @@ export async function confirmCancelBatch(remainingCount: number): Promise<boolea
   return result.isConfirmed;
 }
 
+/**
+ * 목록 선택 툴바 일괄 `원본 되돌리기` 확인.
+ * `원본 되돌리기`를 누른 경우에만 true 를 돌려준다.
+ */
+export async function confirmRestoreOriginals(count: number): Promise<boolean> {
+  const safeCount = Math.max(0, Math.round(count));
+  const result = await Swal.fire({
+    ...BASE_OPTIONS,
+    icon: 'question',
+    iconColor: '#4f46e5',
+    title: '원본으로 되돌릴까요?',
+    html: `<p class="break-keep">선택한 <strong class="font-semibold text-slate-700">${safeCount}장</strong>의 보정을 모두 지우고<br/>첨부한 원본(카메라 촬영본은 사각 스캔본)으로 되돌립니다.</p>`,
+    confirmButtonText: '원본 되돌리기',
+    cancelButtonText: '취소',
+    showCancelButton: true,
+    focusCancel: true,
+  });
+  return result.isConfirmed;
+}
+
 function toggleOptionHtml(prefix: string, option: EnhanceToggleDef, checked: boolean): string {
   return `
     <label class="flex cursor-pointer select-none items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-left transition-colors hover:border-blue-200 has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50">
@@ -188,7 +208,7 @@ function buildEnhanceFieldsHtml(prefix: string, initial: BatchEnhanceChoice): st
               filterOptionHtml(prefix, item.value, item.label, initial.filter === item.value, item.recommended),
             ).join('')}
           </div>
-          <p class="mt-1.5 break-keep text-[11px] leading-snug text-slate-500">‘원본’ 필터는 보정 없이 기본 원본으로 되돌립니다 — 파일은 첨부한 원본 사진, 카메라 촬영본은 사각 스캔본.</p>
+          <p class="mt-1.5 break-keep text-[11px] leading-snug text-slate-500">‘원본’은 색감·명암 필터 없이 원본 색감을 유지합니다 (선택한 기울기·곡면·손가락·그림자 보정은 그대로 적용).</p>
         </fieldset>`;
 }
 

@@ -1164,6 +1164,8 @@ function luminancePercentiles(
  * 스캔 필터 적용.
  * - `removeShadow`: 큰 반경 배경 추정 기반 **배경 나눗셈(background division)** 으로 그림자 · 조명 그라데이션 제거.
  *   컬러 모드에서는 R/G/B 에 같은 이득을 곱해 **색 비율(도장 · 빨간 글씨)을 보존**한다.
+ * - `original`: 색감 · 명암 필터 없음 — `removeShadow === false` 면 픽셀을 그대로 둔다.
+ *   `removeShadow === true` 면 배경 나눗셈(조명 균일화)만 적용하고 R/G/B 비율(원본 색감)은 그대로 유지한다.
  * - `color`: 배경 나눗셈 컬러 (원본+그림자 제거 포함).
  * - `gray`: 균일 그레이스케일 (백분위 대비 스트레치).
  * - `bw`: 깔끔한 대비 흑백 문서 (Otsu + 고립 점 제거로 어두운 가장자리 프린지 억제).
@@ -1188,6 +1190,7 @@ export function applyScanFilter(
   const out = outImage.data;
   const total = width * height;
 
+  // '원본' 필터 + 그림자 제거 OFF — 색감 · 명암을 전혀 건드리지 않고 픽셀 그대로.
   if (mode === 'original' && !removeShadow) {
     outCtx.putImageData(outImage, 0, 0);
     return outCanvas;

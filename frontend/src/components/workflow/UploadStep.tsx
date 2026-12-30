@@ -26,21 +26,23 @@ import { useFileSort } from './upload/useFileSort';
 import { usePdfWorkflowStore, type WorkflowFile } from '../../store/usePdfWorkflowStore';
 import { useScanQueueStore } from '../../store/useScanQueueStore';
 import { ko } from '../../i18n/ko';
-import { confirmBatchEnhance, openScanDefaultsModal } from '../../utils/alerts';
+import { confirmBatchEnhance, confirmRestoreOriginals, openScanDefaultsModal } from '../../utils/alerts';
 import { cropCameraCaptureToA4 } from '../../utils/cameraScan';
 import { IMAGE_ACCEPT, PDF_ACCEPT } from '../../utils/imageFiles';
 
 export default function UploadStep() {
   const navigate = useNavigate();
-  const { mode, files, attachFiles, removeFile, replaceFile, moveFilesTo, clearFiles } =
+  const { mode, files, attachFiles, removeFile, replaceFile, restoreOriginalFiles, moveFilesTo, clearFiles } =
     usePdfWorkflowStore();
   const enqueueBatch = useScanQueueStore((state) => state.enqueueBatch);
   const scanQueueItems = useScanQueueStore((state) => state.itemsById);
   const scanQueueRunning = useScanQueueStore((state) => state.isRunning);
   const defaultOptions = useScanQueueStore((state) => state.defaultOptions);
   const setDefaultOptions = useScanQueueStore((state) => state.setDefaultOptions);
+  const clearScanItems = useScanQueueStore((state) => state.clearItems);
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [enhanceSource, setEnhanceSource] = useState<EnhanceSource | null>(null);
@@ -119,6 +121,19 @@ export default function UploadStep() {
   const accept = isImageMode ? IMAGE_ACCEPT : PDF_ACCEPT;
   const imageFiles = isImageMode ? files.filter((file) => file.kind === 'image') : [];
   const selectedImageCount = imageFiles.filter((file) => selectedSet.has(file.id)).length;
+  // 선택한 이미지 중 보정본이 있는 장 — `원본 되돌리기` 가능 여부와 안내 문구에 쓴다.
+  const selectedCorrectedCount = imageFiles.filter(
+    (file) => selectedSet.has(file.id) && file.originalFile !== undefined && file.file !== file.originalFile,
+  ).length;
+  const canRestoreSelected =
+    isImageMode && selectedCorrectedCount > 0 && !scanQueueRunning && !restoring;
+  const restoreDisabledReason = !isImageMode
+    ? undefined
+    : scanQueueRunning
+      ? '스캔 보정이 진행 중일 때는 되돌릴 수 없습니다'
+      : selectedCorrectedCount === 0
+        ? '선택한 이미지 중 보정된 장이 없습니다'
+        : undefined;
   const batchTargetCount =
     selectedImageCount > 0 ? `선택 ${selectedImageCount}장` : `전체 ${imageFiles.length}장`;
   const batchTargetLabel = `${batchTargetCount} 보정`;
@@ -150,6 +165,32 @@ export default function UploadStep() {
       removeShadow: choice.removeShadow,
       filter: choice.filter,
     });
+  };
+
+  /** 선택 툴바의 일괄 `원본 되돌리기` — 선택한 보정 이미지를 originalFile 로 한 번에 복원한다. */
+  const handleRestoreSelected = async () => {
+    if (scanQueueRunning || restoring) return;
+    const idSet = new Set(selectedRef.current);
+    const targets = usePdfWorkflowStore
+      .getState()
+      .files.filter(
+        (file) =>
+          idSet.has(file.id) &&
+          file.kind === 'image' &&
+          file.originalFile !== undefined &&
+          file.file !== file.originalFile,
+      );
+    if (targets.length === 0) return;
+    const confirmed = await confirmRestoreOriginals(targets.length);
+    if (!confirmed) return;
+    setRestoring(true);
+    try {
+      const ids = targets.map((file) => file.id);
+      const restored = await restoreOriginalFiles(ids);
+      if (restored > 0) clearScanItems(ids);
+    } finally {
+      setRestoring(false);
+    }
   };
 
   const handleIncoming = async (list: FileList | File[] | null) => {
@@ -184,7 +225,7 @@ export default function UploadStep() {
   // 수동 · 자동 촬영 모두 카메라를 열어 둔 채 연속으로 이어서 촬영한다.
   // · 촬영 순간: 가이드가 문서 테두리를 잡았으면(`cornersDetected && corners`) 그 모서리로 바로
   //   초고속 4점 원근 크롭(A4 컬러 스캔본 · Canvas 연산만, ORT 추론 0회)을 만들어 이 타일의 기본 원본
-  //   (`originalFile`)으로 둔다 — 타일이 처음부터 사각 스캔본이고, `원본 되돌리기` · `원본` 필터로도
+  //   (`originalFile`)으로 둔다 — 타일이 처음부터 사각 스캔본이고, `원본 되돌리기`로도
   //   책상까지 나온 전체 촬영 프레임이 아니라 사각 컬러 스캔본으로 복원된다.
   //   (테두리를 못 잡은 촬영`cornersDetected=false`만 전체 프레임을 그대로 쓴다)
   // · 카메라가 열려 있는 동안에는 UVDoc · 배경 나눗셈 · DocAligner 재추론 같은 무거운 일괄 보정을
@@ -472,6 +513,10 @@ export default function UploadStep() {
                   onMoveSelection={moveSelection}
                   onRemoveSelected={removeSelected}
                   onClearSelection={clearSelection}
+                  showRestoreOriginal={isImageMode}
+                  canRestoreOriginal={canRestoreSelected}
+                  restoreDisabledReason={restoreDisabledReason}
+                  onRestoreSelected={() => void handleRestoreSelected()}
                 />
               )}
 

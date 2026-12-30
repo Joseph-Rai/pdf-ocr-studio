@@ -1,5 +1,5 @@
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
-import { Brush, Eraser, Info, Loader2, Undo2 } from 'lucide-react';
+import { Brush, Eraser, Info, Loader2, RotateCcw, Sparkles, Undo2 } from 'lucide-react';
 import { cn } from '../../../utils/cn';
 import type { DocCorners, ScanFilterMode } from '../../../utils/docScan';
 import { FILTER_LABEL, type ActiveBrushMode, type BrushMode } from './ScanControlPanel';
@@ -33,6 +33,14 @@ export interface ScanPreviewCanvasProps {
   onBrushModeToggle: (mode: ActiveBrushMode) => void;
   undoDepth: number;
   onUndo: () => void;
+  /** 지울 마스크 영역이 선택되어 있는지 — true 면 하단 미니 툴바에 `지우기` 버튼이 나타난다 */
+  hasMask: boolean;
+  /** 손가락 영역 복원 진행 중(모델 준비 · 추론) — 중복 클릭 방지 */
+  fingerBusy: boolean;
+  onAutoDetectFinger: () => void;
+  onApplyInpaint: () => void;
+  /** 모든 보정(기울기 · 곡면 · 그림자 · 손가락 · 필터)을 초기화하고 최초 원본으로 되돌린다 */
+  onResetOriginal: () => void;
   previewCanvasRef: RefObject<HTMLCanvasElement | null>;
   overlayCanvasRef: RefObject<HTMLCanvasElement | null>;
   onOverlayPointerDown: (event: ReactPointerEvent<HTMLCanvasElement>) => void;
@@ -67,6 +75,11 @@ export default function ScanPreviewCanvas({
   onBrushModeToggle,
   undoDepth,
   onUndo,
+  hasMask,
+  fingerBusy,
+  onAutoDetectFinger,
+  onApplyInpaint,
+  onResetOriginal,
   previewCanvasRef,
   overlayCanvasRef,
   onOverlayPointerDown,
@@ -110,6 +123,19 @@ export default function ScanPreviewCanvas({
           data-testid="enhance-preview"
           className="absolute inset-0 h-full w-full"
         />
+        {/* 모든 보정을 초기화하는 전체 리셋 — 미리보기 이미지 우상단(사진 바로 위)에 둔다. 모서리 다시 맞추기 중엔 숨김 */}
+        {!adjustingCorners && (
+          <button
+            type="button"
+            data-testid="enhance-reset"
+            title="모든 보정을 지우고 첨부 원본(카메라 촬영본은 사각 스캔본)으로 되돌립니다"
+            onClick={onResetOriginal}
+            className="absolute right-2 top-2 z-20 inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-2.5 text-[11.5px] font-semibold text-slate-600 shadow-sm backdrop-blur-sm transition-colors hover:border-slate-300 hover:bg-white hover:text-slate-800"
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+            원본 되돌리기
+          </button>
+        )}
         <canvas
           ref={overlayCanvasRef}
           data-testid="enhance-overlay"
@@ -130,57 +156,100 @@ export default function ScanPreviewCanvas({
         {showBrushBar && (
           <div
             data-testid="canvas-brush-toolbar"
+            data-has-mask={hasMask ? 'true' : 'false'}
+            data-finger-busy={fingerBusy ? 'true' : 'false'}
             role="toolbar"
             aria-label="손가락 지우기 도구"
-            className="absolute bottom-3 left-1/2 z-30 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-nowrap items-center gap-1 rounded-full border border-white/10 bg-slate-900/75 p-1 shadow-lg shadow-slate-900/20 backdrop-blur-sm"
+            className="absolute bottom-2.5 left-1/2 z-30 flex w-max max-w-[calc(100%-16px)] -translate-x-1/2 flex-nowrap items-center gap-0.5 whitespace-nowrap rounded-full border border-white/10 bg-slate-900/80 p-1 shadow-lg shadow-slate-900/20 backdrop-blur-sm sm:bottom-3 sm:gap-1"
           >
+            {/* ✨ 자동 — 테두리 피부톤으로 손가락 마스크를 바로 잡아 준다 */}
+            <button
+              type="button"
+              data-testid="canvas-auto-detect"
+              aria-label="손가락 자동 감지"
+              title="손가락 자동 감지"
+              disabled={fingerBusy}
+              onClick={onAutoDetectFinger}
+              className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 text-[11px] font-semibold text-slate-100 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:px-2.5 sm:text-[12px]"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              자동
+            </button>
             <button
               type="button"
               data-testid="canvas-brush-toggle"
               aria-pressed={brushMode === 'add'}
+              aria-label="브러쉬로 지울 영역 칠하기"
+              title="브러쉬로 지울 영역 칠하기"
+              disabled={fingerBusy}
               onClick={() => onBrushModeToggle('add')}
               className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold transition-colors',
+                'inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:px-2.5 sm:text-[12px]',
                 brushMode === 'add'
                   ? 'bg-rose-500 text-white shadow'
                   : 'text-slate-100 hover:bg-white/10',
               )}
             >
-              <Brush className="h-3.5 w-3.5" aria-hidden />
+              <Brush className="h-3.5 w-3.5 shrink-0" aria-hidden />
               브러쉬
             </button>
             <button
               type="button"
               data-testid="canvas-eraser-toggle"
               aria-pressed={brushMode === 'erase'}
+              aria-label="지우개로 마스크 지우기"
+              title="지우개로 마스크 지우기"
+              disabled={fingerBusy}
               onClick={() => onBrushModeToggle('erase')}
               className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold transition-colors',
+                'inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:px-2.5 sm:text-[12px]',
                 brushMode === 'erase'
                   ? 'bg-slate-100 text-slate-900 shadow'
                   : 'text-slate-100 hover:bg-white/10',
               )}
             >
-              <Eraser className="h-3.5 w-3.5" aria-hidden />
+              <Eraser className="h-3.5 w-3.5 shrink-0" aria-hidden />
               지우개
             </button>
-            <span className="mx-0.5 h-5 w-px shrink-0 bg-white/20" aria-hidden />
             <button
               type="button"
               data-testid="canvas-brush-undo"
-              aria-label="되돌리기"
-              disabled={undoDepth === 0}
+              aria-label="마스크 되돌리기"
+              title="마스크 되돌리기"
+              disabled={undoDepth === 0 || fingerBusy}
               onClick={onUndo}
               className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold transition-colors',
-                undoDepth === 0
-                  ? 'cursor-not-allowed text-slate-400/70'
+                'inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed sm:h-9 sm:px-2.5 sm:text-[12px]',
+                undoDepth === 0 || fingerBusy
+                  ? 'text-slate-400/70'
                   : 'text-slate-100 hover:bg-white/10',
               )}
             >
-              <Undo2 className="h-3.5 w-3.5" aria-hidden />
+              <Undo2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
               되돌리기
             </button>
+            {/* 지울 영역이 잡히면 오른쪽에 파란 강조 `지우기`가 쏙 등장 */}
+            {hasMask && (
+              <>
+                <span className="mx-0.5 h-5 w-px shrink-0 bg-white/20" aria-hidden />
+                <button
+                  type="button"
+                  data-testid="floating-erase-button"
+                  aria-label="선택 영역 지우기"
+                  title="선택한 손가락 영역을 주변 배경에 맞춰 지웁니다"
+                  disabled={fingerBusy}
+                  onClick={onApplyInpaint}
+                  className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-blue-500 px-1.5 text-[11px] font-bold text-white shadow-md shadow-blue-900/30 transition-colors hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-70 sm:h-9 sm:px-2.5 sm:text-[12px]"
+                >
+                  {fingerBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+                  ) : (
+                    <Eraser className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  )}
+                  지우기
+                </button>
+              </>
+            )}
           </div>
         )}
         {adjustingCorners && (

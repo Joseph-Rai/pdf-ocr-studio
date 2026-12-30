@@ -7,7 +7,6 @@ import {
   Eraser,
   Hand,
   RefreshCw,
-  RotateCcw,
   ScanLine,
   SlidersHorizontal,
   Undo2,
@@ -116,10 +115,11 @@ export interface ScanControlPanelProps {
   /** 손가락 지우기 모델을 처음 준비하는 중 — 진행률 바 표시 */
   fingerPreparing?: boolean;
   fingerProgress?: ModelProgress | null;
+  /** 손가락 지우기 실행 결과 · 진행 상태 문구 — 카드 안쪽 `선택 영역 지우기` 바로 아래에 표시 */
+  fingerStatus?: string | null;
   onCancelFingerPrepare?: () => void;
   onAutoDetectFinger: () => void;
   onApplyInpaint: () => void;
-  onResetOriginal: () => void;
 }
 
 /** 우측/하단 컨트롤 패널 — 기울기 보정 · 곡면 펴기 · 그림자 제거/필터 · 손가락 지우기 */
@@ -156,10 +156,10 @@ export default function ScanControlPanel({
   fingerBusy = false,
   fingerPreparing = false,
   fingerProgress = null,
+  fingerStatus = null,
   onCancelFingerPrepare,
   onAutoDetectFinger,
   onApplyInpaint,
-  onResetOriginal,
 }: ScanControlPanelProps) {
   const brushAvailable = !adjustingCorners;
   const undoDisabled = undoDepth === 0 || adjustingCorners;
@@ -371,7 +371,8 @@ export default function ScanControlPanel({
         </div>
         <p className="mt-2 break-keep text-[11.5px] leading-relaxed text-slate-500">
           어두운 그늘과 조명 차이를 밝고 균일하게 폅니다. 컬러 모드에서는 도장과 빨간 글씨 색을 그대로
-          살립니다. ‘원본’을 고르면 보정 없이 첨부한 원본(카메라 촬영본은 사각 스캔본)으로 돌아갑니다.
+          살립니다. ‘원본’은 색감·명암 필터 없이 원본 색감을 유지합니다 (선택한 기울기·곡면·손가락·그림자
+          보정은 그대로 적용).
         </p>
       </section>
 
@@ -502,21 +503,18 @@ export default function ScanControlPanel({
             선택 영역 지우기
           </Button>
         </div>
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            data-testid="enhance-reset"
-            title="보정 없이 첨부 원본(카메라 촬영본은 사각 스캔본)으로 되돌립니다"
-            onClick={onResetOriginal}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11.5px] font-semibold text-slate-600 transition-colors hover:border-slate-300 hover:text-slate-800"
+        {fingerStatus && (
+          <p
+            data-testid="finger-status-message"
+            role="status"
+            className="mt-2 break-keep rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-rose-700 ring-1 ring-rose-100"
           >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden />
-            원본 되돌리기
-          </button>
-          <p className="break-keep text-[10.5px] leading-snug text-slate-400">
-            손가락 아래 완전히 가려진 글자는 복원되지 않습니다
+            {fingerStatus}
           </p>
-        </div>
+        )}
+        <p className="mt-2 break-keep text-[10.5px] leading-snug text-slate-400">
+          손가락 아래 완전히 가려진 글자는 복원되지 않습니다
+        </p>
       </section>
     </div>
   );

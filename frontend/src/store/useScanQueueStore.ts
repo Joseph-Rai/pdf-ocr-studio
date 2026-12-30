@@ -41,7 +41,10 @@ import {
  * - 개별 보정 모달(`ScanEnhanceModal`)과 같은 옵션 4종(기울기 보정 · 곡면 펴기 · 손가락 자동 제거 · 그림자 제거)과
  *   같은 필터(원본 · 컬러 · 그레이 · 흑백)를 같은 순서 · 같은 함수로 적용한다.
  * - 입력은 항상 **최초 컬러 원본**(`target.originalFile ?? target.file`)에서 시작한다 — 자동 그레이로 보정된 파일을 다시
- *   보정해도 컬러가 사라지지 않는다. 스캔 필터가 `original`(원본)이면 보정 없이 원본 파일로 즉시 되돌린다.
+ *   보정해도 컬러가 사라지지 않는다. 스캔 필터 `original`(원본)도 다른 필터와 같은 파이프라인을 탄다 —
+ *   색감·명암 필터만 입히지 않고 선택한 기울기·곡면·손가락·그림자 보정은 그대로 적용한다
+ *   (`applyScanFilter({ mode: 'original', removeShadow })` — 그림자 OFF 면 픽셀 그대로, ON 이면 조명 균일화만).
+ *   모든 보정을 지우고 원본 파일로 되돌리려면 목록 선택 툴바의 `원본 되돌리기`(`restoreOriginalFiles`)를 쓴다.
  * - 기하 보정(4점 원근 · UVDoc) 결과는 표준 A4 비율(세로 210:297 · 가로 297:210)로 정규화된다.
  * - `useUvdoc === false`이면 UVDoc 세션을 준비하지 않으므로 모델 · ORT 요청이 0건이다.
  * - `removeFinger === false`이면 손가락 지우기 모델(`LaMa`) 요청이 0건이고, `removeFinger === true`여도 손가락 마스크가
@@ -97,6 +100,8 @@ export interface ScanQueueState {
   cancelBatch: () => void;
   dismissBar: () => void;
   setDefaultOptions: (partial: Partial<ScanQueueOptions>) => void;
+  /** 끝난(완료 · 실패 · 취소) 항목의 배지를 지운다 — 원본 되돌리기로 보정이 풀린 타일의 상태 배지 정리용 */
+  clearItems: (ids: string[]) => void;
 }
 
 export const SCAN_QUEUE_CONCURRENCY = 1;
@@ -260,13 +265,6 @@ async function processScanQueueItem(
 
   // 입력은 항상 최초 컬러 원본 — 보정본(file)이 아니라 originalFile 에서 다시 시작한다.
   const sourceFile = target.originalFile ?? target.file;
-
-  // 스캔 필터 '원본' — 기하 보정 · 그림자 제거 · 필터를 적용하지 않고 최초 원본 사진 그대로 되돌린다.
-  if (options.filter === 'original') {
-    const restored = await usePdfWorkflowStore.getState().replaceFile(itemId, sourceFile);
-    if (!restored) throw new Error('목록에서 파일이 사라졌습니다.');
-    return { provider: null, fingerMaskPixels: null };
-  }
 
   let sourceCanvas: HTMLCanvasElement | null = null;
   let geomCanvas: HTMLCanvasElement | null = null;
@@ -647,5 +645,39 @@ export const useScanQueueStore = create<ScanQueueState>()((set, get) => ({
 
   setDefaultOptions: (partial) => {
     set((state) => ({ defaultOptions: { ...state.defaultOptions, ...partial } }));
+  },
+
+  clearItems: (ids) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    set((state) => {
+      // 아직 대기·처리 중인 항목은 큐가 다루므로 건드리지 않고, 끝난 항목만 지운다.
+      const removed = new Set<string>();
+      for (const id of idSet) {
+        const item = state.itemsById[id];
+        if (!item) continue;
+        if (item.status === 'pending' || item.status === 'processing') continue;
+        removed.add(id);
+      }
+      if (removed.size === 0) return state;
+      const itemsById: Record<string, ScanQueueItem> = {};
+      const orderedIds: string[] = [];
+      let completedCount = 0;
+      let failedCount = 0;
+      for (const id of state.orderedIds) {
+        if (removed.has(id)) continue;
+        const item = state.itemsById[id];
+        if (!item) continue;
+        orderedIds.push(id);
+        itemsById[id] = item;
+        if (item.status === 'done') completedCount += 1;
+        else if (item.status === 'error') failedCount += 1;
+      }
+      for (const id of Object.keys(state.itemsById)) {
+        if (removed.has(id) || itemsById[id]) continue;
+        itemsById[id] = state.itemsById[id];
+      }
+      return { itemsById, orderedIds, completedCount, failedCount };
+    });
   },
 }));
