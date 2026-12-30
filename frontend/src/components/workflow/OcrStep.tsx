@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   ArrowUp,
   CheckCircle2,
@@ -12,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import Button from '../ui/Button';
+import MobileActionBar from '../ui/MobileActionBar';
 import StickyActionBar from './StickyActionBar';
 import OcrSettingsBar, { OcrRunBar } from './ocr/OcrSettingsBar';
 import OcrRetryPicker from './ocr/OcrRetryPicker';
@@ -29,10 +31,8 @@ export default function OcrStep() {
     mode,
     files,
     ocrApiKey,
-    ocrLanguage,
     ocrPages,
     setApiKey,
-    setOcrLanguage,
     setOcrRunning,
     applyOcr,
     skipOcr,
@@ -185,7 +185,6 @@ export default function OcrStep() {
           const task = await createOcrTask(
             { id: file.id, file: file.file, width: file.width, height: file.height },
             apiKey,
-            ocrLanguage,
           );
           task.order = index + 1;
           return { task };
@@ -332,7 +331,6 @@ export default function OcrStep() {
           {!active ? (
             <OcrRunBar
               filesCount={files.length}
-              ocrLanguage={ocrLanguage}
               busy={busy}
               onPrev={() => navigate('/upload')}
               onSkip={handleSkip}
@@ -504,8 +502,6 @@ export default function OcrStep() {
             keyInputRef={keyInputRef}
             showKey={showKey}
             onToggleShowKey={() => setShowKey((value) => !value)}
-            ocrLanguage={ocrLanguage}
-            onLanguageChange={setOcrLanguage}
             previousPageCount={ocrPages.length}
           />
         )}
@@ -563,11 +559,57 @@ export default function OcrStep() {
           data-testid="back-to-top"
           aria-label="맨 위로"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className="fixed bottom-5 right-4 z-30 inline-flex h-9 items-center gap-1 rounded-full border border-slate-200 bg-white/95 px-3 text-[11.5px] font-bold text-slate-600 shadow-lg shadow-slate-900/10 backdrop-blur transition-colors hover:border-blue-200 hover:text-blue-600 md:bottom-6 md:right-6"
+          className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-4 z-30 inline-flex h-9 items-center gap-1 rounded-full border border-slate-200 bg-white/95 px-3 text-[11.5px] font-bold text-slate-600 shadow-lg shadow-slate-900/10 backdrop-blur transition-colors hover:border-blue-200 hover:text-blue-600 md:bottom-6 md:right-6"
         >
           <ArrowUp className="h-3.5 w-3.5" aria-hidden /> 맨 위로
         </button>
       )}
+
+      {/* 모바일 하단 고정 바 — 왼쪽 `←` 이전(작게) · 오른쪽 주 액션(크게, flex-1 h-12) */}
+      <MobileActionBar testId="ocr-mobile-bar">
+        <Button
+          variant="secondary"
+          size="lg"
+          aria-label="이전"
+          data-testid="ocr-prev-button-mobile"
+          className="w-12 shrink-0 px-0"
+          disabled={busy}
+          onClick={() => navigate('/upload')}
+        >
+          <ArrowLeft className="h-5 w-5" aria-hidden />
+        </Button>
+        {!active ? (
+          <Button
+            size="lg"
+            data-testid="ocr-run-button-mobile"
+            loading={busy}
+            onClick={() => void handleRun()}
+            icon={<Sparkles className="h-5 w-5" aria-hidden />}
+            className="flex-1"
+          >
+            {ko.actions.runOcr}
+          </Button>
+        ) : busy ? (
+          <Button
+            size="lg"
+            data-testid="ocr-busy-button-mobile"
+            loading
+            className="flex-1"
+          >
+            텍스트 인식 실행 중…
+          </Button>
+        ) : (
+          <Button
+            size="lg"
+            data-testid="ocr-next-button-mobile"
+            onClick={handleProceed}
+            className="flex-1"
+          >
+            다음 단계
+            <ArrowRight className="h-5 w-5" aria-hidden />
+          </Button>
+        )}
+      </MobileActionBar>
     </>
   );
 }

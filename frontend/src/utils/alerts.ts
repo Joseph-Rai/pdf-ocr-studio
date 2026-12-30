@@ -9,6 +9,7 @@
 import Swal, { type SweetAlertOptions } from 'sweetalert2';
 import 'sweetalert2/dist/sweetalert2.min.css';
 import type { ScanFilterMode } from './docScan';
+import { finalizeFileNamePart } from './format';
 
 export type BatchFilterOption = ScanFilterMode;
 
@@ -335,6 +336,39 @@ export async function confirmResetInpaintForOriginal(
     focusCancel: true,
   });
   return result.isConfirmed;
+}
+
+/**
+ * ZIP 다운로드 파일명 입력 모달 (ZIP 다운로드 시에만 연다).
+ * 기본 ZIP 이름이 자동으로 채워지고, 확인하면 확장자를 뺀 최종 이름을 돌려준다. 취소하면 null.
+ */
+export async function promptZipFileName(defaultBase: string): Promise<string | null> {
+  const fallback = finalizeFileNamePart(defaultBase, 'images', '.zip');
+  const result = await Swal.fire<string>({
+    ...BASE_OPTIONS,
+    title: 'ZIP 파일명',
+    html: `<p class="break-keep">저장할 ZIP 파일 이름을 입력하세요.</p>`,
+    input: 'text',
+    inputValue: fallback,
+    inputPlaceholder: '예: 스캔파일',
+    inputAttributes: {
+      'aria-label': 'ZIP 파일명',
+      'data-testid': 'zip-filename-input',
+      maxlength: '80',
+      autocapitalize: 'off',
+      autocomplete: 'off',
+      spellcheck: 'false',
+    },
+    confirmButtonText: '다운로드',
+    cancelButtonText: '취소',
+    showCancelButton: true,
+    focusConfirm: false,
+    inputValidator: (value) =>
+      finalizeFileNamePart(value ?? '', '', '.zip') ? null : '파일명을 입력해 주세요.',
+    preConfirm: (value) => finalizeFileNamePart(value ?? '', fallback, '.zip'),
+  });
+  if (!result.isConfirmed || !result.value) return null;
+  return result.value;
 }
 
 /** 지금 확인(알림) 창이 열려 있는지 — 모달의 Esc 닫기가 확인 창을 함께 닫지 않게 한다 */

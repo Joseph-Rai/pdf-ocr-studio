@@ -316,7 +316,7 @@ export function ImageDropZone({
             </Button>
             {isImageMode && (
               <Button
-                variant="dark"
+                variant="accent"
                 data-testid="upload-camera-empty"
                 onClick={onOpenCamera}
                 icon={<Camera className="h-4 w-4" aria-hidden />}
@@ -336,7 +336,7 @@ export function ImageDropZone({
           onDragLeave={() => setDragActive(false)}
           onDrop={handleDrop}
           className={cn(
-            'flex items-center gap-2.5 rounded-2xl border-2 border-dashed px-3 py-2.5 transition-colors md:px-4 md:py-3',
+            'hidden items-center gap-2.5 rounded-2xl border-2 border-dashed px-3 py-2.5 transition-colors md:flex md:px-4 md:py-3',
             dragActive ? 'border-blue-500 bg-blue-50/70' : 'border-slate-200 bg-slate-50/70',
           )}
         >

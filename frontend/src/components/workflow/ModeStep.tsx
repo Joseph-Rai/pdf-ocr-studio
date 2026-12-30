@@ -23,9 +23,6 @@ function ModeCard({ mode, title, description, features, icon, onSelect }: ModeCa
         <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 ring-1 ring-blue-100 transition-colors duration-200 group-hover:bg-blue-600 group-hover:text-white md:h-14 md:w-14">
           {icon}
         </span>
-        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-50 text-slate-400 ring-1 ring-slate-200 transition-all duration-200 group-hover:bg-blue-600 group-hover:text-white group-hover:ring-blue-600 md:h-9 md:w-9">
-          <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden />
-        </span>
       </div>
 
       <div className="mt-3 md:mt-6">

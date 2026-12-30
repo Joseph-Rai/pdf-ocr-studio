@@ -10,6 +10,8 @@ export const RENDER_SCALE = { 1: 1.5, 2: 3 } as const;
 /** 2단계 바둑판 타일에 쓰는 썸네일의 최대 변(px) · 최대 배율 (메모리 절약용) */
 export const THUMBNAIL_MAX_DIM = 480;
 export const THUMBNAIL_MAX_SCALE = 0.8;
+/** 돋보기(ImageZoomModal)에서 원본 PDF 페이지를 즉석 렌더링할 때의 긴 변 최대 px */
+export const ZOOM_HIGH_RES_MAX_DIM = 1800;
 
 export type RenderScale = keyof typeof RENDER_SCALE;
 export type RenderFormat = 'png' | 'jpg';
@@ -189,4 +191,33 @@ export async function renderPdfPageRefsToImages(
   }
 
   return result;
+}
+
+/**
+ * 돋보기(ImageZoomModal)용 고해상도 렌더링 — 원본 PDF 의 지정 페이지를 긴 변 최대 `maxDim` px 로
+ * 즉석 렌더링해 선명한 이미지 URL 을 돌려준다. (바둑판 타일의 480px 썸네일과 별개)
+ * 호출자가 반환된 `url` 을 닫을 때 `URL.revokeObjectURL` 로 해제한다.
+ */
+export async function renderPdfPageHighRes(
+  file: File,
+  pageNumber: number,
+  maxDim = ZOOM_HIGH_RES_MAX_DIM,
+): Promise<RenderedPdfPage> {
+  const doc = await loadPdfDocument(await file.arrayBuffer());
+  try {
+    const page = await doc.getPage(pageNumber);
+    const base = page.getViewport({ scale: 1 });
+    const longest = Math.max(base.width, base.height);
+    const scale = Math.max(1, Math.min(4, maxDim / Math.max(1, longest)));
+    const rendered = await renderPdfPageToImage(page, scale, 'png');
+    return {
+      pageIndex: pageNumber,
+      blob: rendered.blob,
+      url: URL.createObjectURL(rendered.blob),
+      width: rendered.width,
+      height: rendered.height,
+    };
+  } finally {
+    await doc.loadingTask.destroy();
+  }
 }

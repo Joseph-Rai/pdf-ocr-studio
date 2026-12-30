@@ -10,7 +10,6 @@ import {
   Images,
   Loader2,
   Settings,
-  Sparkles,
   X,
 } from 'lucide-react';
 import Button from '../ui/Button';
@@ -19,8 +18,8 @@ import ScanCameraModal, { type CapturedScan } from './ScanCameraModal';
 import ScanEnhanceModal, { type EnhanceSource } from './ScanEnhanceModal';
 import ImageGrid, { ImageDropZone } from './upload/ImageGrid';
 import SortControls from './upload/SortControls';
-import ClearAllButton from './upload/ClearAllButton';
-import SelectionToolbar from './upload/SelectionToolbar';
+import FloatingSelectionBar from './FloatingSelectionBar';
+import MobileActionBar from '../ui/MobileActionBar';
 import { useGridMultiDrag } from './upload/useGridMultiDrag';
 import { useFileSort } from './upload/useFileSort';
 import {
@@ -36,7 +35,7 @@ import { IMAGE_ACCEPT, PDF_ACCEPT } from '../../utils/imageFiles';
 
 export default function UploadStep() {
   const navigate = useNavigate();
-  const { mode, files, attachFiles, removeFile, replaceFile, restoreOriginalFiles, moveFilesTo, clearFiles } =
+  const { mode, files, attachFiles, removeFile, replaceFile, restoreOriginalFiles, moveFilesTo } =
     usePdfWorkflowStore();
   const enqueueBatch = useScanQueueStore((state) => state.enqueueBatch);
   const scanQueueItems = useScanQueueStore((state) => state.itemsById);
@@ -95,7 +94,6 @@ export default function UploadStep() {
   };
 
   const {
-    selecting,
     selectedIds,
     selectedSet,
     selectedRef,
@@ -104,15 +102,11 @@ export default function UploadStep() {
     dragFiles,
     gridRef,
     tileEls,
-    canMoveBack,
-    canMoveForward,
     handleTilePointerDown,
     toggleSelection,
     selectAll,
     clearSelection,
     removeSelected,
-    moveSelection,
-    resetSelection,
   } = useGridMultiDrag({ files, moveFilesTo, removeFile });
   const {
     criterion: sortCriterion,
@@ -140,10 +134,6 @@ export default function UploadStep() {
       : selectedCorrectedCount === 0
         ? '선택한 이미지 중 보정된 장이 없습니다'
         : undefined;
-  const batchTargetCount =
-    selectedImageCount > 0 ? `선택 ${selectedImageCount}장` : `전체 ${imageFiles.length}장`;
-  const batchTargetLabel = `${batchTargetCount} 보정`;
-
   const handleOpenScanSettings = async () => {
     const choice = await openScanDefaultsModal(defaultOptions);
     if (!choice) return;
@@ -156,12 +146,14 @@ export default function UploadStep() {
     });
   };
 
-  const handleBatchEnhance = async () => {
+  /** 플로팅 선택 바의 `보정` — 선택한 이미지만 일괄 스캔 보정한다. */
+  const handleEnhanceSelected = async () => {
     if (scanQueueRunning) return;
-    const images = files.filter((file) => file.kind === 'image');
-    if (images.length === 0) return;
-    const selected = images.filter((file) => selectedRef.current.includes(file.id));
-    const targets = selected.length > 0 ? selected : images;
+    const ids = selectedRef.current;
+    const targets = usePdfWorkflowStore
+      .getState()
+      .files.filter((file) => file.kind === 'image' && ids.includes(file.id));
+    if (targets.length === 0) return;
     const choice = await confirmBatchEnhance(targets.length, defaultOptions);
     if (!choice) return;
     enqueueBatch(targets, {
@@ -216,11 +208,6 @@ export default function UploadStep() {
       setImportProgress(null);
       if (inputRef.current) inputRef.current.value = '';
     }
-  };
-
-  const handleClearAll = () => {
-    resetSelection();
-    clearFiles();
   };
 
   // PDF → Image 는 텍스트 인식 단계 없이 변환 설정으로 바로 넘어간다.
@@ -319,7 +306,7 @@ export default function UploadStep() {
 
   return (
     <>
-      <div className="mx-auto w-full max-w-4xl px-4 pb-16 pt-5 md:px-6 md:pb-16 md:pt-10">
+      <div className="mx-auto w-full max-w-4xl px-4 pb-28 pt-5 md:px-6 md:pb-16 md:pt-10">
         {/* 스텝 제목 */}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -346,60 +333,60 @@ export default function UploadStep() {
           </button>
         </div>
 
-        {/* 상단 고정 액션 바 — 대량 썸네일 스크롤 중에도 이전 · 액션 · 다음 단계가 항상 상단에 남는다 */}
-        {/* 모바일(390px): 1행 = 이전 · 첨부 요약 · 다음 단계 / 2행 = 카메라 스캔 · 파일 추가 · 스캔 설정 (3행 = 보정하기) */}
-        {/* sm 이상: 1행에 이전 · 요약 · 카메라 스캔 · 파일 추가 · 스캔 설정 · 다음 단계, 2행에 보정하기 */}
+        {/* 상단 고정 액션 바 — 대량 썸네일 스크롤 중에도 요약 · 기본 액션이 항상 상단에 남는다 */}
+        {/* 모바일: 1행 = 첨부 요약 / 2행 = [파일 추가] · [카메라 스캔] · [⚙] — 이전/다음은 하단 고정 바 */}
+        {/* md 이상: 1행 = 이전 · 요약 · 기본 액션 · 다음 단계 */}
         <StickyActionBar testId="upload-sticky-bar" className="mt-3 md:mt-5">
-          <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 sm:flex sm:items-center sm:gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              aria-label="이전"
-              data-testid="upload-prev-button"
-              className="col-start-1 row-start-1 w-9 shrink-0 px-0"
-              onClick={() => navigate('/')}
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden />
-            </Button>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-2 md:flex-nowrap">
+            <span className="hidden shrink-0 md:contents">
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-label="이전"
+                data-testid="upload-prev-button"
+                className="w-9 px-0"
+                onClick={() => navigate('/')}
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden />
+              </Button>
+            </span>
             <p
               data-testid="upload-summary"
-              className="col-start-2 row-start-1 min-w-0 truncate text-[12px] font-semibold text-slate-600 sm:flex-1 md:text-[13px]"
+              className="min-w-0 flex-1 truncate text-[12px] font-semibold text-slate-600 md:text-[13px]"
             >
               {files.length === 0
                 ? isImageMode
                   ? '이미지를 첨부해 주세요'
                   : 'PDF를 첨부해 주세요'
-                : `${isImageMode ? '이미지' : '페이지'} ${files.length}장 첨부됨${selecting ? ` · ${selectedIds.length}개 선택됨` : ''}`}
+                : `${isImageMode ? '이미지' : '페이지'} ${files.length}장 첨부됨`}
             </p>
-            {(isImageMode || files.length > 0) && (
-              <div className="col-span-3 col-start-1 row-start-2 flex items-center gap-2 sm:contents">
-                {isImageMode && files.length > 0 && (
+            {files.length > 0 && (
+              <div className="flex w-full items-center gap-1.5 md:ml-auto md:w-auto md:gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label="파일 추가"
+                  title="파일 추가"
+                  data-testid="upload-add-files"
+                  loading={busy}
+                  onClick={() => inputRef.current?.click()}
+                  icon={<FolderOpen className="h-3.5 w-3.5" aria-hidden />}
+                  className="flex-1 md:flex-none"
+                >
+                  파일 추가
+                </Button>
+                {isImageMode && (
                   <Button
-                    variant="dark"
+                    variant="accent"
                     size="sm"
                     aria-label="카메라 스캔"
                     title="카메라 스캔"
                     data-testid="upload-camera-button"
                     onClick={openCamera}
                     icon={<Camera className="h-3.5 w-3.5" aria-hidden />}
-                    className="flex-1 sm:flex-none"
+                    className="flex-1 md:flex-none"
                   >
                     카메라 스캔
-                  </Button>
-                )}
-                {files.length > 0 && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    aria-label="파일 추가"
-                    title="파일 추가"
-                    data-testid="upload-add-files"
-                    loading={busy}
-                    onClick={() => inputRef.current?.click()}
-                    icon={<FolderOpen className="h-3.5 w-3.5" aria-hidden />}
-                    className="flex-1 sm:flex-none"
-                  >
-                    파일 추가
                   </Button>
                 )}
                 {isImageMode && (
@@ -410,49 +397,26 @@ export default function UploadStep() {
                     title="스캔 설정"
                     data-testid="upload-scan-settings"
                     onClick={() => void handleOpenScanSettings()}
-                    icon={<Settings className="h-3.5 w-3.5" aria-hidden />}
-                    className="shrink-0"
+                    className="w-9 shrink-0 px-0"
                   >
-                    스캔 설정
+                    <Settings className="h-4 w-4" aria-hidden />
                   </Button>
                 )}
               </div>
             )}
-            <Button
-              size="sm"
-              data-testid="upload-next-button"
-              disabled={files.length === 0}
-              onClick={goNext}
-              className="col-start-3 row-start-1 shrink-0"
-            >
-              다음 단계
-              <ArrowRight className="h-4 w-4" aria-hidden />
-            </Button>
-          </div>
-          {isImageMode && imageFiles.length > 0 && (
-            <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span className="hidden shrink-0 md:contents">
               <Button
-                variant="accent"
                 size="sm"
-                data-testid="upload-batch-enhance"
-                aria-label={batchTargetLabel}
-                title={batchTargetLabel}
-                disabled={scanQueueRunning}
-                loading={scanQueueRunning}
-                onClick={() => void handleBatchEnhance()}
-                icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
-                className="w-full sm:w-auto"
+                data-testid="upload-next-button"
+                disabled={files.length === 0}
+                onClick={goNext}
+                className="shrink-0"
               >
-                <span>보정하기</span>
-                <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[10.5px] font-bold">
-                  {batchTargetCount}
-                </span>
+                다음 단계
+                <ArrowRight className="h-4 w-4" aria-hidden />
               </Button>
-              <span className="hidden min-w-0 flex-1 truncate text-[11px] text-slate-500 lg:inline">
-                기본 설정으로 바로 보정 · 한 장씩 순차 처리
-              </span>
-            </div>
-          )}
+            </span>
+          </div>
         </StickyActionBar>
 
         <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm shadow-slate-200/60 md:mt-6 md:p-7">
@@ -528,26 +492,8 @@ export default function UploadStep() {
                     onChangeCriterion={handleSortCriterion}
                     onToggleDirection={toggleSortDirection}
                   />
-                  <ClearAllButton onClick={handleClearAll} />
                 </div>
               </div>
-
-              {/* 선택 모드 툴바 */}
-              {selecting && (
-                <SelectionToolbar
-                  selectedCount={selectedIds.length}
-                  canMoveBack={canMoveBack}
-                  canMoveForward={canMoveForward}
-                  onSelectAll={selectAll}
-                  onMoveSelection={moveSelection}
-                  onRemoveSelected={removeSelected}
-                  onClearSelection={clearSelection}
-                  showRestoreOriginal={isImageMode}
-                  canRestoreOriginal={canRestoreSelected}
-                  restoreDisabledReason={restoreDisabledReason}
-                  onRestoreSelected={() => void handleRestoreSelected()}
-                />
-              )}
 
               <ImageGrid
                 files={files}
@@ -585,6 +531,69 @@ export default function UploadStep() {
           onClose={() => setEnhanceSource(null)}
           onSave={handleEnhanceSave}
         />
+      )}
+
+      {/* 1장 이상 선택 → 하단 다크 글래스 플로팅 선택 바 (기본 이전/다음 바 자리를 교체) */}
+      {selectedIds.length > 0 ? (
+        <FloatingSelectionBar
+          selectedCount={selectedIds.length}
+          onClose={clearSelection}
+          onSelectAll={selectAll}
+          actions={[
+            {
+              key: 'enhance',
+              label: '보정',
+              testId: 'selection-enhance',
+              tone: 'primary',
+              disabled: scanQueueRunning || selectedImageCount === 0,
+              title:
+                selectedImageCount === 0
+                  ? '보정할 이미지를 선택해 주세요'
+                  : scanQueueRunning
+                    ? '스캔 보정이 진행 중입니다'
+                    : `선택 ${selectedImageCount}장 보정`,
+              onClick: () => void handleEnhanceSelected(),
+            },
+            {
+              key: 'original',
+              label: '원본',
+              testId: 'selection-restore-original',
+              disabled: !canRestoreSelected,
+              title: restoreDisabledReason ?? '선택한 보정 이미지를 원본으로 되돌립니다',
+              onClick: () => void handleRestoreSelected(),
+            },
+            {
+              key: 'delete',
+              label: '삭제',
+              testId: 'selection-delete',
+              tone: 'danger',
+              onClick: removeSelected,
+            },
+          ]}
+        />
+      ) : (
+        <MobileActionBar testId="upload-mobile-bar">
+          <Button
+            variant="secondary"
+            size="lg"
+            aria-label="이전"
+            data-testid="upload-prev-button-mobile"
+            className="w-12 shrink-0 px-0"
+            onClick={() => navigate('/')}
+          >
+            <ArrowLeft className="h-5 w-5" aria-hidden />
+          </Button>
+          <Button
+            size="lg"
+            data-testid="upload-next-button-mobile"
+            disabled={files.length === 0}
+            onClick={goNext}
+            className="flex-1"
+          >
+            다음 단계
+            <ArrowRight className="h-5 w-5" aria-hidden />
+          </Button>
+        </MobileActionBar>
       )}
     </>
   );

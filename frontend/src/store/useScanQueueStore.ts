@@ -98,6 +98,8 @@ export interface ScanQueueState {
   peakConcurrency: number;
   enqueueBatch: (files: WorkflowFile[], options?: Partial<ScanQueueOptions>) => void;
   cancelBatch: () => void;
+  /** 실패한 항목만 같은 옵션으로 다시 큐에 넣는다 (실패 배너의 `실패한 N장 다시 시도`) */
+  retryFailed: () => void;
   dismissBar: () => void;
   setDefaultOptions: (partial: Partial<ScanQueueOptions>) => void;
   /** 끝난(완료 · 실패 · 취소) 항목의 배지를 지운다 — 원본 되돌리기로 보정이 풀린 타일의 상태 배지 정리용 */
@@ -651,6 +653,32 @@ export const useScanQueueStore = create<ScanQueueState>()((set, get) => ({
       }
       return { itemsById: items, isCanceled: true };
     });
+  },
+
+  retryFailed: () => {
+    const state = get();
+    if (state.isRunning) return;
+    const failedIds = state.orderedIds.filter((id) => state.itemsById[id]?.status === 'error');
+    if (failedIds.length === 0) return;
+    cancelRequested = false;
+    set((s) => {
+      const itemsById = { ...s.itemsById };
+      for (const id of failedIds) {
+        const item = itemsById[id];
+        if (!item) continue;
+        itemsById[id] = { ...item, status: 'pending', errorMessage: undefined };
+      }
+      let completedCount = 0;
+      let failedCount = 0;
+      for (const id of s.orderedIds) {
+        const status = itemsById[id]?.status;
+        if (status === 'done') completedCount += 1;
+        else if (status === 'error') failedCount += 1;
+      }
+      return { itemsById, completedCount, failedCount, isRunning: true, isCanceled: false };
+    });
+    // 이전 루프의 finally 가 loopActive 를 내린 뒤에 시작한다.
+    window.setTimeout(() => startLoop(), 0);
   },
 
   dismissBar: () => {

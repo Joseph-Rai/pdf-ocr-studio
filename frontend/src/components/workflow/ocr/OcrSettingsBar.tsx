@@ -1,4 +1,4 @@
-import { useState, type RefObject } from 'react';
+import type { RefObject } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -14,62 +14,37 @@ import {
 } from 'lucide-react';
 import Button from '../../ui/Button';
 import { ko } from '../../../i18n/ko';
-import { cn } from '../../../utils/cn';
 import { OCR_MAX_CONCURRENCY } from '../../../utils/ocr';
-import type { OcrLanguage } from '../../../store/usePdfWorkflowStore';
-
-const LANGUAGES: Array<{ value: OcrLanguage; label: string; hint: string }> = [
-  { value: 'auto', label: ko.ocr.language.auto, hint: ko.ocr.language.autoHint },
-  { value: 'ko+en', label: '한국어 + 영어', hint: ko.ocr.language.hint },
-  { value: 'ko', label: '한국어', hint: ko.ocr.language.hint },
-  { value: 'en', label: '영어', hint: ko.ocr.language.hint },
-  { value: 'ja', label: '일본어', hint: ko.ocr.language.hint },
-];
 
 export interface OcrRunBarProps {
   filesCount: number;
-  ocrLanguage: OcrLanguage;
   busy: boolean;
   onPrev: () => void;
   onSkip: () => void;
   onRun: () => void;
 }
 
-/** 상단 고정 액션 바의 실행 전 영역 — 장수 · 인식 언어 요약 + 이전 · 건너뛰기 · 텍스트 인식 실행 */
-export function OcrRunBar({
-  filesCount,
-  ocrLanguage,
-  busy,
-  onPrev,
-  onSkip,
-  onRun,
-}: OcrRunBarProps) {
-  const languageLabel =
-    LANGUAGES.find((language) => language.value === ocrLanguage)?.label ?? ocrLanguage;
-  // 자동 인식(기본)은 "인식 언어 자동 인식", 특정 언어를 고른 경우에는 힌트임을 드러내도록 "언어 힌트 …" 로 요약한다.
-  const languageSummary =
-    ocrLanguage === 'auto'
-      ? ko.ocr.language.summaryAuto
-      : `${ko.ocr.language.summaryHintPrefix} ${languageLabel}`;
+/** 상단 고정 액션 바의 실행 전 영역 — 장수 · 텍스트 인식 요약 + 이전 · 건너뛰기 · 텍스트 인식 실행 (md 이상) */
+export function OcrRunBar({ filesCount, busy, onPrev, onSkip, onRun }: OcrRunBarProps) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex items-center gap-2">
       <p className="mr-auto inline-flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-slate-600 md:text-[13px]">
         <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />
-        <span className="truncate">
-          {filesCount}장 · {languageSummary}
-        </span>
+        <span className="truncate">{filesCount}장 · 텍스트 인식</span>
       </p>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button
-          variant="secondary"
-          size="sm"
-          aria-label="이전"
-          data-testid="ocr-prev-button"
-          className="w-9 px-0"
-          onClick={onPrev}
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden />
-        </Button>
+      <div className="flex items-center gap-1.5">
+        <span className="hidden shrink-0 md:contents">
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-label="이전"
+            data-testid="ocr-prev-button"
+            className="w-9 px-0"
+            onClick={onPrev}
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden />
+          </Button>
+        </span>
         <Button
           variant="secondary"
           size="sm"
@@ -80,15 +55,17 @@ export function OcrRunBar({
         >
           {ko.actions.skip}
         </Button>
-        <Button
-          size="sm"
-          data-testid="ocr-run-button"
-          onClick={onRun}
-          loading={busy}
-          icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
-        >
-          {ko.actions.runOcr}
-        </Button>
+        <span className="hidden shrink-0 md:contents">
+          <Button
+            size="sm"
+            data-testid="ocr-run-button"
+            onClick={onRun}
+            loading={busy}
+            icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
+          >
+            {ko.actions.runOcr}
+          </Button>
+        </span>
       </div>
     </div>
   );
@@ -100,8 +77,6 @@ export interface OcrSettingsBarProps {
   keyInputRef: RefObject<HTMLInputElement | null>;
   showKey: boolean;
   onToggleShowKey: () => void;
-  ocrLanguage: OcrLanguage;
-  onLanguageChange: (language: OcrLanguage) => void;
   previousPageCount: number;
 }
 
@@ -112,12 +87,8 @@ export default function OcrSettingsBar({
   keyInputRef,
   showKey,
   onToggleShowKey,
-  ocrLanguage,
-  onLanguageChange,
   previousPageCount,
 }: OcrSettingsBarProps) {
-  // 인식 언어 힌트는 `고급 설정 ▾` 를 펼쳤을 때만 표시한다(기본 접힘 · 기본값 'auto').
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   return (
     <>
       {/* 건너뛰기 안내 배너 */}
@@ -197,77 +168,6 @@ export default function OcrSettingsBar({
           입력한 키는 브라우저 메모리에만 보관되어 탭을 닫으면 사라지며, 이 브라우저에서 Google Vision
           API로 직접 호출됩니다. 서버에는 저장되지 않습니다.
         </p>
-
-        {/* 고급 설정 토글 — 평소에는 API 키 입력란만 깔끔하게 보여 준다 */}
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-testid="ocr-advanced-toggle"
-            aria-expanded={advancedOpen}
-            aria-controls="ocr-language-section"
-            onClick={() => setAdvancedOpen((open) => !open)}
-            className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] font-semibold text-slate-600 transition-colors hover:border-blue-200 hover:text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
-          >
-            {advancedOpen ? '고급 설정 ▴' : '고급 설정 ▾'}
-          </button>
-          <span className="text-[11px] text-slate-400">인식 언어 힌트 등</span>
-        </div>
-
-        {/* 인식 언어 힌트 (고급 설정을 펼쳤을 때만) */}
-        {advancedOpen && (
-        <div
-          id="ocr-language-section"
-          className="mt-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 md:p-4"
-          data-testid="ocr-language-section"
-        >
-          <p className="text-sm font-semibold text-slate-800">{ko.ocr.language.title}</p>
-          <p
-            data-testid="ocr-language-hint-note"
-            className="mt-1 break-keep text-[12px] leading-relaxed text-slate-500 md:text-[13px]"
-          >
-            {ko.ocr.language.description}
-          </p>
-          <div
-            role="radiogroup"
-            aria-label={ko.ocr.language.title}
-            className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5"
-          >
-            {LANGUAGES.map((language) => {
-              const activeLanguage = ocrLanguage === language.value;
-              const isAuto = language.value === 'auto';
-              return (
-                <button
-                  key={language.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={activeLanguage}
-                  data-testid={`ocr-language-${language.value}`}
-                  onClick={() => onLanguageChange(language.value)}
-                  className={cn(
-                    'flex flex-col items-center justify-center rounded-xl border px-2 py-2.5 text-center transition-all',
-                    // 모바일에서는 기본값(자동 인식)을 한 줄 전체로 두어 첫 줄에 강조한다.
-                    isAuto && 'col-span-2 sm:col-span-1',
-                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
-                    activeLanguage
-                      ? 'border-blue-600 bg-blue-50 text-blue-700 ring-2 ring-blue-600/15'
-                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50',
-                  )}
-                >
-                  <span className="text-[13px] font-semibold leading-tight">{language.label}</span>
-                  <span
-                    className={cn(
-                      'mt-0.5 text-[10px]',
-                      activeLanguage ? 'text-blue-500' : 'text-slate-400',
-                    )}
-                  >
-                    {language.hint}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        )}
 
         {/* Searchable PDF 안내 */}
         <div className="mt-5 flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 md:mt-6 md:p-4">

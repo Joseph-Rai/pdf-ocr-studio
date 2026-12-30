@@ -34,10 +34,12 @@ export interface FingerMaskResult {
   mask: Uint8Array;
   width: number;
   height: number;
-  /** 마스크에 포함된 픽셀 수 */
+  /** 마스크에 포함된 픽셀 수(피부 + 인접 그림자 확장 + 팽창 포함) */
   pixelCount: number;
   /** 문서 외곽 변에 닿아 채택된 연결 영역 개수 */
   components: number;
+  /** 피부 마스크 경계에서 제한적으로 확장해 추가로 잡은 인접 어두운 그림자 픽셀 수(팽창 전) */
+  shadowPixels?: number;
 }
 
 /** 문서 영역 경계 (A4 정규화 · 원근 보정 캔버스의 순백 여백 제외) */
@@ -348,13 +350,165 @@ export function detectEdgeSkinMask(
     }
   }
 
+  // --- 3단계: 피부 마스크 경계에서만 출발하는 제한된 BFS 로 인접한 어두운 그림자 띠까지 확장 (0KB) ---
+  // 손가락 자체는 지워졌는데 그 옆에 길게 남는 어두운 그림자 띠를 함께 잡는다.
+  // · 문서 영역 안에서만, 피부 마스크에서 긴 변의 3.5%(2400px → 84px) 이내 거리만 확장
+  //   (경로 길이가 아니라 피부 마스크까지의 거리 기준 — 손가락을 따라 길게 뻗은 그림자 띠도 포함)
+  // · 주변 종이 휘도 대비 뚜렷이 어둡고(paper*0.28~0.82) 저채도(중성 회색)인 픽셀만 — 파란 클립보드 ·
+  //   컬러 일러스트 · 빨간 도장 제외
+  // · 3x3 이웃 중 6개 이상도 같은 후보인 '넓은 띠'만 허용해 고대비 얇은 글자 잉크 획은 먹지 않는다
+  // · 면적 상한(피부 마스크 면적의 0.9배, 최소 4,000px)을 넘으면 확장을 멈춘다
+  let shadowPixels = 0;
+  if (components > 0) {
+    const total = width * height;
+    const maxShadowDist = Math.max(24, Math.round(Math.max(width, height) * 0.035));
+    let skinArea = 0;
+    for (let i = 0; i < total; i += 1) if (mask[i]) skinArea += 1;
+    const maxShadowArea = Math.max(4000, Math.round(skinArea * 0.9));
+    const paperLum = luminance(paper.r, paper.g, paper.b);
+    const darkMax = paperLum * 0.82;
+    const darkMin = paperLum * 0.28;
+
+    // 어둡고 저채도인 후보 맵 (문서 영역 안에서만)
+    const neutralDark = new Uint8Array(total);
+    for (let y = content.top; y <= content.bottom; y += 1) {
+      const row = y * width;
+      for (let x = content.left; x <= content.right; x += 1) {
+        const idx = row + x;
+        if (mask[idx]) continue;
+        const p = idx * 4;
+        const r = data[p];
+        const g = data[p + 1];
+        const b = data[p + 2];
+        const lum = luminance(r, g, b);
+        if (lum < darkMin || lum > darkMax) continue;
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        const chroma = max - min;
+        if (chroma > 46) continue;
+        const sat = max === 0 ? 0 : chroma / max;
+        if (sat > 0.3) continue;
+        neutralDark[idx] = 1;
+      }
+    }
+
+    // 넓은 띠 판정 — 3x3 안에 후보가 6개 이상(중심 포함)이어야 통과, 얇은 글자 잉크 획 배제
+    const broadDark = new Uint8Array(total);
+    for (let y = Math.max(1, content.top); y <= Math.min(height - 2, content.bottom); y += 1) {
+      const row = y * width;
+      for (let x = Math.max(1, content.left); x <= Math.min(width - 2, content.right); x += 1) {
+        const idx = row + x;
+        if (!neutralDark[idx]) continue;
+        let n = 0;
+        for (let dy = -1; dy <= 1; dy += 1) {
+          const o = row + dy * width;
+          for (let dx = -1; dx <= 1; dx += 1) n += neutralDark[o + x + dx];
+        }
+        if (n >= 6) broadDark[idx] = 1;
+      }
+    }
+
+    // 피부 마스크까지의 거리장 (BFS · 모든 픽셀 통과 · maxShadowDist 까지만)
+    const skinDist = new Uint16Array(total).fill(0xffff);
+    let head = 0;
+    let tail = 0;
+    for (let i = 0; i < total; i += 1) {
+      if (mask[i]) {
+        skinDist[i] = 0;
+        queue[tail] = i;
+        tail += 1;
+      }
+    }
+    while (head < tail) {
+      const idx = queue[head];
+      head += 1;
+      const d = skinDist[idx];
+      if (d >= maxShadowDist) continue;
+      const next = d + 1;
+      const x = idx % width;
+      const y = (idx - x) / width;
+      if (x > 0) {
+        const n = idx - 1;
+        if (skinDist[n] === 0xffff) {
+          skinDist[n] = next;
+          queue[tail] = n;
+          tail += 1;
+        }
+      }
+      if (x < width - 1) {
+        const n = idx + 1;
+        if (skinDist[n] === 0xffff) {
+          skinDist[n] = next;
+          queue[tail] = n;
+          tail += 1;
+        }
+      }
+      if (y > 0) {
+        const n = idx - width;
+        if (skinDist[n] === 0xffff) {
+          skinDist[n] = next;
+          queue[tail] = n;
+          tail += 1;
+        }
+      }
+      if (y < height - 1) {
+        const n = idx + width;
+        if (skinDist[n] === 0xffff) {
+          skinDist[n] = next;
+          queue[tail] = n;
+          tail += 1;
+        }
+      }
+    }
+
+    // 피부 마스크 경계에서 출발해 후보(넓은 어두운 저채도 띠)로만 이어지는 제한적 확장
+    const shadow = visited;
+    shadow.fill(0);
+    head = 0;
+    tail = 0;
+    for (let i = 0; i < total; i += 1) {
+      if (mask[i]) {
+        queue[tail] = i;
+        tail += 1;
+      }
+    }
+    while (head < tail && shadowPixels < maxShadowArea) {
+      const idx = queue[head];
+      head += 1;
+      const x = idx % width;
+      const y = (idx - x) / width;
+      const accept = (n: number) => {
+        if (shadowPixels >= maxShadowArea) return;
+        if (mask[n] || shadow[n]) return;
+        if (skinDist[n] > maxShadowDist) return;
+        if (!broadDark[n]) return;
+        const nx = n % width;
+        const ny = (n - nx) / width;
+        if (nx < content.left || nx > content.right || ny < content.top || ny > content.bottom) return;
+        shadow[n] = 255;
+        shadowPixels += 1;
+        queue[tail] = n;
+        tail += 1;
+      };
+      if (x > 0) accept(idx - 1);
+      if (x < width - 1) accept(idx + 1);
+      if (y > 0) accept(idx - width);
+      if (y < height - 1) accept(idx + width);
+    }
+    if (shadowPixels > 0) {
+      for (let i = 0; i < total; i += 1) {
+        if (shadow[i]) mask[i] = 255;
+      }
+    }
+  }
+
   const finalMask =
     dilateRadius > 0 && components > 0 ? dilateMask(mask, width, height, dilateRadius) : mask;
   let pixelCount = 0;
   for (let i = 0; i < finalMask.length; i += 1) {
     if (finalMask[i]) pixelCount += 1;
   }
-  return { mask: finalMask, width, height, pixelCount, components };
+  return { mask: finalMask, width, height, pixelCount, components, shadowPixels };
 }
 
 function cloneCanvasElement(source: HTMLCanvasElement): HTMLCanvasElement {

@@ -22,6 +22,44 @@ export default function ImageZoomModal({ file, onClose }: ImageZoomModalProps) {
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(
     file.width && file.height ? { width: file.width, height: file.height } : null,
   );
+  const isPdfPage =
+    file.kind === 'pdf-page' && Boolean(file.sourceFile) && typeof file.pageNumber === 'number';
+  const [hiRes, setHiRes] = useState<{ url: string; width: number; height: number } | null>(null);
+  const [hiResLoading, setHiResLoading] = useState(isPdfPage);
+  const [hiResError, setHiResError] = useState(false);
+
+  // 돋보기가 열릴 때만 원본 PDF 에서 고해상도(긴 변 최대 1800px)로 즉석 렌더링해 선명한 이미지로 교체한다.
+  // (바둑판 타일은 메모리 절약을 위해 480px 썸네일 그대로 유지)
+  useEffect(() => {
+    if (!isPdfPage || !file.sourceFile || file.pageNumber === undefined) return;
+    let cancelled = false;
+    let createdUrl: string | null = null;
+    setHiResLoading(true);
+    setHiResError(false);
+    void (async () => {
+      try {
+        const { renderPdfPageHighRes } = await import('../../../utils/pdfToImages');
+        const rendered = await renderPdfPageHighRes(file.sourceFile as File, file.pageNumber as number);
+        if (cancelled) {
+          URL.revokeObjectURL(rendered.url);
+          return;
+        }
+        createdUrl = rendered.url;
+        setHiRes({ url: rendered.url, width: rendered.width, height: rendered.height });
+      } catch {
+        if (!cancelled) setHiResError(true);
+      } finally {
+        if (!cancelled) setHiResLoading(false);
+      }
+    })();
+    // 닫을 때(언마운트) 고해상도 ObjectURL 해제
+    return () => {
+      cancelled = true;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [isPdfPage, file.id, file.sourceFile, file.pageNumber]);
+
+  const imageSrc = hiRes?.url ?? file.previewUrl;
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -72,10 +110,11 @@ export default function ImageZoomModal({ file, onClose }: ImageZoomModalProps) {
         </button>
 
         <div className="flex min-h-0 flex-1 items-center justify-center bg-slate-950/70 p-2 sm:p-4">
-          {file.previewUrl ? (
+          {imageSrc ? (
             <img
               data-testid="zoom-modal-image"
-              src={file.previewUrl}
+              data-hires={hiRes ? 'true' : 'false'}
+              src={imageSrc}
               alt={label}
               draggable={false}
               onLoad={(event) => {
@@ -99,6 +138,22 @@ export default function ImageZoomModal({ file, onClose }: ImageZoomModalProps) {
           <p className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-white/90" title={label}>
             {label}
           </p>
+          {isPdfPage && hiResLoading && (
+            <span
+              data-testid="zoom-modal-hires-loading"
+              className="shrink-0 text-[11px] font-medium text-sky-300"
+            >
+              고해상도 불러오는 중…
+            </span>
+          )}
+          {isPdfPage && hiRes && (
+            <span
+              data-testid="zoom-modal-hires-badge"
+              className="shrink-0 rounded-full bg-sky-400/20 px-2 py-0.5 text-[10.5px] font-bold text-sky-200"
+            >
+              {hiResError ? '원본' : '고해상도'}
+            </span>
+          )}
           <span
             data-testid="zoom-modal-resolution"
             className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white/70"

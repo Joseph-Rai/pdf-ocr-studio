@@ -86,13 +86,6 @@ export type OutputFormat = 'png' | 'jpg';
 export type SortCriterion = 'manual' | 'name' | 'date';
 /** 정렬 방향 — 오름차순 / 내림차순 */
 export type SortDirection = 'asc' | 'desc';
-/**
- * 텍스트 인식 언어 설정.
- * - `auto`(기본): 언어 힌트를 보내지 않고 Google Vision 이 이미지의 언어를 스스로 판별한다.
- * - 나머지: `imageContext.languageHints` 로 참고 힌트만 전달한다(해당 언어로 고정되지 않음).
- */
-export type OcrLanguage = 'auto' | 'ko+en' | 'ko' | 'en' | 'ja';
-
 export interface PdfOptions {
   paper: PaperSize;
   orientation: Orientation;
@@ -130,8 +123,8 @@ export interface WorkflowResult {
   mode: WorkflowMode;
   /** 다운로드 파일명 (PDF 파일명 또는 ZIP 파일명) */
   fileName: string;
-  /** PDF 결과 본문 · 이미지 모드에서는 ZIP Blob */
-  blob: Blob;
+  /** PDF 결과 본문 · 이미지 모드에서는 null (ZIP 은 완료 화면 다운로드 때 선택한 페이지로 만든다) */
+  blob: Blob | null;
   images: GeneratedImage[];
   pageCount: number;
   totalBytes: number;
@@ -149,7 +142,6 @@ export interface WorkflowState {
    * → 이 store 에는 persist 미들웨어를 붙이지 않는다(localStorage · sessionStorage 저장 금지).
    */
   ocrApiKey: string;
-  ocrLanguage: OcrLanguage;
   ocrPages: OcrPageResult[];
   /** 텍스트 인식 큐가 실행 중인지 (새로고침 · 이탈 경고 훅에서 사용) */
   ocrRunning: boolean;
@@ -191,7 +183,6 @@ export interface WorkflowActions {
   toggleSortDirection: () => void;
   clearFiles: () => void;
   setApiKey: (value: string) => void;
-  setOcrLanguage: (value: OcrLanguage) => void;
   setOcrRunning: (value: boolean) => void;
   applyOcr: (pages: OcrPageResult[]) => void;
   skipOcr: () => void;
@@ -209,7 +200,6 @@ function createInitialState(): WorkflowState {
     files: [],
     ocrEnabled: false,
     ocrApiKey: '',
-    ocrLanguage: 'auto',
     ocrPages: [],
     ocrRunning: false,
     sortCriterion: 'manual',
@@ -489,8 +479,6 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
   },
 
   setApiKey: (value) => set({ ocrApiKey: value }),
-
-  setOcrLanguage: (value) => set({ ocrLanguage: value }),
 
   setOcrRunning: (value) => set({ ocrRunning: value }),
 

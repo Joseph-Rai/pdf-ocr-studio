@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import {
+  Check,
   CheckCircle2,
   Clock,
   Download,
@@ -15,10 +16,13 @@ import Button from '../ui/Button';
 import IconButton from '../ui/IconButton';
 import MobileActionBar from '../ui/MobileActionBar';
 import PdfPreview from './PdfPreview';
-import { usePdfWorkflowStore } from '../../store/usePdfWorkflowStore';
+import FloatingSelectionBar from './FloatingSelectionBar';
+import { usePdfWorkflowStore, type GeneratedImage } from '../../store/usePdfWorkflowStore';
 import { ko } from '../../i18n/ko';
+import { cn } from '../../utils/cn';
+import { promptZipFileName } from '../../utils/alerts';
 import { downloadBlob } from '../../utils/download';
-import { formatBytes, formatDuration, middleTruncate } from '../../utils/format';
+import { baseName, formatBytes, formatDuration, middleTruncate } from '../../utils/format';
 
 function SummaryRow({
   icon,
@@ -43,6 +47,13 @@ function SummaryRow({
 export default function CompleteStep() {
   const navigate = useNavigate();
   const { result, reset } = usePdfWorkflowStore();
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [result]);
+
+  const imageList = useMemo(() => result?.images ?? [], [result]);
 
   if (!result) return <Navigate to="/" replace />;
 
@@ -50,14 +61,61 @@ export default function CompleteStep() {
   // 텍스트 인식은 Image → PDF 모드 전용이다. PDF → Image 결과 카드에서는 인식 행을 숨긴다.
   const showOcr = result.mode === 'image-to-pdf';
 
-  const handleDownload = () => {
-    downloadBlob(result.blob, result.fileName);
+  const selectedImages = imageList.filter((image) => selectedIds.has(image.id));
+  const selectedCount = selectedImages.length;
+  const allSelected = imageList.length > 0 && selectedCount === imageList.length;
+  const defaultZipBase = baseName(result.fileName) || 'images';
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectAll = () => setSelectedIds(new Set(imageList.map((image) => image.id)));
+  const clearSelection = () => setSelectedIds(new Set());
+
+  /** ZIP 다운로드 — 이때만 SweetAlert2 모달로 ZIP 파일명(기본값 자동 채움)을 입력받는다. */
+  const downloadZip = async (images: GeneratedImage[]) => {
+    if (images.length === 0) return;
+    const entered = await promptZipFileName(defaultZipBase);
+    if (!entered) return;
+    const { createZip } = await import('../../utils/zip');
+    const zipBlob = await createZip(
+      images.map((image) => ({ name: image.name, data: image.blob })),
+    );
+    downloadBlob(zipBlob, `${entered}.zip`);
+  };
+
+  const handleDownloadDefault = () => {
+    if (isPdf) {
+      if (result.blob) downloadBlob(result.blob, result.fileName);
+      return;
+    }
+    // 이미지 모드: 선택 0장 → 전체 다운로드 (ZIP)
+    void downloadZip(imageList);
+  };
+
+  const handleSelectionDownload = () => {
+    if (selectedCount === 1) {
+      // 1장은 모달 없이 즉시 다운로드
+      downloadBlob(selectedImages[0].blob, selectedImages[0].name);
+      return;
+    }
+    if (selectedCount >= 2) void downloadZip(selectedImages);
   };
 
   const handleRestart = () => {
     reset();
     navigate('/');
   };
+
+  const defaultPdfLabel = ko.actions.download;
+  const selectionDownloadLabel =
+    selectedCount <= 1 ? '다운로드' : `선택한 ${selectedCount}장 다운로드 (ZIP)`;
 
   return (
     <>
@@ -91,53 +149,110 @@ export default function CompleteStep() {
         <div className="mt-5 grid gap-4 md:mt-8 md:grid-cols-[minmax(0,1fr)_340px] md:gap-5">
           {/* 미리보기 (모바일에서는 요약 아래) */}
           <section className="order-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm shadow-slate-200/60 md:order-1 md:p-5">
-            <div className="mb-3 flex items-center justify-between px-0.5 md:mb-4">
-              <h2 className="text-sm font-semibold text-slate-800">미리보기</h2>
-              <span className="text-[11px] font-medium text-slate-400 md:text-xs">
-                {isPdf
-                  ? `실제 생성된 PDF · ${result.pageCount}페이지`
-                  : `변환된 이미지 · ${result.images.length}장`}
-              </span>
-            </div>
-
-            <div className="rounded-xl bg-slate-100/80 p-3 md:p-4">
+            <div className="mb-3 flex items-center justify-between gap-2 px-0.5 md:mb-4">
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                {isPdf ? '미리보기' : '변환된 이미지'}
+                {!isPdf && (
+                  <span
+                    data-testid="done-image-count"
+                    className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-600"
+                  >
+                    {imageList.length}
+                  </span>
+                )}
+              </h2>
               {isPdf ? (
-                <PdfPreview blob={result.blob} maxPages={6} />
+                <span className="text-[11px] font-medium text-slate-400 md:text-xs">
+                  실제 생성된 PDF · {result.pageCount}페이지
+                </span>
               ) : (
-                <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-3 md:gap-4">
-                  {result.images.slice(0, 6).map((image) => (
-                    <figure
-                      key={image.id}
-                      className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm shadow-slate-200/60"
-                    >
-                      <div className="flex h-36 items-center justify-center bg-slate-50 p-2 sm:h-48">
-                        <img
-                          src={image.url}
-                          alt={`${image.name} 미리보기`}
-                          className="max-h-full max-w-full object-contain shadow-sm"
-                        />
-                      </div>
-                      <figcaption className="flex items-center gap-1 border-t border-slate-100 py-1.5 pl-2.5 pr-1.5">
-                        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-slate-500" title={image.name}>
-                          {image.name}
-                        </span>
-                        <IconButton
-                          label={`${image.name} 다운로드`}
-                          size="sm"
-                          tone="primary"
-                          onClick={() => downloadBlob(image.blob, image.name)}
-                        >
-                          <Download className="h-3.5 w-3.5" aria-hidden />
-                        </IconButton>
-                      </figcaption>
-                    </figure>
-                  ))}
-                </div>
+                <button
+                  type="button"
+                  data-testid="done-select-all"
+                  onClick={() => (allSelected ? clearSelection() : selectAll())}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11.5px] font-semibold text-slate-600 transition-colors hover:border-blue-300 hover:text-blue-700"
+                >
+                  <Check className="h-3.5 w-3.5" aria-hidden />
+                  {allSelected ? '전체 해제' : '전체 선택'}
+                </button>
               )}
             </div>
-            {!isPdf && result.images.length > 6 && (
+
+            <div className="rounded-xl bg-slate-100/80 p-2.5 md:p-4">
+              {isPdf ? (
+                <PdfPreview blob={result.blob ?? new Blob()} maxPages={6} />
+              ) : (
+                <ul
+                  data-testid="done-image-grid"
+                  className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 md:gap-3.5"
+                >
+                  {imageList.map((image) => {
+                    const selected = selectedIds.has(image.id);
+                    return (
+                      <li key={image.id}>
+                        <figure
+                          data-testid="done-image-tile"
+                          data-selected={selected ? 'true' : 'false'}
+                          className={cn(
+                            'overflow-hidden rounded-xl border bg-white shadow-sm transition-all',
+                            selected
+                              ? 'border-blue-500 ring-2 ring-blue-500/30'
+                              : 'border-slate-200 hover:border-blue-300',
+                          )}
+                        >
+                          <button
+                            type="button"
+                            aria-pressed={selected}
+                            aria-label={`${image.name} ${selected ? '선택 해제' : '선택'}`}
+                            onClick={() => toggleSelect(image.id)}
+                            className="block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                          >
+                            <span className="relative flex h-36 items-center justify-center bg-slate-50 p-2 sm:h-44">
+                              <img
+                                src={image.url}
+                                alt={`${image.name} 미리보기`}
+                                loading="lazy"
+                                className="max-h-full max-w-full object-contain shadow-sm"
+                              />
+                              <span
+                                data-testid="done-tile-check"
+                                className={cn(
+                                  'absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-md border-2 shadow-sm transition-colors',
+                                  selected
+                                    ? 'border-blue-600 bg-blue-600 text-white'
+                                    : 'border-slate-300 bg-white/90 text-transparent',
+                                )}
+                              >
+                                <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />
+                              </span>
+                            </span>
+                          </button>
+                          <figcaption className="flex items-center gap-1 border-t border-slate-100 py-1.5 pl-2.5 pr-1.5">
+                            <span
+                              className="min-w-0 flex-1 truncate text-[11px] font-medium text-slate-500"
+                              title={image.name}
+                            >
+                              {image.name}
+                            </span>
+                            <IconButton
+                              label={`${image.name} 다운로드`}
+                              size="sm"
+                              tone="primary"
+                              onClick={() => downloadBlob(image.blob, image.name)}
+                            >
+                              <Download className="h-3.5 w-3.5" aria-hidden />
+                            </IconButton>
+                          </figcaption>
+                        </figure>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+            {!isPdf && (
               <p className="mt-3 text-center text-[11px] text-slate-400">
-                외 {result.images.length - 6}장은 ZIP에 모두 들어 있습니다.
+                여러 장을 내려받으면 ZIP 파일로 묶어 저장합니다. ZIP 파일명은 다운로드할 때 지정합니다.
               </p>
             )}
           </section>
@@ -159,11 +274,6 @@ export default function CompleteStep() {
                 </SummaryRow>
                 <SummaryRow icon={<HardDrive className="h-4 w-4" aria-hidden />} label="파일 크기">
                   {formatBytes(result.totalBytes)}
-                  {!isPdf && (
-                    <span className="ml-1 text-[11px] font-normal text-slate-400">
-                      (ZIP {formatBytes(result.blob.size)})
-                    </span>
-                  )}
                 </SummaryRow>
                 <SummaryRow icon={<Clock className="h-4 w-4" aria-hidden />} label="처리 시간">
                   {formatDuration(result.durationMs)}
@@ -186,30 +296,29 @@ export default function CompleteStep() {
                 )}
               </dl>
 
-              {/* 모바일에서는 하단 고정 바에만 버튼을 둔다 */}
-              <div className="mt-4 hidden flex-col space-y-2 md:mt-5 md:flex">
-                <Button
-                  size="lg"
-                  block
-                  onClick={handleDownload}
-                  icon={<Download className="h-4 w-4" aria-hidden />}
-                >
-                  {ko.actions.download}
-                </Button>
+              {/* 데스크톱: 다운로드 버튼 왼쪽에 존재감 있는 `새로 시작` 버튼 */}
+              <div className="mt-4 hidden items-center gap-2 md:mt-5 md:flex">
                 <Button
                   variant="secondary"
-                  block
+                  size="lg"
+                  data-testid="done-restart-button"
+                  aria-label="새로 시작"
+                  className="shrink-0 border-slate-300 px-4"
                   onClick={handleRestart}
-                  icon={<RotateCcw className="h-4 w-4" aria-hidden />}
+                  icon={<RotateCcw className="h-5 w-5" aria-hidden />}
                 >
-                  {ko.actions.restart}
+                  새로 시작
+                </Button>
+                <Button
+                  size="lg"
+                  data-testid="done-download-button"
+                  className="min-w-0 flex-1"
+                  onClick={handleDownloadDefault}
+                  icon={<Download className="h-4 w-4" aria-hidden />}
+                >
+                  {isPdf ? defaultPdfLabel : '전체 다운로드 (ZIP)'}
                 </Button>
               </div>
-              {!isPdf && (
-                <p className="mt-2.5 text-center text-[11px] text-slate-400">
-                  다운로드 버튼을 누르면 {result.images.length}장의 이미지가 ZIP 파일로 저장됩니다.
-                </p>
-              )}
             </div>
 
             {result.ocrApplied && result.ocrPages.length > 0 && (
@@ -236,21 +345,48 @@ export default function CompleteStep() {
         </div>
       </div>
 
-      {/* 모바일 하단 고정 CTA */}
-      <MobileActionBar>
+      {/* 모바일 기본 하단 바 — 커진 `새로 시작` + 다운로드 (이미지 모드는 전체 다운로드 ZIP) */}
+      <MobileActionBar testId="done-mobile-bar">
         <Button
           variant="secondary"
           size="lg"
-          aria-label="새 작업 시작"
-          className="w-12 px-0"
+          aria-label="새로 시작"
+          data-testid="done-restart-mobile"
+          className="shrink-0 border-slate-300 px-4"
           onClick={handleRestart}
+          icon={<RotateCcw className="h-5 w-5" aria-hidden />}
         >
-          <RotateCcw className="h-5 w-5" aria-hidden />
+          새로 시작
         </Button>
-        <Button size="lg" className="flex-1" onClick={handleDownload} icon={<Download className="h-4 w-4" aria-hidden />}>
-          {ko.actions.download}
+        <Button
+          size="lg"
+          data-testid="done-download-mobile"
+          className="min-w-0 flex-1"
+          onClick={handleDownloadDefault}
+          icon={<Download className="h-4 w-4" aria-hidden />}
+        >
+          {isPdf ? defaultPdfLabel : '전체 다운로드 (ZIP)'}
         </Button>
       </MobileActionBar>
+
+      {/* 선택 1장 이상(이미지 모드) → 모바일 기본 바 위에 겹치지 않게 뜨는 다크 글래스 플로팅 선택 바 */}
+      {!isPdf && selectedCount > 0 && (
+        <FloatingSelectionBar
+          selectedCount={selectedCount}
+          onClose={clearSelection}
+          onSelectAll={selectAll}
+          raisedOnMobile
+          actions={[
+            {
+              key: 'download',
+              label: selectionDownloadLabel,
+              testId: 'done-selection-download',
+              tone: 'primary',
+              onClick: handleSelectionDownload,
+            },
+          ]}
+        />
+      )}
     </>
   );
 }
