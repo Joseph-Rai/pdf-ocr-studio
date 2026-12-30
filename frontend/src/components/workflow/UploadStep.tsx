@@ -57,6 +57,8 @@ export default function UploadStep() {
   // 카메라가 열려 있는 동안(150ms 실시간 감지 루프가 같은 메인 스레드 · ORT 런타임을 씀)에는
   // 무거운 일괄 보정을 시작하지 않고, 모달을 닫을 때(완료 · 닫기 · Esc · 파일 선택 전환) 한꺼번에 큐에 넣는다.
   const pendingScanIdsRef = useRef<string[]>([]);
+  /** 촬영본 처리(크롭 · 비율 보정 재검출 → 타일 추가)를 촬영 순서대로 하나씩 실행하는 체인 */
+  const captureProcessingRef = useRef<Promise<void>>(Promise.resolve());
 
   const openCamera = () => {
     cameraOpenRef.current = true;
@@ -235,11 +237,15 @@ export default function UploadStep() {
   // · 카메라가 열려 있는 동안에는 UVDoc · 배경 나눗셈 · DocAligner 재추론 같은 무거운 일괄 보정을
   //   시작하지 않고(프리뷰 멈춤 0) 촬영본을 바둑판에만 추가해 두었다가, 모달을 닫을 때(완료 · 닫기 · Esc ·
   //   파일 선택 전환) 한꺼번에 설정된 기본값으로 일괄 보정한다.
-  const handleCameraCaptured = async (capture: CapturedScan) => {
+  const processCameraCapture = async (capture: CapturedScan) => {
     // ① 촬영 순간 사각 스캔 크롭 — 이미 문서 테두리(가이드)를 따라 스캔된 기본본으로 고정한다.
+    //    `takePhoto()` 사진의 비율 · 방향이 프리뷰와 다를 수 있어 `previewAspect` 를 함께 넘긴다
+    //    (`cropCameraCaptureToA4` 가 촬영본에서 모서리를 다시 검출 · 비율 보정해 1:1 로 맞춘다).
     const scanFile =
       capture.cornersDetected && capture.corners
-        ? ((await cropCameraCaptureToA4(capture.file, capture.corners)) ?? capture.file)
+        ? ((await cropCameraCaptureToA4(capture.file, capture.corners, {
+            previewAspect: capture.previewAspect,
+          })) ?? capture.file)
         : capture.file;
     const beforeIds = new Set(usePdfWorkflowStore.getState().files.map((file) => file.id));
     const { errors: nextErrors } = await attachFiles([scanFile]);
@@ -262,6 +268,15 @@ export default function UploadStep() {
     const pendingIds = pendingScanIdsRef.current;
     pendingScanIdsRef.current = [];
     enqueueByGridOrder([...pendingIds, ...addedIds]);
+  };
+
+  /** 촬영 → 크롭(비율 보정 재검출 포함) → 타일 추가를 촬영 순서대로 하나씩 처리한다 */
+  const handleCameraCaptured = (capture: CapturedScan): Promise<void> => {
+    const next = captureProcessingRef.current
+      .catch(() => undefined)
+      .then(() => processCameraCapture(capture));
+    captureProcessingRef.current = next;
+    return next;
   };
 
   const handleCameraPickFile = () => {

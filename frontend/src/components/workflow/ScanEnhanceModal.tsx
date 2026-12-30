@@ -245,12 +245,19 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
    */
   const [fingerStatus, setFingerStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** `모서리 다시 맞추기` 안의 `자동 인식` 진행 중 여부 */
+  const [cornerAutoBusy, setCornerAutoBusy] = useState(false);
+  /** `모서리 다시 맞추기` 안의 `자동 인식` 결과 안내 */
+  const [cornerAutoStatus, setCornerAutoStatus] = useState<string | null>(null);
   /** 손가락 영역 복원(고화질 지연 로딩) 진행 상태 — 처음 한 번만 준비하고, 준비되는 즉시 복원한다 */
   const [fingerBusy, setFingerBusy] = useState(false);
   const [fingerPreparing, setFingerPreparing] = useState(false);
   const [fingerProgress, setFingerProgress] = useState<ModelProgress | null>(null);
 
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  /** `모서리 다시 맞추기` 중인 캔버스(원본 또는 UVDoc 으로 펴진 캔버스) — `자동 인식` 대상 */
+  const adjustCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cornerAutoBusyRef = useRef(false);
   /** 기하 보정 이미지 (UVDoc 또는 4점 원근/원본) — 손가락 지우기 결과는 이 캔버스에 반영된다 */
   const geomCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const currentCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -506,6 +513,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     appliedGeomKeyRef.current = null;
     appliedFilterKeyRef.current = null;
     cornerAdjustBackupRef.current = null;
+    adjustCanvasRef.current = null;
+    cornerAutoBusyRef.current = false;
+    setCornerAutoBusy(false);
+    setCornerAutoStatus(null);
     brushRef.current = null;
     undoStackRef.current = [];
     setUndoDepth(0);
@@ -1006,14 +1017,76 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       corners: cornersRef.current,
       perspectiveOn: perspectiveOnRef.current,
     };
+    adjustCanvasRef.current = adjustCanvas;
+    cornerAutoBusyRef.current = false;
+    setCornerAutoBusy(false);
+    setCornerAutoStatus(null);
     adjustingCornersRef.current = true;
     setAdjustingCorners(true);
     setMessage(null);
     renderCanvasToPreview(adjustCanvas);
   };
 
+  /**
+   * `모서리 다시 맞추기` 안의 `자동 인식` — 지금 조정 중인 캔버스(원본 또는 곡면을 편 캔버스) 위에서
+   * 문서 모서리를 다시 찾아 4개의 파란 핸들을 문서 경계로 옮긴다.
+   * 카메라와 같은 `detectDocumentCornersSmart`(정밀 테두리 인식 우선 · 0KB 폴백)를 쓰며,
+   * 큰 캔버스는 최대 1024px 로 축소해 감지한다(모서리는 정규화 좌표라 그대로 적용).
+   */
+  const handleAutoDetectCorners = async () => {
+    if (!adjustingCornersRef.current || cornerAutoBusyRef.current) return;
+    const canvas = adjustCanvasRef.current ?? sourceCanvasRef.current;
+    if (!canvas) return;
+    const token = sourceTokenRef.current;
+    cornerAutoBusyRef.current = true;
+    setCornerAutoBusy(true);
+    setCornerAutoStatus(null);
+    let detectCanvas: HTMLCanvasElement | null = null;
+    try {
+      const maxSide = 1024;
+      const longest = Math.max(canvas.width, canvas.height);
+      const scale = Math.min(1, maxSide / longest);
+      detectCanvas = document.createElement('canvas');
+      detectCanvas.width = Math.max(8, Math.round(canvas.width * scale));
+      detectCanvas.height = Math.max(8, Math.round(canvas.height * scale));
+      const dctx = detectCanvas.getContext('2d', { willReadFrequently: true });
+      if (!dctx) throw new Error('canvas unavailable');
+      dctx.imageSmoothingEnabled = true;
+      dctx.imageSmoothingQuality = 'high';
+      dctx.drawImage(canvas, 0, 0, detectCanvas.width, detectCanvas.height);
+      const aiReady = isDocAlignerSessionReady();
+      const found = await detectDocumentCornersSmart(detectCanvas);
+      if (sourceTokenRef.current !== token || !adjustingCornersRef.current) return;
+      if (!found || !found.detected) {
+        setCornerAutoStatus('자동으로 찾지 못했습니다. 점을 직접 움직여 맞춰 주세요');
+        return;
+      }
+      cornersRef.current = found.corners;
+      setCorners(found.corners);
+      if (uvdocActiveRef.current) uvdocAutoCornersRef.current = found.corners;
+      else autoCornersRef.current = found.corners;
+      setDetection({ detected: true, confidence: found.confidence });
+      setDetectionSource(aiReady ? 'ai' : 'basic');
+      drawOverlayNow();
+      setCornerAutoStatus('문서 모서리를 자동으로 맞췄습니다');
+    } catch {
+      if (sourceTokenRef.current === token && adjustingCornersRef.current) {
+        setCornerAutoStatus('자동으로 찾지 못했습니다. 점을 직접 움직여 맞춰 주세요');
+      }
+    } finally {
+      if (detectCanvas) {
+        detectCanvas.width = 0;
+        detectCanvas.height = 0;
+      }
+      cornerAutoBusyRef.current = false;
+      setCornerAutoBusy(false);
+    }
+  };
+
   const handleApplyCorners = () => {
     cornerAdjustBackupRef.current = null;
+    adjustCanvasRef.current = null;
+    setCornerAutoStatus(null);
     adjustingCornersRef.current = false;
     setAdjustingCorners(false);
     // 핸들로 맞춘 모서리로 원근 보정을 적용한다 (꺼져 있었다면 켜진다)
@@ -1023,6 +1096,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const handleCancelCorners = () => {
     const backup = cornerAdjustBackupRef.current;
     cornerAdjustBackupRef.current = null;
+    adjustCanvasRef.current = null;
+    setCornerAutoStatus(null);
     adjustingCornersRef.current = false;
     if (backup) {
       cornersRef.current = backup.corners;
@@ -1267,7 +1342,11 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       if (event.pointerType === 'mouse' && event.button !== 0) return;
       event.preventDefault();
       event.stopPropagation();
-      event.currentTarget.setPointerCapture(event.pointerId);
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // 포인터 캡처를 지원하지 않는 환경 — 포인터가 버튼 위에서만 움직여도 드래그된다.
+      }
       cornerDragRef.current = { key, pointerId: event.pointerId };
     };
 
@@ -1461,6 +1540,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     baseInitRef.current = null;
     baseDirtyRef.current = false;
     cornerAdjustBackupRef.current = null;
+    adjustCanvasRef.current = null;
+    setCornerAutoStatus(null);
     adjustingCornersRef.current = false;
     setAdjustingCorners(false);
     const initial = autoCornersRef.current;
@@ -1644,6 +1725,9 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                   onApplyCorners={handleApplyCorners}
                   onCancelCorners={handleCancelCorners}
                   onResetCorners={handleResetCorners}
+                  cornerAutoBusy={cornerAutoBusy}
+                  cornerAutoStatus={cornerAutoStatus}
+                  onAutoDetectCorners={() => void handleAutoDetectCorners()}
                   removeShadow={removeShadow}
                   onRemoveShadowChange={handleRemoveShadowChange}
                   filterMode={filterMode}

@@ -27,6 +27,8 @@ export interface CapturedScan {
   corners: DocCorners | null;
   cornersDetected: boolean;
   confidence: number;
+  /** 촬영 순간 `<video>` 프리뷰 프레임의 종횡비(width / height) — 촬영본과 비율이 다르면 좌표를 보정한다 */
+  previewAspect?: number;
   /** 수동 · 자동 촬영으로 추가된 페이지인지 (연속 촬영 모드에서는 수동 · 자동 모두 모달을 유지한다) */
   auto?: boolean;
 }
@@ -295,6 +297,12 @@ export default function ScanCameraModal({
     smootherRef.current?.markCaptured(performance.now());
     capturedGridRef.current = frameGridRef.current ? new Float32Array(frameGridRef.current) : null;
     const detected = lastGuideRef.current;
+    // 프리뷰 프레임의 종횡비 — `ImageCapture.takePhoto()` 정지 사진은 프리뷰와 비율(rotation 포함)이
+    // 다를 수 있어, 촬영본 크롭 시 이 비율로 좌표를 보정 / 재검출한다.
+    const previewAspect =
+      video.videoWidth > 0 && video.videoHeight > 0
+        ? video.videoWidth / video.videoHeight
+        : undefined;
 
     const finish = (blob: Blob | null) => {
       capturingRef.current = false;
@@ -326,6 +334,7 @@ export default function ScanCameraModal({
         corners: detected?.corners ?? null,
         cornersDetected: Boolean(detected),
         confidence: detected?.confidence ?? 0,
+        previewAspect,
         auto,
       });
     };

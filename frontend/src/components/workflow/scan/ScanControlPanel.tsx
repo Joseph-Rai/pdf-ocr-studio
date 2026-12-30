@@ -9,6 +9,7 @@ import {
   RefreshCw,
   ScanLine,
   SlidersHorizontal,
+  Sparkles,
   Undo2,
   Wand2,
 } from 'lucide-react';
@@ -98,6 +99,11 @@ export interface ScanControlPanelProps {
   onApplyCorners: () => void;
   onCancelCorners: () => void;
   onResetCorners: () => void;
+  /** `모서리 다시 맞추기` 안의 `자동 인식` 진행 중 여부 */
+  cornerAutoBusy?: boolean;
+  /** `모서리 다시 맞추기` 안의 `자동 인식` 결과 안내 */
+  cornerAutoStatus?: string | null;
+  onAutoDetectCorners?: () => void;
   removeShadow: boolean;
   onRemoveShadowChange: (next: boolean) => void;
   filterMode: ScanFilterMode;
@@ -141,6 +147,9 @@ export default function ScanControlPanel({
   onApplyCorners,
   onCancelCorners,
   onResetCorners,
+  cornerAutoBusy = false,
+  cornerAutoStatus = null,
+  onAutoDetectCorners,
   removeShadow,
   onRemoveShadowChange,
   filterMode,
@@ -199,6 +208,17 @@ export default function ScanControlPanel({
             </p>
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
+                variant="soft"
+                size="sm"
+                data-testid="corner-auto-detect"
+                disabled={cornerAutoBusy}
+                loading={cornerAutoBusy}
+                onClick={onAutoDetectCorners}
+                icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
+              >
+                자동 인식
+              </Button>
+              <Button
                 size="sm"
                 data-testid="corner-apply"
                 onClick={onApplyCorners}
@@ -218,6 +238,21 @@ export default function ScanControlPanel({
                 모서리 초기화
               </button>
             </div>
+            {cornerAutoStatus && (
+              <p
+                data-testid="corner-auto-status"
+                role="status"
+                data-tone={cornerAutoStatus.startsWith('자동으로 찾지 못') ? 'warn' : 'ok'}
+                className={cn(
+                  'break-keep rounded-lg px-2.5 py-1.5 text-[11.5px] leading-relaxed ring-1',
+                  cornerAutoStatus.startsWith('자동으로 찾지 못')
+                    ? 'bg-amber-50 text-amber-700 ring-amber-200'
+                    : 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+                )}
+              >
+                {cornerAutoStatus}
+              </p>
+            )}
           </div>
         ) : (
           <div className="mt-2.5 flex flex-wrap items-center gap-2">

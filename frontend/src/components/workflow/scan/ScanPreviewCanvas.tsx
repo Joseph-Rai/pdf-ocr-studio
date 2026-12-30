@@ -1,10 +1,85 @@
-import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from 'react';
 import { Brush, Eraser, Info, Loader2, RotateCcw, Sparkles, Undo2 } from 'lucide-react';
 import { cn } from '../../../utils/cn';
 import type { DocCorners, ScanFilterMode } from '../../../utils/docScan';
 import { FILTER_LABEL, type ActiveBrushMode, type BrushMode } from './ScanControlPanel';
 
 export const CORNER_KEYS: Array<keyof DocCorners> = ['tl', 'tr', 'br', 'bl'];
+
+/** 모서리 점 드래그 중 표시하는 확대 돋보기(루페) 크기(CSS px · 원형) */
+const LOUPE_SIZE = 120;
+/** 돋보기 배율 — 원본 표시 이미지 기준 2.8× */
+const LOUPE_ZOOM = 2.8;
+/** 돋보기와 드래그 중인 점 사이 간격(CSS px) — 손가락에 가리지 않게 위/아래로 띄운다 */
+const LOUPE_GAP = 16;
+/** 스테이지 가장자리에서 돋보기가 잘리지 않도록 남기는 여백(CSS px) */
+const LOUPE_PAD = 4;
+/** 돋보기 캔버스 해상도(선명하게 그리기 위한 2× 고정) */
+const LOUPE_CANVAS_SIZE = 240;
+
+interface CornerLoupeState {
+  key: keyof DocCorners;
+  /** 드래그 중인 모서리 점의 정규화 좌표(0~1) */
+  nx: number;
+  ny: number;
+  /** 측정 시점의 스테이지 크기(CSS px) */
+  stageW: number;
+  stageH: number;
+}
+
+/** 돋보기 캔버스에 해당 좌표 주변을 확대해 그리고 십자선 + 중심 점을 겹친다 */
+function drawCornerLoupe(
+  ctx: CanvasRenderingContext2D,
+  preview: HTMLCanvasElement,
+  loupe: CornerLoupeState,
+) {
+  const size = LOUPE_CANVAS_SIZE;
+  const pw = preview.width;
+  const ph = preview.height;
+  ctx.save();
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, size, size);
+  if (pw > 0 && ph > 0 && loupe.stageW > 0 && loupe.stageH > 0) {
+    // 화면에 보이는 크기 대비 2.8배 확대가 되도록, 돋보기에 담을 원본 픽셀 영역을 계산한다.
+    const displayScale = Math.min(loupe.stageW / pw, loupe.stageH / ph);
+    const span = Math.max(8, Math.min(Math.max(pw, ph), LOUPE_SIZE / (LOUPE_ZOOM * displayScale)));
+    const cx = loupe.nx * pw;
+    const cy = loupe.ny * ph;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(preview, cx - span / 2, cy - span / 2, span, span, 0, 0, size, size);
+  }
+  // 십자선 — 밝은 종이에서도 어두운 배경에서도 보이도록 어두운 테두리 + 흰 선
+  const c = size / 2;
+  const arm = size * 0.42;
+  const strokeCross = (color: string, width: number) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(c - arm, c);
+    ctx.lineTo(c + arm, c);
+    ctx.moveTo(c, c - arm);
+    ctx.lineTo(c, c + arm);
+    ctx.stroke();
+  };
+  strokeCross('rgba(15, 23, 42, 0.72)', Math.max(4, size * 0.022));
+  strokeCross('rgba(255, 255, 255, 0.96)', Math.max(1.5, size * 0.008));
+  // 중심 점 — 모서리 좌표의 정확한 위치
+  ctx.beginPath();
+  ctx.arc(c, c, size * 0.045, 0, Math.PI * 2);
+  ctx.fillStyle = '#2563eb';
+  ctx.fill();
+  ctx.lineWidth = Math.max(2, size * 0.012);
+  ctx.strokeStyle = '#ffffff';
+  ctx.stroke();
+  ctx.restore();
+}
 
 const CORNER_LABEL: Record<keyof DocCorners, string> = {
   tl: '왼쪽 위',
@@ -54,6 +129,33 @@ export interface ScanPreviewCanvasProps {
 }
 
 /**
+ * 모서리 핸들 드래그 중에만 보이는 확대 돋보기(루페) 위치를 계산한다.
+ * 손가락에 가려지지 않도록 점 위쪽에 띄우고, 상단 가장자리에 가까우면 아래쪽으로 뒤집는다.
+ * 스테이지 밖으로 잘리지 않게 가로·세로 모두 클램프한다.
+ */
+function computeLoupePosition(loupe: CornerLoupeState): {
+  left: number;
+  top: number;
+  placement: 'above' | 'below';
+} {
+  const r = LOUPE_SIZE / 2;
+  const px = loupe.nx * loupe.stageW;
+  const py = loupe.ny * loupe.stageH;
+  let placement: 'above' | 'below' = 'above';
+  let cy = py - r - LOUPE_GAP;
+  if (cy - r < LOUPE_PAD) {
+    placement = 'below';
+    cy = py + r + LOUPE_GAP;
+  }
+  const minC = r + LOUPE_PAD;
+  const maxX = Math.max(minC, loupe.stageW - minC);
+  const maxY = Math.max(minC, loupe.stageH - minC);
+  const cx = Math.min(Math.max(px, minC), maxX);
+  cy = Math.min(Math.max(cy, minC), maxY);
+  return { left: Math.round(cx), top: Math.round(cy), placement };
+}
+
+/**
  * 미리보기 캔버스(결과 · 원본) + 브러시 오버레이 + `모서리 다시 맞추기` 4점 핸들 + 미리보기 메타 줄.
  */
 export default function ScanPreviewCanvas({
@@ -91,9 +193,73 @@ export default function ScanPreviewCanvas({
 }: ScanPreviewCanvasProps) {
   const brushOn = brushMode !== 'none';
   const showBrushBar = !adjustingCorners;
+  const stageRef = useRef<HTMLDivElement>(null);
+  const loupeCanvasRef = useRef<HTMLCanvasElement>(null);
+  const cornerDragRef = useRef<{ key: keyof DocCorners; pointerId: number } | null>(null);
+  const [loupe, setLoupe] = useState<CornerLoupeState | null>(null);
+
+  const readStageBox = () => {
+    const stage = stageRef.current;
+    if (!stage) return null;
+    const rect = stage.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return { rect, width: rect.width, height: rect.height };
+  };
+
+  // `모서리 다시 맞추기` 모드를 나가면 돋보기를 즉시 숨긴다.
+  useEffect(() => {
+    if (!adjustingCorners) {
+      cornerDragRef.current = null;
+      setLoupe(null);
+    }
+  }, [adjustingCorners]);
+
+  // 돋보기 상태가 바뀌면(드래그 시작 · 이동) 확대 내용을 다시 그린다.
+  useEffect(() => {
+    if (!loupe) return;
+    const canvas = loupeCanvasRef.current;
+    const preview = previewCanvasRef.current;
+    if (!canvas || !preview) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    drawCornerLoupe(ctx, preview, loupe);
+  }, [loupe, previewCanvasRef]);
+
+  const handleLoupePointerDown =
+    (key: keyof DocCorners) => (event: ReactPointerEvent<HTMLButtonElement>) => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      onCornerPointerDown(key)(event);
+      const box = readStageBox();
+      if (!box) return;
+      const point = corners[key];
+      cornerDragRef.current = { key, pointerId: event.pointerId };
+      setLoupe({ key, nx: point.x, ny: point.y, stageW: box.width, stageH: box.height });
+    };
+
+  const handleLoupePointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    onCornerPointerMove(event);
+    const drag = cornerDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const box = readStageBox();
+    if (!box) return;
+    const nx = Math.max(0, Math.min(1, (event.clientX - box.rect.left) / box.width));
+    const ny = Math.max(0, Math.min(1, (event.clientY - box.rect.top) / box.height));
+    setLoupe({ key: drag.key, nx, ny, stageW: box.width, stageH: box.height });
+  };
+
+  const handleLoupePointerUp = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    onCornerPointerUp(event);
+    const drag = cornerDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    cornerDragRef.current = null;
+    setLoupe(null);
+  };
+
+  const loupePosition = loupe ? computeLoupePosition(loupe) : null;
   return (
     <div className="min-w-0">
       <div
+        ref={stageRef}
         data-testid="enhance-stage"
         data-detected={detection?.detected ? 'true' : 'false'}
         data-confidence={detection ? detection.confidence.toFixed(3) : '0'}
@@ -273,10 +439,10 @@ export default function ScanPreviewCanvas({
               type="button"
               data-testid={`corner-handle-${key}`}
               aria-label={`${CORNER_LABEL[key]} 모서리 맞추기`}
-              onPointerDown={onCornerPointerDown(key)}
-              onPointerMove={onCornerPointerMove}
-              onPointerUp={onCornerPointerUp}
-              onPointerCancel={onCornerPointerUp}
+              onPointerDown={handleLoupePointerDown(key)}
+              onPointerMove={handleLoupePointerMove}
+              onPointerUp={handleLoupePointerUp}
+              onPointerCancel={handleLoupePointerUp}
               className="absolute z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 touch-none items-center justify-center rounded-full border-2 border-blue-600 bg-white shadow-md shadow-blue-600/30 active:scale-110"
               style={{
                 left: `${corners[key].x * 100}%`,
@@ -286,6 +452,31 @@ export default function ScanPreviewCanvas({
               <span className="h-2 w-2 rounded-full bg-blue-600" aria-hidden />
             </button>
           ))}
+        {/* 모서리 점을 잡고 드래그하는 동안만 보이는 확대 돋보기 — 십자선으로 정확한 위치를 보여 준다 */}
+        {adjustingCorners && loupe && loupePosition && (
+          <div
+            data-testid="corner-loupe"
+            data-corner-key={loupe.key}
+            data-placement={loupePosition.placement}
+            data-zoom={String(LOUPE_ZOOM)}
+            aria-hidden
+            className="pointer-events-none absolute z-30 overflow-hidden rounded-full border-[3px] border-white bg-slate-900 shadow-[0_10px_30px_rgba(15,23,42,0.45)] ring-1 ring-slate-900/30"
+            style={{
+              left: `${loupePosition.left}px`,
+              top: `${loupePosition.top}px`,
+              width: `${LOUPE_SIZE}px`,
+              height: `${LOUPE_SIZE}px`,
+              transform: 'translate(-50%, -50%)',
+            }}
+          >
+            <canvas
+              ref={loupeCanvasRef}
+              width={LOUPE_CANVAS_SIZE}
+              height={LOUPE_CANVAS_SIZE}
+              className="h-full w-full"
+            />
+          </div>
+        )}
       </div>
       <div className="mx-auto mt-2 flex max-w-[620px] flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-slate-500">
         <span data-testid="enhance-preview-meta">
@@ -310,7 +501,7 @@ export default function ScanPreviewCanvas({
         <span className="inline-flex items-center gap-1 break-keep text-right">
           <Info className="h-3 w-3 shrink-0" aria-hidden />
           {adjustingCorners
-            ? '파란 핸들 4개를 문서 모서리에 맞춘 뒤 기울기 보정 적용을 누르세요'
+            ? '파란 핸들 4개를 문서 모서리에 맞추거나 자동 인식을 누른 뒤 기울기 보정 적용을 누르세요'
             : brushOn
               ? '사진을 드래그해 붉은 마스크를 칠하거나 지우세요'
               : '손가락은 붉은 마스크로 확인하세요 · 칠하려면 사진 위 브러쉬를 켜세요'}
