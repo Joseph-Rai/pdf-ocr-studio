@@ -22,6 +22,7 @@ import {
   type ScanFilterMode,
 } from '../../utils/docScan';
 import { detectEdgeSkinMask } from '../../utils/fingerMask';
+import { useModalHistoryBack } from '../../hooks/useModalHistoryBack';
 import {
   inpaintWithLama,
   isLamaSessionReady,
@@ -960,6 +961,9 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const handleClose = useCallback(() => {
     onClose();
   }, [onClose]);
+
+  // 모바일 뒤로가기(popstate) → 보정 모달만 닫고 `/upload`(2단계)에 그대로 머문다.
+  useModalHistoryBack(handleClose);
 
   // Esc 닫기 + 배경 스크롤 잠금
   useEffect(() => {

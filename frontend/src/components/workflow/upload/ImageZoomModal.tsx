@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FileText, X } from 'lucide-react';
 import type { WorkflowFile } from '../../../store/usePdfWorkflowStore';
+import { useModalHistoryBack } from '../../../hooks/useModalHistoryBack';
 import { fileLabel } from './ImageTile';
 
 export interface ImageZoomModalProps {
@@ -15,6 +16,7 @@ export interface ImageZoomModalProps {
  * - 어두운 반투명 배경 + `object-contain` 원본 이미지, 하단에 파일명 · 해상도(`W×H`).
  * - 우상단 `×` 버튼 · 배경 탭 · `ESC` 키로 닫힌다.
  * - `document.body` 로 포털 렌더(`fixed inset-0 z-[70]`) — 상단 고정 바(z-30)·헤더(z-40) 위에 뜬다.
+ * - 모바일 뒤로가기(`popstate`)는 `useModalHistoryBack` 이 가로채 확대 모달만 닫는다(2단계 유지).
  */
 export default function ImageZoomModal({ file, onClose }: ImageZoomModalProps) {
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(
@@ -36,6 +38,9 @@ export default function ImageZoomModal({ file, onClose }: ImageZoomModalProps) {
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [onClose]);
+
+  // 모바일 뒤로가기(popstate) → 확대 모달만 닫고 `/upload`(2단계)에 그대로 머문다.
+  useModalHistoryBack(onClose);
 
   const label = fileLabel(file);
   if (typeof document === 'undefined') return null;

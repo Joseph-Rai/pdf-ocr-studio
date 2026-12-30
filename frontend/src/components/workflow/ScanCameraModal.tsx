@@ -17,6 +17,7 @@ import {
   type SmootherSnapshot,
 } from '../../utils/cornerSmoother';
 import type { ModelProgress } from '../../utils/modelLoader';
+import { useModalHistoryBack } from '../../hooks/useModalHistoryBack';
 import ModelProgressBar from './ModelProgressBar';
 import { cn } from '../../utils/cn';
 
@@ -147,6 +148,7 @@ function compareFrameGrid(current: Float32Array, captured: Float32Array): number
  * - 촬영본(수동 · 자동)의 무거운 일괄 보정은 카메라가 열려 있는 동안 시작하지 않고(감지 루프와 경합 방지)
  *   이 모달을 닫는 시점(`완료` · 닫기 · Esc · 파일 선택 전환)에 한꺼번에 시작된다.
  * - 닫거나 언마운트될 때 `track.stop()` 으로 스트림을 반드시 해제한다.
+ * - 모바일 뒤로가기(`popstate`)는 `useModalHistoryBack` 이 가로채 모달만 닫는다(현재 라우트 유지).
  */
 export default function ScanCameraModal({
   onClose,
@@ -398,6 +400,10 @@ export default function ScanCameraModal({
     stopStream();
     onClose();
   }, [onClose, stopStream]);
+
+  // 모바일 뒤로가기(popstate) → 모달만 닫고 `/upload`(2단계)에 그대로 머문다.
+  // handleClose 로 닫히므로 스트림 해제 + 모아 둔 pendingScanIdsRef 일괄 보정도 그대로 실행된다.
+  useModalHistoryBack(handleClose);
 
   // 언마운트 시 토스트 타이머 정리
   useEffect(
