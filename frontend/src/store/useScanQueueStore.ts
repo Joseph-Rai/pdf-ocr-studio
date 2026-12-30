@@ -2,18 +2,14 @@ import { create } from 'zustand';
 import { usePdfWorkflowStore, type WorkflowFile } from './usePdfWorkflowStore';
 import {
   applyScanFilter,
-  cloneCanvas,
   detectDocumentCorners,
   normalizeToA4,
   warpPerspective,
   type CornerDetectionResult,
+  type DocCorners,
   type ScanFilterMode,
 } from '../utils/docScan';
-import {
-  detectCornersWithDocAligner,
-  detectDocumentCornersSmart,
-  isDocAlignerSessionReady,
-} from '../utils/docAligner';
+import { detectDocumentCornersSmart } from '../utils/docAligner';
 import type { ModelProgress } from '../utils/modelLoader';
 import { detectEdgeSkinMask, inpaintMask } from '../utils/fingerMask';
 import {
@@ -32,11 +28,15 @@ import {
  *   **모듈 레벨 단일 순차 루프**(한 번에 1장) + Zustand 스토어로 동작한다.
  * - 상태는 브라우저 메모리에만 둔다. `persist` 미들웨어 금지(localStorage · sessionStorage 저장 금지).
  * - 파이프라인: ① 원본(`originalFile ?? file`) → ② 기하 보정
- *   · `useUvdoc=true`: 원본 그대로 `UVDoc`(곡면 펴기 · 정규화 전) → 펴진 결과에서 `DocAligner`(준비 시 AI, 아니면 0KB)로
- *     4모서리 검출 → `warpPerspective` 4점 크롭(배경 제거 + A4 정규화 · 검출 실패 시 `normalizeToA4`)
- *   · `useUvdoc=false`: 4점 원근 보정(모델 · ORT 요청 0건)
+ *   · `useUvdoc=true` + `usePerspective=true`: 원본 그대로 `UVDoc`(곡면 펴기 · 정규화 전) → 펴진 결과에서
+ *     `DocAligner`(준비 시 AI, 아니면 0KB)로 4모서리 검출 → `warpPerspective` 4점 크롭(배경 제거 + A4 정규화)
+ *   · `useUvdoc=true` + `usePerspective=false`: `UVDoc`만(크롭 없이 A4 정규화)
+ *   · `useUvdoc=false` + `usePerspective=true`: 4점 원근 보정(모델 · ORT 요청 0건 · 검출 실패 시 `normalizeToA4`)
+ *   · `useUvdoc=false` + `usePerspective=false`: 크롭 없이 `normalizeToA4`만
  *   → ③ 손가락 자동 제거(removeFinger ON일 때) → ④ 그림자 제거 · 스캔 필터 → `usePdfWorkflowStore.replaceFile(id, 보정된 File)`
  *   (완료 즉시 중간 캔버스 메모리 해제).
+ * - 개별 보정 모달(`ScanEnhanceModal`)과 같은 옵션 4종(기울기 보정 · 곡면 펴기 · 손가락 자동 제거 · 그림자 제거)과
+ *   같은 필터(원본 · 컬러 · 그레이 · 흑백)를 같은 순서 · 같은 함수로 적용한다.
  * - 입력은 항상 **최초 컬러 원본**(`target.originalFile ?? target.file`)에서 시작한다 — 자동 그레이로 보정된 파일을 다시
  *   보정해도 컬러가 사라지지 않는다. 스캔 필터가 `original`(원본)이면 보정 없이 원본 파일로 즉시 되돌린다.
  * - 기하 보정(4점 원근 · UVDoc) 결과는 표준 A4 비율(세로 210:297 · 가로 297:210)로 정규화된다.
@@ -60,6 +60,8 @@ export interface ScanQueueItem {
 }
 
 export interface ScanQueueOptions {
+  /** 기울기 보정 — 문서 모서리를 찾아 배경을 잘라 낸다(기본 true · 개별 보정 모달과 동일) */
+  usePerspective: boolean;
   useUvdoc: boolean;
   removeFinger: boolean;
   filter: ScanFilterMode;
@@ -95,6 +97,8 @@ export interface ScanQueueState {
 export const SCAN_QUEUE_CONCURRENCY = 1;
 
 export const DEFAULT_SCAN_QUEUE_OPTIONS: ScanQueueOptions = {
+  // 기울기 보정은 개별 보정 모달과 같이 기본 ON — 문서 모서리를 찾아 배경을 잘라 낸다.
+  usePerspective: true,
   // 곡면 펴기는 기본 OFF — 이미 반듯한 이미지(스크린샷 · 평면 스캔)가 찌그러지지 않도록
   // 사용자가 스캔 설정 · 보정하기 모달에서 직접 켤 때만 적용한다.
   useUvdoc: false,
@@ -104,6 +108,34 @@ export const DEFAULT_SCAN_QUEUE_OPTIONS: ScanQueueOptions = {
 };
 
 const MAX_WORK_SIDE = 1600;
+
+/** 곡면 펴기 결과에서 모서리를 찾지 못했을 때 — 잘라 내지 않고 펴진 프레임 전체를 A4 로 (모달과 동일) */
+const FULL_FRAME_CORNERS: DocCorners = {
+  tl: { x: 0, y: 0 },
+  tr: { x: 1, y: 0 },
+  br: { x: 1, y: 1 },
+  bl: { x: 0, y: 1 },
+};
+
+/**
+ * 4모서리 검출 — `detectDocumentCornersSmart`(DocAligner 준비 시 AI, 아니면 0KB) 후
+ * AI 가 문서를 찾지 못하면 0KB `detectDocumentCorners` 로 한 번 더 폴백한다(모달과 같은 순서).
+ */
+async function detectCornersForScan(canvas: HTMLCanvasElement): Promise<CornerDetectionResult | null> {
+  try {
+    const smart = await detectDocumentCornersSmart(canvas);
+    if (smart) return smart;
+  } catch {
+    // 추론 오류 — 아래 0KB 폴백으로 다시 시도한다.
+  }
+  try {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const imageData = ctx?.getImageData(0, 0, canvas.width, canvas.height);
+    return imageData ? detectDocumentCorners(imageData) : null;
+  } catch {
+    return null;
+  }
+}
 
 function createInitialScanQueueState(): Pick<
   ScanQueueState,
@@ -239,50 +271,43 @@ async function processScanQueueItem(
     // ① 원본
     sourceCanvas = await fileToCanvas(sourceFile, MAX_WORK_SIDE);
 
-    // ② 기하 보정 — UVDoc ON이면 `원본 → UVDoc → 펴진 결과에서 4모서리 크롭`, OFF면 4점 원근 보정(모델 · ORT 요청 0건)
-    // (두 경로 모두 결과 캔버스를 표준 A4 비율로 정규화한다: warpPerspective · normalizeToA4 내부)
+    // ② 기하 보정 — 개별 보정 모달과 같은 4가지 조합으로 맞춘다
+    //   · 곡면+기울기  : UVDoc(정규화 전) → 펴진 결과에서 4모서리 검출 → warpPerspective 4점 크롭(A4 정규화)
+    //   · 곡면만       : UVDoc(normalizeA4:true) 만
+    //   · 기울기만     : 원본에서 4모서리 검출 → warpPerspective(검출 실패 시 normalizeToA4)
+    //   · 둘 다 OFF    : 크롭 없이 normalizeToA4 만
+    //   (모든 결과 캔버스는 표준 A4 비율로 정규화된다)
+    // 카메라 촬영 순간 이미 사각 크롭된 스캔본(`croppedSource`)은 다시 자르지 않는다 — 테두리 그대로 A4 만 맞춘다.
+    const alreadyCropped = target.croppedSource === true;
+    const cropWanted = options.usePerspective && !alreadyCropped;
     let provider: UvdocProvider | null = null;
     if (options.useUvdoc) {
       const session = await loadUvdocSession({});
-      // 정규화 전 펴진 캔버스로 받아 뒤이은 4점 크롭이 A4 정규화까지 한 번에 한다(이중 흰 여백 · 이중 리샘플 방지).
-      const result = await dewarpWithUvdoc(sourceCanvas, session, { normalizeA4: false });
-      provider = result.provider;
-      dewarpedCanvas = result.canvas;
-      // 펴진 결과에서 4모서리 검출 — DocAligner 준비 시 AI, 아니면 0KB. AI 가 문서를 찾지 못하면 0KB 폴백
-      let dewarpedDetection: CornerDetectionResult | null = null;
-      try {
-        dewarpedDetection = await detectDocumentCornersSmart(dewarpedCanvas);
-      } catch {
-        dewarpedDetection = null;
+      if (!cropWanted) {
+        // 곡면 펴기만 — 크롭 없이 UVDoc 결과를 A4 로 정규화해 그대로 쓴다.
+        const result = await dewarpWithUvdoc(sourceCanvas, session, { normalizeA4: true });
+        provider = result.provider;
+        geomCanvas = result.canvas;
+      } else {
+        // 정규화 전 펴진 캔버스로 받아 뒤이은 4점 크롭이 A4 정규화까지 한 번에 한다(이중 흰 여백 · 이중 리샘플 방지).
+        const result = await dewarpWithUvdoc(sourceCanvas, session, { normalizeA4: false });
+        provider = result.provider;
+        dewarpedCanvas = result.canvas;
+        const dewarpedDetection = await detectCornersForScan(dewarpedCanvas);
+        // 모달과 동일 — 검출 실패 시 전체 프레임을 4점 크롭으로 A4 정규화한다.
+        geomCanvas = dewarpedDetection
+          ? warpPerspective(dewarpedCanvas, dewarpedDetection.corners, MAX_WORK_SIDE)
+          : warpPerspective(dewarpedCanvas, FULL_FRAME_CORNERS, MAX_WORK_SIDE);
       }
-      if (!dewarpedDetection) {
-        try {
-          const dewarpedCtx = dewarpedCanvas.getContext('2d', { willReadFrequently: true });
-          const dewarpedImage = dewarpedCtx?.getImageData(0, 0, dewarpedCanvas.width, dewarpedCanvas.height);
-          dewarpedDetection = dewarpedImage ? detectDocumentCorners(dewarpedImage) : null;
-        } catch {
-          dewarpedDetection = null;
-        }
-      }
-      geomCanvas = dewarpedDetection
-        ? warpPerspective(dewarpedCanvas, dewarpedDetection.corners, MAX_WORK_SIDE)
-        : normalizeToA4(dewarpedCanvas);
-    } else {
-      const ctx = sourceCanvas.getContext('2d', { willReadFrequently: true });
-      const imageData = ctx?.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height);
-      let detection: CornerDetectionResult | null = null;
+    } else if (cropWanted) {
       // 카메라에서 정밀 테두리 인식을 이미 준비한 경우에만 재사용한다(새 다운로드 · 30MB UVDoc 요청은 없다).
-      if (imageData && isDocAlignerSessionReady()) {
-        try {
-          detection = await detectCornersWithDocAligner(imageData);
-        } catch {
-          detection = null;
-        }
-      }
-      if (!detection && imageData) detection = detectDocumentCorners(imageData);
+      const detection = await detectCornersForScan(sourceCanvas);
       geomCanvas = detection
         ? warpPerspective(sourceCanvas, detection.corners, MAX_WORK_SIDE)
-        : cloneCanvas(sourceCanvas);
+        : normalizeToA4(sourceCanvas);
+    } else {
+      // 기울기 보정 OFF 또는 이미 사각 스캔된 기본본 — 크롭 없이 A4 비율로만 맞춘다.
+      geomCanvas = normalizeToA4(sourceCanvas);
     }
 
     // ③ 손가락 자동 제거 (0KB · 기하 보정본 기준) — 감지 픽셀 0이면 정상 스킵

@@ -12,16 +12,18 @@ import type { ScanFilterMode } from './docScan';
 
 export type BatchFilterOption = ScanFilterMode;
 
-/** 스캔 보정 옵션 — 실제 파이프라인 순서(① 곡면 → ② 손가락 → ③ 그림자)대로 적용된다. */
+/** 스캔 보정 옵션 — 실제 파이프라인 순서(① 기울기 보정 → ② 곡면 → ③ 손가락 → ④ 그림자)대로 적용된다. */
 export interface BatchEnhanceChoice {
+  usePerspective: boolean;
   useUvdoc: boolean;
   removeFinger: boolean;
   removeShadow: boolean;
   filter: ScanFilterMode;
 }
 
-/** 카메라 자동 보정 · 별도 보정 모달의 기본값. */
+/** 카메라 자동 보정 · 별도 보정 모달의 기본값 — 개별 보정 모달과 같은 기본값(기울기 ON · 곡면 OFF · 손가락 OFF · 그림자 ON · 그레이). */
 export const DEFAULT_BATCH_ENHANCE_CHOICE: BatchEnhanceChoice = {
+  usePerspective: true,
   useUvdoc: false,
   removeFinger: false,
   removeShadow: true,
@@ -29,9 +31,9 @@ export const DEFAULT_BATCH_ENHANCE_CHOICE: BatchEnhanceChoice = {
 };
 
 interface EnhanceToggleDef {
-  key: keyof Pick<BatchEnhanceChoice, 'useUvdoc' | 'removeFinger' | 'removeShadow'>;
+  key: keyof Pick<BatchEnhanceChoice, 'usePerspective' | 'useUvdoc' | 'removeFinger' | 'removeShadow'>;
   /** input name · data-testid 접미사 (내부 식별자 — 화면에 보이지 않음) */
-  slug: 'uvdoc' | 'finger' | 'shadow';
+  slug: 'perspective' | 'uvdoc' | 'finger' | 'shadow';
   step: string;
   label: string;
   description: string;
@@ -39,23 +41,30 @@ interface EnhanceToggleDef {
 
 const ENHANCE_TOGGLES: EnhanceToggleDef[] = [
   {
+    key: 'usePerspective',
+    slug: 'perspective',
+    step: '①',
+    label: '기울기 보정 (테두리 자르기)',
+    description: '기울어진 문서의 모서리를 찾아 배경을 잘라 냅니다',
+  },
+  {
     key: 'useUvdoc',
     slug: 'uvdoc',
-    step: '①',
+    step: '②',
     label: '곡면 펴기',
     description: '휘어진 책 페이지와 기울기를 반듯하게 폅니다',
   },
   {
     key: 'removeFinger',
     slug: 'finger',
-    step: '②',
-    label: '손가락 제거',
+    step: '③',
+    label: '손가락 자동 제거',
     description: '가장자리에 잡힌 손가락을 자동으로 지웁니다',
   },
   {
     key: 'removeShadow',
     slug: 'shadow',
-    step: '③',
+    step: '④',
     label: '그림자 제거',
     description: '어두운 그늘과 조명을 밝고 균일하게 폅니다',
   },
@@ -63,8 +72,8 @@ const ENHANCE_TOGGLES: EnhanceToggleDef[] = [
 
 const FILTER_ITEMS: Array<{ value: BatchFilterOption; label: string; recommended?: boolean }> = [
   { value: 'original', label: '원본' },
-  { value: 'gray', label: '그레이', recommended: true },
   { value: 'color', label: '컬러' },
+  { value: 'gray', label: '그레이', recommended: true },
   { value: 'bw', label: '흑백' },
 ];
 
@@ -161,7 +170,7 @@ function filterOptionHtml(
     </label>`;
 }
 
-/** 보정 단계 체크박스 3종 + 스캔 필터 4종 HTML (초기값 반영). */
+/** 보정 단계 체크박스 4종 + 스캔 필터 4종 HTML (초기값 반영). */
 function buildEnhanceFieldsHtml(prefix: string, initial: BatchEnhanceChoice): string {
   return `
         <fieldset class="mt-3.5">
@@ -179,6 +188,7 @@ function buildEnhanceFieldsHtml(prefix: string, initial: BatchEnhanceChoice): st
               filterOptionHtml(prefix, item.value, item.label, initial.filter === item.value, item.recommended),
             ).join('')}
           </div>
+          <p class="mt-1.5 break-keep text-[11px] leading-snug text-slate-500">‘원본’ 필터는 보정 없이 기본 원본으로 되돌립니다 — 파일은 첨부한 원본 사진, 카메라 촬영본은 사각 스캔본.</p>
         </fieldset>`;
 }
 
@@ -193,6 +203,7 @@ function readEnhanceChoice(prefix: string, fallback: BatchEnhanceChoice): BatchE
     popup?.querySelector<HTMLInputElement>(`input[name="${prefix}-${slug}"]`);
   const filterChecked = popup?.querySelector<HTMLInputElement>(`input[name="${prefix}-filter"]:checked`);
   return {
+    usePerspective: checkbox('perspective')?.checked ?? fallback.usePerspective,
     useUvdoc: checkbox('uvdoc')?.checked ?? fallback.useUvdoc,
     removeFinger: checkbox('finger')?.checked ?? fallback.removeFinger,
     removeShadow: checkbox('shadow')?.checked ?? fallback.removeShadow,
@@ -215,7 +226,8 @@ export async function openScanDefaultsModal(
     html: `
       <div class="text-left">
         <p class="break-keep text-[13px] leading-relaxed text-slate-600">
-          카메라로 촬영하면 아래 설정으로 <strong class="font-semibold text-slate-800">자동 보정</strong>됩니다.<br/>
+          카메라로 촬영하면 문서 테두리를 따라 <strong class="font-semibold text-slate-800">사각 스캔본</strong>으로 추가한 뒤<br/>
+          아래 설정으로 <strong class="font-semibold text-slate-800">자동 보정</strong>됩니다.<br/>
           파일로 추가한 이미지는 원본 그대로 추가됩니다.
         </p>
         ${buildEnhanceFieldsHtml('scan-default', initial)}
@@ -228,6 +240,7 @@ export async function openScanDefaultsModal(
   });
   if (!result.isConfirmed || !result.value) return null;
   return {
+    usePerspective: result.value.usePerspective !== false,
     useUvdoc: result.value.useUvdoc !== false,
     removeFinger: result.value.removeFinger === true,
     removeShadow: result.value.removeShadow !== false,
@@ -236,7 +249,7 @@ export async function openScanDefaultsModal(
 }
 
 /**
- * 별도(일괄) 스캔 보정 시작 확인 (대상 장수 + 보정 단계 체크박스 3종 + 스캔 필터 4종).
+ * 별도(일괄) 스캔 보정 시작 확인 (대상 장수 + 보정 단계 체크박스 4종 + 스캔 필터 4종).
  * `initialOptions`(보통 스캔 기본 설정)가 미리 체크된 상태로 열린다.
  * 취소하면 null, 확인하면 선택한 옵션을 돌려준다.
  */
@@ -267,6 +280,7 @@ export async function confirmBatchEnhance(
   });
   if (!result.isConfirmed || !result.value) return null;
   return {
+    usePerspective: result.value.usePerspective !== false,
     useUvdoc: result.value.useUvdoc !== false,
     removeFinger: result.value.removeFinger === true,
     removeShadow: result.value.removeShadow !== false,

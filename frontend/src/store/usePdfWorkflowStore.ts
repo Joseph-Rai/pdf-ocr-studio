@@ -21,6 +21,12 @@ export interface WorkflowFile {
    *   `원본` 필터는 이 파일로 즉시 되돌린다. (pdf-page 에는 없다)
    */
   originalFile?: File;
+  /**
+   * 카메라로 촬영한 순간 이미 문서 테두리로 사각 크롭된 스캔본인지.
+   * true 면 `originalFile` 이 곧 사각 컬러 스캔본이다 — 다시 4점 크롭하지 않고(테두리 그대로) 보정한다.
+   * (파일 첨부로 올린 사진은 false/없음 → 원래 파일 그대로 유지)
+   */
+  croppedSource?: boolean;
   /** pdf-page: 원본 PDF File 참조 — 여러 페이지 항목이 같은 File 객체를 공유한다 */
   sourceFile?: File;
   kind: 'image' | 'pdf-page';
@@ -135,6 +141,8 @@ export interface WorkflowActions {
   removeFile: (id: string) => void;
   /** 기존 항목(같은 순서 · id 유지)을 보정한 새 이미지 파일로 교체한다. 최초 보정이면 지금 파일을 `originalFile`로 스냅샷한다. */
   replaceFile: (id: string, file: File) => Promise<boolean>;
+  /** 항목을 '카메라 촬영 순간 사각 크롭된 스캔본'으로 표시한다 — 다시 4점 크롭하지 않는다. */
+  markCroppedSource: (id: string) => void;
   /** 순서를 옮긴다(드래그 · 묶음 드래그 · 선택 툴바 이동). 순서가 실제로 바뀌면 정렬 기준이 `manual` 로 전환된다. */
   moveFilesTo: (ids: string[], targetId: string | null, before: boolean) => void;
   /** 정렬 기준을 바꾼다. `name` · `date` 는 즉시 1회 재정렬, `manual` 은 현재 순서를 그대로 유지한다. */
@@ -282,6 +290,7 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
     // (이미 원본이 있으면 그대로 유지해, 여러 번 보정해도 최초 원본이 손실되지 않는다)
     const originalFile =
       target.kind === 'image' ? (target.originalFile ?? target.file) : undefined;
+    const croppedSource = target.kind === 'image' ? target.croppedSource : undefined;
     set((state) => {
       const index = state.files.findIndex((item) => item.id === id);
       if (index < 0) return state;
@@ -291,6 +300,7 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
         id: target.id,
         kind: target.kind,
         ...(originalFile ? { originalFile } : {}),
+        ...(croppedSource ? { croppedSource } : {}),
       };
       return { files: next };
     });
@@ -303,8 +313,17 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
     return true;
   },
 
-  moveFilesTo: (ids, targetId, before) => {
+  markCroppedSource: (id) => {
     set((state) => {
+      const index = state.files.findIndex((item) => item.id === id);
+      if (index < 0 || state.files[index].croppedSource) return state;
+      const next = [...state.files];
+      next[index] = { ...next[index], croppedSource: true };
+      return { files: next };
+    });
+  },
+
+  moveFilesTo: (ids, targetId, before) => {    set((state) => {
       const movingIds = new Set(ids);
       // 선택한 카드들의 기존 상대 순서를 그대로 유지한다.
       const moving = state.files.filter((file) => movingIds.has(file.id));

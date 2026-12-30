@@ -27,6 +27,7 @@ import { usePdfWorkflowStore, type WorkflowFile } from '../../store/usePdfWorkfl
 import { useScanQueueStore } from '../../store/useScanQueueStore';
 import { ko } from '../../i18n/ko';
 import { confirmBatchEnhance, openScanDefaultsModal } from '../../utils/alerts';
+import { cropCameraCaptureToA4 } from '../../utils/cameraScan';
 import { IMAGE_ACCEPT, PDF_ACCEPT } from '../../utils/imageFiles';
 
 export default function UploadStep() {
@@ -126,6 +127,7 @@ export default function UploadStep() {
     const choice = await openScanDefaultsModal(defaultOptions);
     if (!choice) return;
     setDefaultOptions({
+      usePerspective: choice.usePerspective,
       useUvdoc: choice.useUvdoc,
       removeFinger: choice.removeFinger,
       removeShadow: choice.removeShadow,
@@ -142,6 +144,7 @@ export default function UploadStep() {
     const choice = await confirmBatchEnhance(targets.length, defaultOptions);
     if (!choice) return;
     enqueueBatch(targets, {
+      usePerspective: choice.usePerspective,
       useUvdoc: choice.useUvdoc,
       removeFinger: choice.removeFinger,
       removeShadow: choice.removeShadow,
@@ -179,17 +182,31 @@ export default function UploadStep() {
   // 카메라 촬영 → 바둑판에 바로 추가하고, `⚙ 스캔 설정`의 기본값으로 자동 순차 보정을 시작한다.
   // (파일 첨부(`handleIncoming`)는 보정 없이 원본 그대로 추가된다.)
   // 수동 · 자동 촬영 모두 카메라를 열어 둔 채 연속으로 이어서 촬영한다.
-  // → 카메라가 열려 있는 동안에는 카메라 감지 루프와 보정 큐가 같은 메인 스레드 · ORT 런타임을 놓고
-  //   경합하지 않도록, 촬영본을 바둑판에만 추가해 두고 일괄 보정은 모달을 닫을 때(완료 · 닫기 · Esc ·
-  //   파일 선택 전환) 한꺼번에 시작한다.
+  // · 촬영 순간: 가이드가 문서 테두리를 잡았으면(`cornersDetected && corners`) 그 모서리로 바로
+  //   초고속 4점 원근 크롭(A4 컬러 스캔본 · Canvas 연산만, ORT 추론 0회)을 만들어 이 타일의 기본 원본
+  //   (`originalFile`)으로 둔다 — 타일이 처음부터 사각 스캔본이고, `원본 되돌리기` · `원본` 필터로도
+  //   책상까지 나온 전체 촬영 프레임이 아니라 사각 컬러 스캔본으로 복원된다.
+  //   (테두리를 못 잡은 촬영`cornersDetected=false`만 전체 프레임을 그대로 쓴다)
+  // · 카메라가 열려 있는 동안에는 UVDoc · 배경 나눗셈 · DocAligner 재추론 같은 무거운 일괄 보정을
+  //   시작하지 않고(프리뷰 멈춤 0) 촬영본을 바둑판에만 추가해 두었다가, 모달을 닫을 때(완료 · 닫기 · Esc ·
+  //   파일 선택 전환) 한꺼번에 설정된 기본값으로 일괄 보정한다.
   const handleCameraCaptured = async (capture: CapturedScan) => {
+    // ① 촬영 순간 사각 스캔 크롭 — 이미 문서 테두리(가이드)를 따라 스캔된 기본본으로 고정한다.
+    const scanFile =
+      capture.cornersDetected && capture.corners
+        ? ((await cropCameraCaptureToA4(capture.file, capture.corners)) ?? capture.file)
+        : capture.file;
     const beforeIds = new Set(usePdfWorkflowStore.getState().files.map((file) => file.id));
-    const { errors: nextErrors } = await attachFiles([capture.file]);
+    const { errors: nextErrors } = await attachFiles([scanFile]);
     if (nextErrors.length > 0) setErrors(nextErrors);
     const added = usePdfWorkflowStore
       .getState()
       .files.filter((file) => !beforeIds.has(file.id) && file.kind === 'image');
     if (added.length === 0) return;
+    // 크롭이 성공했으면 이 타일의 기본본은 '사각 스캔본' — 일괄/개별 보정이 다시 자르지 않는다.
+    if (scanFile !== capture.file) {
+      for (const file of added) usePdfWorkflowStore.getState().markCroppedSource(file.id);
+    }
     const addedIds = added.map((file) => file.id);
     if (cameraOpenRef.current) {
       // 카메라가 아직 열려 있으면 큐를 시작하지 않고 모달을 닫을 때까지 모아 둔다(수동 · 자동 공통).
@@ -211,7 +228,13 @@ export default function UploadStep() {
   const openEnhanceForTile = (file: WorkflowFile) => {
     if (!isImageMode || file.kind !== 'image') return;
     // 이미 자동 그레이 등으로 보정된 타일이어도 모달은 항상 **최초 컬러 원본**을 입력으로 쓴다.
-    setEnhanceSource({ mode: 'replace', file: file.originalFile ?? file.file, fileId: file.id });
+    // 카메라 촬영본은 최초 원본이 이미 사각 스캔본 — 모달이 다시 자르지 않는다(croppedSource).
+    setEnhanceSource({
+      mode: 'replace',
+      file: file.originalFile ?? file.file,
+      fileId: file.id,
+      croppedSource: file.croppedSource === true,
+    });
   };
 
   const handleEnhanceSave = async (savedFile: File, source: EnhanceSource) => {

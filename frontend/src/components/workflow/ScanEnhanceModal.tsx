@@ -46,6 +46,11 @@ export interface EnhanceSource {
   initialCorners?: DocCorners | null;
   initialDetected?: boolean;
   initialConfidence?: number;
+  /**
+   * 이미 카메라 촬영 순간 사각 크롭된 스캔본(originalFile)인지.
+   * true 면 테두리가 곰 문서 영역이므로 다시 자동 감지 · 재크롭하지 않고 전체 프레임을 문서 영역으로 둔다.
+   */
+  croppedSource?: boolean;
 }
 
 interface ScanEnhanceModalProps {
@@ -126,10 +131,11 @@ function stampMaskLine(
  *   ON이어도 기울기 보정 토글 · 모서리 다시 맞추기는 그대로 활성화되고, 모서리 핸들은 **곡면을 편 이미지 위**에서
  *   조정한다. 펴진 캔버스와 검출된 모서리는 캐시해 필터 · 모서리 변경 시 UVDoc을 다시 돌리지 않는다.
  * - 그림자 제거 토글 + 필터(원본 / 컬러 / 그레이 / 흑백)
- *   · `원본` 은 보정 없이 **최초 컬러 원본(source.file)을 그대로** 보여 주고, 저장 시에도 재압축 없이
- *     원본 파일을 그대로 돌려준다. (기울기 · 곡면 · 그림자 · 필터 모두 적용하지 않는다)
+ *   · `원본` 은 보정 없이 **최초 기본 원본(source.file)을 그대로** 보여 주고, 저장 시에도 재압축 없이
+ *     그 파일을 그대로 돌려준다. (기울기 · 곡면 · 그림자 · 필터 모두 적용하지 않는다)
+ *     — 파일 첨부는 첨부 원본 사진, 카메라 촬영은 촬영 순간 사각 크롭된 스캔본이 기본 원본이다.
  *   · 기하 보정(4점 원근 · UVDoc → 4점 크롭) 결과는 표준 A4 비율로 정규화된다(`warpPerspective` · `normalizeToA4`).
- * - 모달의 입력 소스는 항상 **최초 컬러 원본**(`originalFile`)이다 — 이미 자동 그레이로 보정된 타일이어도
+ * - 모달의 입력 소스는 항상 **최초 기본본**(`originalFile` — 첨부 원본 또는 카메라 사각 스캔본)이다 — 이미 자동 그레이로 보정된 타일이어도
  *   컬러 / 그레이 / 흑백을 고르면 원본에서 다시 보정해 컬러가 100% 살아난다.
  * - 손가락 지우기: 테두리 피부톤 자동 감지(0KB) → 붉은 마스크 미리보기 → 브러시 추가/지우개 →
  *   선택 영역 지우기(인페인팅, 컬러 기하 보정본 기준) → 원본 되돌리기
@@ -449,6 +455,21 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
 
       let initial: DocCorners;
       let detectedInfo: { detected: boolean; confidence: number };
+      if (source.croppedSource) {
+        // 촬영 순간 이미 사각 크롭된 스캔본 — 테두리가 문서 영역이므로 재검출·재크롭하지 않는다(전체 프레임 유지).
+        initial = FULL_FRAME_CORNERS;
+        detectedInfo = { detected: true, confidence: 0 };
+        autoCornersRef.current = initial;
+        cornersRef.current = initial;
+        setCorners(initial);
+        setDetection(detectedInfo);
+        setDetectionSource('basic');
+        setPerspectiveOn(true);
+        setRemoveShadow(true);
+        setFilterMode('color');
+        setPhase('ready');
+        return;
+      }
       if (source.initialCorners) {
         initial = source.initialCorners;
         detectedInfo = {
@@ -677,7 +698,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     const src = sourceCanvasRef.current;
     if (!src) return;
 
-    // 스캔 필터 '원본' — 보정(기울기 · 곡면 · 그림자 · 필터)을 적용하지 않고 최초 사진(source) 그대로 보여 준다.
+    // 스캔 필터 '원본' — 보정(기울기 · 곡면 · 그림자 · 필터)을 적용하지 않고 최초 기본본(source) 그대로 보여 준다.
+    // (파일로 첨부한 사진은 첨부 원본, 카메라로 찍은 페이지는 촬영 순간 사각 크롭된 스캔본)
     // 다른 필터로 돌아오면 기하 보정부터 다시 계산하도록 캐시 키를 비운다.
     if (filterMode === 'original') {
       const enteredNow = appliedFilterKeyRef.current !== filterKey || !currentCanvasRef.current;
@@ -733,9 +755,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
           );
         }
       } else {
+        // 기울기 보정 ON이면 4점 원근 크롭, OFF면 크롭 없이 A4 비율로만 정규화한다(일괄 보정 큐와 동일).
         base = perspectiveOn
           ? warpPerspective(src, corners, WORK_MAX_SIDE)
-          : cloneCanvas(src);
+          : normalizeToA4(src);
       }
       if (isCancelled()) return;
       geomCanvasRef.current = base;
@@ -1094,7 +1117,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     setFilterMode(mode);
     if (mode === 'original') {
       setBrushMode('none');
-      setMessage('원본 사진 그대로 표시합니다 — 보정 없이 최초 사진을 그대로 복원합니다.');
+      setMessage('보정 없이 기본 원본(첨부 사진 · 카메라 사각 스캔본) 그대로 표시합니다.');
     } else {
       setMessage(null);
     }
@@ -1217,7 +1240,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     geomCanvasRef.current = original;
     currentCanvasRef.current = original;
     renderResultToPreview(original);
-    setMessage('원본 이미지로 되돌렸습니다.');
+    setMessage('기본 원본(첨부 사진 · 카메라 사각 스캔본)으로 되돌렸습니다.');
   };
 
   const handleSave = async () => {
@@ -1335,6 +1358,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                   perspectiveOn={perspectiveOn}
                   onPerspectiveChange={handlePerspectiveChange}
                   detection={detection}
+                  croppedSource={source.croppedSource === true}
                   uvdocOn={uvdocOn}
                   uvdocReady={uvdocReady}
                   uvdocPreparing={uvdocPreparing}

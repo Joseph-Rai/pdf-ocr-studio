@@ -83,6 +83,8 @@ export interface ScanControlPanelProps {
   perspectiveOn: boolean;
   onPerspectiveChange: (next: boolean) => void;
   detection: { detected: boolean; confidence: number } | null;
+  /** 카메라 촬영 순간 이미 사각 크롭된 스캔본 — 테두리가 곳 문서 영역 */
+  croppedSource?: boolean;
   uvdocOn: boolean;
   uvdocReady: boolean;
   uvdocPreparing: boolean;
@@ -118,6 +120,7 @@ export default function ScanControlPanel({
   perspectiveOn,
   onPerspectiveChange,
   detection,
+  croppedSource = false,
   uvdocOn,
   uvdocReady,
   uvdocPreparing,
@@ -169,7 +172,11 @@ export default function ScanControlPanel({
         </div>
         <div className="mt-2 flex items-center justify-between gap-2">
           <p className="break-keep text-[11.5px] text-slate-500">
-            {detection?.detected ? '문서 모서리 자동 감지됨' : '자동 감지 실패 — 기본 영역'}
+            {croppedSource
+              ? '촬영할 때 문서 테두리로 이미 잘라 낸 상태입니다'
+              : detection?.detected
+                ? '문서 모서리 자동 감지됨'
+                : '자동 감지 실패 — 기본 영역'}
           </p>
         </div>
         {adjustingCorners ? (
@@ -219,7 +226,7 @@ export default function ScanControlPanel({
             </p>
           </div>
         )}
-        {!adjustingCorners && detection && !detection.detected && (
+        {!adjustingCorners && !croppedSource && detection && !detection.detected && (
           <p
             data-testid="detect-hint"
             className="mt-1.5 break-keep rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-amber-700 ring-1 ring-amber-200"
@@ -353,7 +360,7 @@ export default function ScanControlPanel({
         </div>
         <p className="mt-2 break-keep text-[11.5px] leading-relaxed text-slate-500">
           어두운 그늘과 조명 차이를 밝고 균일하게 폅니다. 컬러 모드에서는 도장과 빨간 글씨 색을 그대로
-          살립니다.
+          살립니다. ‘원본’을 고르면 보정 없이 첨부한 원본(카메라 촬영본은 사각 스캔본)으로 돌아갑니다.
         </p>
       </section>
 
@@ -467,6 +474,7 @@ export default function ScanControlPanel({
           <button
             type="button"
             data-testid="enhance-reset"
+            title="보정 없이 첨부 원본(카메라 촬영본은 사각 스캔본)으로 되돌립니다"
             onClick={onResetOriginal}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11.5px] font-semibold text-slate-600 transition-colors hover:border-slate-300 hover:text-slate-800"
           >
