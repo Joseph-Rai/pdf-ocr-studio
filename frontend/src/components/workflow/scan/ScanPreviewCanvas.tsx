@@ -15,6 +15,8 @@ const CORNER_LABEL: Record<keyof DocCorners, string> = {
 
 export interface ScanPreviewCanvasProps {
   detection: { detected: boolean; confidence: number } | null;
+  /** 자동 모서리 감지 출처 — 정밀 테두리 인식(`ai`) 또는 기본 0KB(`basic`) */
+  detectionSource?: 'basic' | 'ai';
   adjustingCorners: boolean;
   uvdocOn: boolean;
   uvdocReady: boolean;
@@ -48,6 +50,7 @@ export interface ScanPreviewCanvasProps {
  */
 export default function ScanPreviewCanvas({
   detection,
+  detectionSource = 'basic',
   adjustingCorners,
   uvdocOn,
   uvdocReady,
@@ -81,6 +84,7 @@ export default function ScanPreviewCanvas({
         data-testid="enhance-stage"
         data-detected={detection?.detected ? 'true' : 'false'}
         data-confidence={detection ? detection.confidence.toFixed(3) : '0'}
+        data-detection-source={detectionSource}
         data-adjusting-corners={adjustingCorners ? 'true' : 'false'}
         data-uvdoc-on={uvdocOn ? 'true' : 'false'}
         data-uvdoc-ready={uvdocReady ? 'true' : 'false'}

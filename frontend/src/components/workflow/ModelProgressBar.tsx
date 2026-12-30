@@ -11,6 +11,10 @@ export interface ModelProgressBarProps {
   onCancel?: () => void;
   className?: string;
   testId?: string;
+  /** 진행 문구 (기본 `보정 기능 준비 중…`) — 화면에 쓰이는 친근한 사용자 문구 */
+  label?: string;
+  /** 진행바 접근성 이름 (기본 `보정 기능 준비 진행률`) */
+  ariaLabel?: string;
 }
 
 /** 바이트를 MB 문자열로 (소수 첫째 자리) — 화면에는 쓰지 않고 내부 계산용으로만 남겨 둔다. */
@@ -38,6 +42,8 @@ export default function ModelProgressBar({
   onCancel,
   className,
   testId = 'model-progress',
+  label = '보정 기능 준비 중…',
+  ariaLabel = '보정 기능 준비 진행률',
 }: ModelProgressBarProps) {
   const clamped = Math.max(0, Math.min(100, Math.round(Number.isFinite(percent) ? percent : 0)));
   const phaseLabel = PHASE_LABEL[phase];
@@ -63,7 +69,7 @@ export default function ModelProgressBar({
             aria-hidden
           />
           <span data-testid="model-progress-label" className="min-w-0 break-keep">
-            보정 기능 준비 중… ({clamped}%)
+            {label} ({clamped}%)
           </span>
         </p>
         {showCancel && (
@@ -80,7 +86,7 @@ export default function ModelProgressBar({
       </div>
       <div
         role="progressbar"
-        aria-label="보정 기능 준비 진행률"
+        aria-label={ariaLabel}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={clamped}

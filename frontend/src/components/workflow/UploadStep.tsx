@@ -138,8 +138,9 @@ export default function UploadStep() {
 
   // 카메라 촬영 → 바둑판에 바로 추가하고, `⚙ 스캔 설정`의 기본값으로 자동 순차 보정을 시작한다.
   // (파일 첨부(`handleIncoming`)는 보정 없이 원본 그대로 추가된다.)
+  // 자동 촬영(`capture.auto`)은 페이지를 추가한 뒤 카메라를 열어 둔 채 다음 페이지를 이어서 촬영한다.
   const handleCameraCaptured = async (capture: CapturedScan) => {
-    setCameraOpen(false);
+    if (!capture.auto) setCameraOpen(false);
     const beforeIds = new Set(usePdfWorkflowStore.getState().files.map((file) => file.id));
     const { errors: nextErrors } = await attachFiles([capture.file]);
     if (nextErrors.length > 0) setErrors(nextErrors);

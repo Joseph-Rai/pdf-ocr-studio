@@ -1,10 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Camera, FileImage, Loader2, ShieldAlert, X } from 'lucide-react';
+import { AlertCircle, Camera, FileImage, Loader2, ScanLine, ShieldAlert, X } from 'lucide-react';
 import {
   detectDocumentCorners,
   type CornerDetectionResult,
   type DocCorners,
 } from '../../utils/docScan';
+import {
+  detectCornersWithDocAligner,
+  isDocAlignerSessionReady,
+  loadDocAlignerSession,
+  DOCALIGNER_MODEL_SIZE_BYTES,
+} from '../../utils/docAligner';
+import {
+  CornerSmoother,
+  type CornerSmootherInput,
+  type SmootherSnapshot,
+} from '../../utils/cornerSmoother';
+import type { ModelProgress } from '../../utils/modelLoader';
+import ModelProgressBar from './ModelProgressBar';
 import { cn } from '../../utils/cn';
 
 export interface CapturedScan {
@@ -13,6 +26,8 @@ export interface CapturedScan {
   corners: DocCorners | null;
   cornersDetected: boolean;
   confidence: number;
+  /** 자동 촬영으로 추가된 페이지인지 — true 면 카메라 모달을 닫지 않고 계속 촬영한다 */
+  auto?: boolean;
 }
 
 interface ScanCameraModalProps {
@@ -23,6 +38,9 @@ interface ScanCameraModalProps {
 }
 
 type CameraStatus = 'starting' | 'live' | 'error';
+type AiState = 'loading' | 'ready' | 'fallback';
+type GuideSource = 'basic' | 'ai';
+type AutoState = 'off' | 'idle' | 'armed' | 'charging' | 'cooldown' | 'rearm';
 
 interface CameraErrorInfo {
   title: string;
@@ -30,6 +48,18 @@ interface CameraErrorInfo {
 }
 
 const DETECT_INTERVAL_MS = 150;
+const DETECTION_MAX_SIDE = 320;
+/** 화면 변화 점수용 블록 그리드 (320px 감지 프레임 기준) */
+const FRAME_GRID_W = 16;
+const FRAME_GRID_H = 12;
+/** 블록 평균 밝기가 이 값(0~255) 이상 바뀌면 "바뀐 블록"으로 센다 */
+const FRAME_CELL_DELTA = 18;
+/** 자동 촬영 후 재장전에 필요한 화면 변화 점수 (CornerSmoother rearmShift 와 동일) */
+const AUTO_REARM_SHIFT = 0.06;
+const AUTO_COOLDOWN_MS = 1500;
+/** 원형 진행 게이지 (r=46 · viewBox 100) */
+const GAUGE_RADIUS = 46;
+const GAUGE_CIRCUMFERENCE = 2 * Math.PI * GAUGE_RADIUS;
 
 function describeCameraError(error: unknown): CameraErrorInfo {
   const name = error instanceof DOMException ? error.name : (error as { name?: string })?.name;
@@ -63,13 +93,53 @@ function scanTimestamp(date = new Date()): string {
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
 }
 
+/** 감지 프레임을 16×12 블록 평균 밝기 그리드로 요약 (촬영 시점과의 화면 변화 측정용) */
+function computeFrameGrid(imageData: ImageData): Float32Array {
+  const { width, height, data } = imageData;
+  const grid = new Float32Array(FRAME_GRID_W * FRAME_GRID_H);
+  for (let gy = 0; gy < FRAME_GRID_H; gy += 1) {
+    const y0 = Math.floor((gy * height) / FRAME_GRID_H);
+    const y1 = Math.max(y0 + 1, Math.floor(((gy + 1) * height) / FRAME_GRID_H));
+    for (let gx = 0; gx < FRAME_GRID_W; gx += 1) {
+      const x0 = Math.floor((gx * width) / FRAME_GRID_W);
+      const x1 = Math.max(x0 + 1, Math.floor(((gx + 1) * width) / FRAME_GRID_W));
+      let sum = 0;
+      let n = 0;
+      for (let y = y0; y < y1; y += 1) {
+        let idx = (y * width + x0) * 4;
+        for (let x = x0; x < x1; x += 1, idx += 4) {
+          sum += 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+          n += 1;
+        }
+      }
+      grid[gy * FRAME_GRID_W + gx] = n > 0 ? sum / n : 0;
+    }
+  }
+  return grid;
+}
+
+/** 촬영 시점 그리드와 비교해 "바뀐 블록 비율" (0~1) 을 돌려준다 — 작은 흔들림에는 0에 가깝다 */
+function compareFrameGrid(current: Float32Array, captured: Float32Array): number {
+  let changed = 0;
+  for (let i = 0; i < current.length; i += 1) {
+    if (Math.abs(current[i] - captured[i]) >= FRAME_CELL_DELTA) changed += 1;
+  }
+  return changed / Math.max(1, current.length);
+}
+
 /**
  * 실시간 문서 가이드 카메라 모달.
  *
  * - `getUserMedia({ facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } })`
- * - 150ms 주기로 저해상도 프레임을 `detectDocumentCorners` 로 검출해 투명 `<canvas>` 오버레이에
- *   반투명 초록 다각형 커버 + 테두리 + 4모서리 핸들을 표시한다.
- * - 셔터 촬영 시 `<video>` 원본 해상도 그대로 캡처해 `onCaptured` 로 넘긴다.
+ * - 카메라가 열리면 **경량 테두리 인식(DocAligner lcnet100 · CDN 지연 로딩)** 을 백그라운드로 준비하고,
+ *   준비되는 동안 · 실패/오프라인일 때는 기존 0KB `detectDocumentCorners()` 로 자동 폴백한다.
+ * - 150ms 주기로 저해상도 프레임을 검출해 **EMA 스무딩(`CornerSmoother`)** 된 4모서리로 투명
+ *   `<canvas>` 오버레이에 부드러운 반투명 에메랄드 다각형 + 4코너 포인트를 그린다.
+ *   검출이 1~2프레임 끊겨도 유지(히스테리시스)하고 크게 바뀌면 리셋한다.
+ * - **자동 촬영 토글**(기본 OFF · 메모리 상태): ON 이면 4모서리가 안정(신뢰도 이상 · 이동량 2% 이하)된
+ *   상태를 0.7초 연속 유지할 때 원형 진행 게이지가 차오르고 자동으로 촬영해 페이지를 추가한다.
+ *   촬영 직후 1.5초 쿨다운 + 화면(모서리 또는 프레임)이 일정량 바뀌어야 재장전되어 같은 화면을
+ *   중복 촬영하지 않는다. 자동 촬영 중에도 셔터로 직접 촬영할 수 있다(수동 촬영은 모달을 닫는다).
  * - 닫거나 언마운트될 때 `track.stop()` 으로 스트림을 반드시 해제한다.
  */
 export default function ScanCameraModal({
@@ -79,22 +149,39 @@ export default function ScanCameraModal({
 }: ScanCameraModalProps) {
   const [status, setStatus] = useState<CameraStatus>('starting');
   const [errorInfo, setErrorInfo] = useState<CameraErrorInfo | null>(null);
-  const [guide, setGuide] = useState<CornerDetectionResult | null>(null);
   const [aspect, setAspect] = useState<number>(16 / 9);
   const [capturing, setCapturing] = useState(false);
+  const [snapshot, setSnapshot] = useState<SmootherSnapshot | null>(null);
+  const [guideSource, setGuideSource] = useState<GuideSource>('basic');
+  const [aiState, setAiState] = useState<AiState>(() =>
+    isDocAlignerSessionReady() ? 'ready' : 'loading',
+  );
+  const [aiProgress, setAiProgress] = useState<ModelProgress | null>(null);
+  const [autoCapture, setAutoCapture] = useState(false);
+  const [autoCount, setAutoCount] = useState(0);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const timerRef = useRef<number | null>(null);
   const detectionCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const lastDetectionRef = useRef<CornerDetectionResult | null>(null);
+  const smootherRef = useRef<CornerSmoother | null>(null);
+  if (!smootherRef.current) {
+    smootherRef.current = new CornerSmoother({
+      rearmShift: AUTO_REARM_SHIFT,
+      cooldownMs: AUTO_COOLDOWN_MS,
+    });
+  }
+  const snapshotRef = useRef<SmootherSnapshot | null>(null);
+  const lastGuideRef = useRef<{ corners: DocCorners; confidence: number } | null>(null);
+  const sourceRef = useRef<GuideSource>('basic');
+  const autoRef = useRef(false);
+  const capturingRef = useRef(false);
+  const frameGridRef = useRef<Float32Array | null>(null);
+  const capturedGridRef = useRef<Float32Array | null>(null);
+  const onCapturedRef = useRef(onCaptured);
+  onCapturedRef.current = onCaptured;
 
   const stopStream = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
     const stream = streamRef.current;
     streamRef.current = null;
     if (stream) {
@@ -107,7 +194,7 @@ export default function ScanCameraModal({
     }
   }, []);
 
-  const drawOverlay = useCallback((result: CornerDetectionResult | null) => {
+  const drawOverlay = useCallback((corners: DocCorners | null) => {
     const canvas = overlayRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -115,14 +202,27 @@ export default function ScanCameraModal({
     const width = canvas.width;
     const height = canvas.height;
     ctx.clearRect(0, 0, width, height);
-    if (!result) return;
-    const points = [result.corners.tl, result.corners.tr, result.corners.br, result.corners.bl].map(
-      (point) => ({ x: point.x * width, y: point.y * height }),
-    );
+    if (!corners) return;
+    const points = [corners.tl, corners.tr, corners.br, corners.bl].map((point) => ({
+      x: point.x * width,
+      y: point.y * height,
+    }));
     const lineWidth = Math.max(3, Math.round(width * 0.004));
+    // 모서리가 살짝 둥근 부드러운 다각형
+    const radius = Math.min(Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y) * 0.035, width * 0.03);
     ctx.beginPath();
-    ctx.moveTo(points[0].x, points[0].y);
-    for (let i = 1; i < points.length; i += 1) ctx.lineTo(points[i].x, points[i].y);
+    ctx.moveTo((points[3].x + points[0].x) / 2, (points[3].y + points[0].y) / 2);
+    for (let i = 0; i < points.length; i += 1) {
+      const prev = points[(i + 3) % points.length];
+      const cur = points[i];
+      const next = points[(i + 1) % points.length];
+      const inX = cur.x + (prev.x - cur.x) * Math.min(0.5, radius / Math.max(1, Math.hypot(prev.x - cur.x, prev.y - cur.y)));
+      const inY = cur.y + (prev.y - cur.y) * Math.min(0.5, radius / Math.max(1, Math.hypot(prev.x - cur.x, prev.y - cur.y)));
+      const outX = cur.x + (next.x - cur.x) * Math.min(0.5, radius / Math.max(1, Math.hypot(next.x - cur.x, next.y - cur.y)));
+      const outY = cur.y + (next.y - cur.y) * Math.min(0.5, radius / Math.max(1, Math.hypot(next.x - cur.x, next.y - cur.y)));
+      ctx.lineTo(inX, inY);
+      ctx.quadraticCurveTo(cur.x, cur.y, outX, outY);
+    }
     ctx.closePath();
     ctx.fillStyle = 'rgba(16, 185, 129, 0.24)';
     ctx.fill();
@@ -130,11 +230,11 @@ export default function ScanCameraModal({
     ctx.lineWidth = lineWidth;
     ctx.lineJoin = 'round';
     ctx.stroke();
-    // 4 모서리 핸들
-    const radius = Math.max(8, Math.round(width * 0.011));
+    // 4 모서리 포인트
+    const pointRadius = Math.max(8, Math.round(width * 0.011));
     for (const point of points) {
       ctx.beginPath();
-      ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+      ctx.arc(point.x, point.y, pointRadius, 0, Math.PI * 2);
       ctx.fillStyle = '#ffffff';
       ctx.fill();
       ctx.lineWidth = Math.max(2, lineWidth * 0.75);
@@ -143,7 +243,62 @@ export default function ScanCameraModal({
     }
   }, []);
 
-  const runDetectionFrame = useCallback(() => {
+  /** 자동 · 수동 공용 촬영. auto=true 면 모달을 닫지 않고 페이지만 추가한다. */
+  const performCapture = useCallback(
+    (auto: boolean) => {
+      const video = videoRef.current;
+      if (!video || video.videoWidth === 0 || capturingRef.current) return;
+      capturingRef.current = true;
+      setCapturing(true);
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        capturingRef.current = false;
+        setCapturing(false);
+        return;
+      }
+      // 검출용 저해상도 프레임이 아니라 원본 <video> 프레임 해상도 그대로 캡처한다.
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const detected = lastGuideRef.current;
+      canvas.toBlob(
+        (blob) => {
+          capturingRef.current = false;
+          setCapturing(false);
+          if (!blob) {
+            setErrorInfo({
+              title: '촬영에 실패했습니다',
+              detail: '화면을 캡처하지 못했습니다. 다시 시도하거나 파일에서 선택해 주세요.',
+            });
+            setStatus('error');
+            return;
+          }
+          const file = new File([blob], `camera-scan-${scanTimestamp()}.jpg`, {
+            type: 'image/jpeg',
+          });
+          if (auto) {
+            setAutoCount((count) => count + 1);
+          } else {
+            stopStream();
+          }
+          onCapturedRef.current({
+            file,
+            corners: detected?.corners ?? null,
+            cornersDetected: Boolean(detected),
+            confidence: detected?.confidence ?? 0,
+            auto,
+          });
+        },
+        'image/jpeg',
+        0.95,
+      );
+    },
+    [stopStream],
+  );
+
+  /** 감지 1프레임 — AI(준비 시) 또는 0KB 폴백 → EMA 스무딩 → 오버레이 → 자동 촬영 판정 */
+  const runDetectionFrame = useCallback(async () => {
     const video = videoRef.current;
     const overlay = overlayRef.current;
     if (!video || !overlay || video.readyState < 2 || video.videoWidth === 0) return;
@@ -151,7 +306,7 @@ export default function ScanCameraModal({
       overlay.width = video.videoWidth;
       overlay.height = video.videoHeight;
     }
-    const scale = Math.min(1, 320 / Math.max(video.videoWidth, video.videoHeight));
+    const scale = Math.min(1, DETECTION_MAX_SIDE / Math.max(video.videoWidth, video.videoHeight));
     const dw = Math.max(8, Math.round(video.videoWidth * scale));
     const dh = Math.max(8, Math.round(video.videoHeight * scale));
     let canvas = detectionCanvasRef.current;
@@ -164,16 +319,63 @@ export default function ScanCameraModal({
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, dw, dh);
-    let result: CornerDetectionResult | null = null;
-    try {
-      result = detectDocumentCorners(ctx.getImageData(0, 0, dw, dh));
-    } catch {
-      result = null;
+    const imageData = ctx.getImageData(0, 0, dw, dh);
+    frameGridRef.current = computeFrameGrid(imageData);
+    const frameShift = capturedGridRef.current && frameGridRef.current
+      ? compareFrameGrid(frameGridRef.current, capturedGridRef.current)
+      : 0;
+
+    let detection: CornerSmootherInput | null = null;
+    let source: GuideSource = 'basic';
+    if (isDocAlignerSessionReady()) {
+      try {
+        const ai = await detectCornersWithDocAligner(canvas);
+        source = 'ai';
+        if (ai) {
+          detection = {
+            corners: ai.corners,
+            confidence: ai.confidence,
+            cornerConfidences: ai.cornerConfidences,
+          };
+        }
+      } catch {
+        // 추론 오류 → 아래 0KB 방식으로 폴백한다.
+        source = 'basic';
+      }
     }
-    lastDetectionRef.current = result;
-    setGuide(result);
-    drawOverlay(result);
-  }, [drawOverlay]);
+    if (source === 'basic') {
+      let basic: CornerDetectionResult | null = null;
+      try {
+        basic = detectDocumentCorners(imageData);
+      } catch {
+        basic = null;
+      }
+      if (basic) {
+        detection = { corners: basic.corners, confidence: basic.confidence };
+      }
+    }
+    if (sourceRef.current !== source) {
+      sourceRef.current = source;
+      setGuideSource(source);
+    }
+
+    const smoother = smootherRef.current;
+    if (!smoother) return;
+    const now = performance.now();
+    const snap = smoother.update(detection, now, frameShift);
+    snapshotRef.current = snap;
+    setSnapshot(snap);
+    drawOverlay(snap.visible ? snap.corners : null);
+    lastGuideRef.current =
+      snap.visible && snap.corners ? { corners: snap.corners, confidence: snap.confidence } : null;
+
+    // 자동 촬영 — 안정 유지(0.7초) + 게이트 통과 시에만 1회 발동
+    if (autoRef.current && snap.ready && snap.armed && !capturingRef.current) {
+      smoother.markCaptured(now);
+      capturedGridRef.current = frameGridRef.current ? new Float32Array(frameGridRef.current) : null;
+      performCapture(true);
+    }
+  }, [drawOverlay, performCapture]);
 
   const handleClose = useCallback(() => {
     stopStream();
@@ -246,16 +448,63 @@ export default function ScanCameraModal({
     };
   }, [stopStream]);
 
-  // 실시간 감지 루프 (150ms 주기)
+  // 경량 테두리 인식(DocAligner) 지연 로딩 — 카메라를 열면 백그라운드로 준비한다.
+  // 모달을 닫아도 다운로드는 이어서 다음에 카메라를 열 때 즉시 재사용한다(모듈 캐시 · Cache API).
+  useEffect(() => {
+    let active = true;
+    if (isDocAlignerSessionReady()) {
+      setAiState('ready');
+      setAiProgress(null);
+      return;
+    }
+    setAiState('loading');
+    setAiProgress({
+      percent: 0,
+      loadedBytes: 0,
+      totalBytes: DOCALIGNER_MODEL_SIZE_BYTES,
+      phase: 'downloading',
+    });
+    loadDocAlignerSession((progress) => {
+      if (active) setAiProgress(progress);
+    })
+      .then(() => {
+        if (!active) return;
+        setAiState('ready');
+        setAiProgress(null);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAiState('fallback');
+        setAiProgress(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // 실시간 감지 루프 (감지가 끝난 뒤 150ms 간격으로 다음 프레임 — 겹침 방지)
   useEffect(() => {
     if (status !== 'live') return;
-    runDetectionFrame();
-    timerRef.current = window.setInterval(runDetectionFrame, DETECT_INTERVAL_MS);
-    return () => {
-      if (timerRef.current !== null) {
-        window.clearInterval(timerRef.current);
-        timerRef.current = null;
+    let cancelled = false;
+    let timer: number | null = null;
+    const tick = async () => {
+      if (cancelled) return;
+      const started = performance.now();
+      try {
+        await runDetectionFrame();
+      } catch {
+        // 프레임 처리 오류가 루프를 멈추지 않게 한다.
       }
+      if (cancelled) return;
+      const elapsed = performance.now() - started;
+      timer = window.setTimeout(() => {
+        void tick();
+      }, Math.max(0, DETECT_INTERVAL_MS - elapsed));
+    };
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [status, runDetectionFrame]);
 
@@ -281,51 +530,53 @@ export default function ScanCameraModal({
       setAspect(video.videoWidth / video.videoHeight);
       overlay.width = video.videoWidth;
       overlay.height = video.videoHeight;
-      drawOverlay(lastDetectionRef.current);
+      drawOverlay(snapshotRef.current?.visible ? snapshotRef.current.corners : null);
     }
   };
 
   const handleShutter = () => {
-    const video = videoRef.current;
-    if (!video || video.videoWidth === 0 || capturing) return;
-    setCapturing(true);
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      setCapturing(false);
-      return;
-    }
-    // 검출용 저해상도 프레임이 아니라 원본 <video> 프레임 해상도 그대로 캡처한다.
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const detected = lastDetectionRef.current;
-    canvas.toBlob(
-      (blob) => {
-        setCapturing(false);
-        if (!blob) {
-          setErrorInfo({
-            title: '촬영에 실패했습니다',
-            detail: '화면을 캡처하지 못했습니다. 다시 시도하거나 파일에서 선택해 주세요.',
-          });
-          setStatus('error');
-          return;
-        }
-        const file = new File([blob], `camera-scan-${scanTimestamp()}.jpg`, {
-          type: 'image/jpeg',
-        });
-        stopStream();
-        onCaptured({
-          file,
-          corners: detected?.corners ?? null,
-          cornersDetected: Boolean(detected),
-          confidence: detected?.confidence ?? 0,
-        });
-      },
-      'image/jpeg',
-      0.95,
-    );
+    if (status !== 'live' || capturingRef.current) return;
+    performCapture(false);
   };
+
+  const handleToggleAuto = () => {
+    const next = !autoRef.current;
+    autoRef.current = next;
+    setAutoCapture(next);
+    if (next) {
+      // 막 켰을 때는 안정 타이머를 0 에서 다시 시작한다 (이전 상태의 진행률이 남지 않게).
+      smootherRef.current?.resetStability();
+      setSnapshot((prev) =>
+        prev ? { ...prev, stableMs: 0, progress: 0, ready: false, frameStable: false } : prev,
+      );
+    }
+  };
+
+  const progress = snapshot?.progress ?? 0;
+  const progressText = progress.toFixed(3);
+  const detected = Boolean(snapshot?.visible);
+  let autoState: AutoState = 'idle';
+  if (!autoCapture) {
+    autoState = 'off';
+  } else if (status === 'live' && snapshot) {
+    if (snapshot.cooldownRemainingMs > 0) autoState = 'cooldown';
+    else if (snapshot.awaitingRearm) autoState = 'rearm';
+    else if (snapshot.progress > 0) autoState = 'charging';
+    else if (detected) autoState = 'armed';
+  }
+  const cooldownFraction =
+    snapshot && snapshot.cooldownRemainingMs > 0
+      ? 1 - snapshot.cooldownRemainingMs / AUTO_COOLDOWN_MS
+      : 0;
+  const ringProgress = autoState === 'cooldown' ? cooldownFraction : progress;
+  const ringOffset = GAUGE_CIRCUMFERENCE * (1 - Math.max(0, Math.min(1, ringProgress)));
+  const autoPercent = Math.round(progress * 100);
+
+  let autoStatusText = '문서를 프레임 안에 맞춰 주세요';
+  if (autoState === 'cooldown') autoStatusText = '페이지를 추가했어요 · 다음 페이지를 비춰 주세요';
+  else if (autoState === 'rearm') autoStatusText = '다음 페이지를 비춰 주세요';
+  else if (autoState === 'charging') autoStatusText = `가만히 유지하세요 · ${autoPercent}%`;
+  else if (autoState === 'armed') autoStatusText = '문서가 안정되면 자동으로 촬영됩니다';
 
   return (
     <div
@@ -346,8 +597,8 @@ export default function ScanCameraModal({
               </span>
             </h2>
             <p className="mt-0.5 break-keep text-[11.5px] text-slate-400">
-              문서 네 모서리를 자동으로 찾아 촬영 범위를 표시합니다. 촬영하면 스캔 설정에 따라 자동으로
-              보정됩니다.
+              문서 네 모서리를 자동으로 찾아 촬영 범위를 표시합니다. 자동 촬영을 켜면 안정될 때 스스로
+              촬영하고, 촬영본은 스캔 설정에 따라 자동으로 보정됩니다.
             </p>
           </div>
           <button
@@ -400,11 +651,63 @@ export default function ScanCameraModal({
           </div>
         ) : (
           <>
+            {aiState === 'loading' && aiProgress && (
+              <div className="border-b border-white/10 px-3 py-2 md:px-5">
+                <ModelProgressBar
+                  percent={aiProgress.percent}
+                  loadedBytes={aiProgress.loadedBytes}
+                  totalBytes={aiProgress.totalBytes}
+                  phase={aiProgress.phase}
+                  label="스캔 가이드 준비 중…"
+                  ariaLabel="스캔 가이드 준비 진행률"
+                  testId="camera-ai-progress"
+                />
+              </div>
+            )}
+            {aiState !== 'loading' && (
+              <div
+                data-testid="camera-ai-status"
+                data-state={aiState}
+                className="flex items-center justify-between gap-2 border-b border-white/10 bg-slate-950/80 px-4 py-1.5 text-[11px] md:px-5"
+              >
+                {aiState === 'ready' ? (
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+                    <ScanLine className="h-3.5 w-3.5" aria-hidden />
+                    정밀 테두리 인식 준비됨
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-400">
+                    <ScanLine className="h-3.5 w-3.5" aria-hidden />
+                    기본 테두리 안내로 동작 중
+                  </span>
+                )}
+                {guideSource === 'ai' && aiState === 'ready' && (
+                  <span className="hidden text-slate-500 sm:inline">문서 가장자리를 더 정확하게 찾습니다</span>
+                )}
+              </div>
+            )}
             <div className="flex flex-1 items-center justify-center bg-black">
               <div
                 data-testid="camera-guide-stage"
-                data-detected={guide ? 'true' : 'false'}
-                data-confidence={guide ? guide.confidence.toFixed(3) : '0'}
+                data-detected={detected ? 'true' : 'false'}
+                data-confidence={
+                  detected && snapshot ? snapshot.confidence.toFixed(3) : '0'
+                }
+                data-corners={
+                  snapshot?.visible && snapshot.corners
+                    ? [snapshot.corners.tl, snapshot.corners.tr, snapshot.corners.br, snapshot.corners.bl]
+                        .map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`)
+                        .join(';')
+                    : ''
+                }
+                data-guide-source={guideSource}
+                data-ai-state={aiState}
+                data-auto={autoCapture ? 'true' : 'false'}
+                data-auto-state={autoState}
+                data-auto-progress={progressText}
+                data-auto-armed={snapshot?.armed ? 'true' : 'false'}
+                data-auto-count={autoCount}
+                data-stable={snapshot?.frameStable ? 'true' : 'false'}
                 className="relative mx-auto overflow-hidden rounded-xl bg-black"
                 style={{
                   aspectRatio: String(aspect),
@@ -430,7 +733,7 @@ export default function ScanCameraModal({
                 />
                 {status === 'live' && (
                   <div className="pointer-events-none absolute inset-x-0 top-2.5 flex justify-center px-3">
-                    {guide ? (
+                    {detected ? (
                       <span
                         data-testid="camera-detect-badge"
                         className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/90 px-3 py-1 text-[11.5px] font-bold text-white shadow-lg backdrop-blur"
@@ -449,6 +752,23 @@ export default function ScanCameraModal({
                     )}
                   </div>
                 )}
+                {status === 'live' && autoCapture && (
+                  <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-3">
+                    <span
+                      data-testid="camera-auto-status"
+                      data-state={autoState}
+                      className={cn(
+                        'inline-flex max-w-full break-keep items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-semibold shadow-lg backdrop-blur',
+                        autoState === 'charging' && 'bg-emerald-500/90 text-white',
+                        autoState === 'cooldown' && 'bg-indigo-500/90 text-white',
+                        (autoState === 'rearm' || autoState === 'armed' || autoState === 'idle') &&
+                          'bg-slate-900/80 text-white',
+                      )}
+                    >
+                      {autoStatusText}
+                    </span>
+                  </div>
+                )}
                 {status === 'starting' && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-300">
                     <Loader2 className="h-6 w-6 animate-spin" aria-hidden />
@@ -457,18 +777,77 @@ export default function ScanCameraModal({
                 )}
               </div>
             </div>
-            <footer className="flex items-center justify-between gap-3 border-t border-white/10 bg-slate-950 px-4 py-3 md:px-5">
-              <p className="hidden min-w-0 flex-1 break-keep text-[11.5px] text-slate-400 sm:block">
-                문서가 감지되면 초록색 영역이 표시됩니다 · 원본 해상도로 촬영됩니다
-              </p>
-              <div className="flex flex-1 items-center justify-center sm:flex-none">
+            <footer className="flex items-center justify-between gap-2 border-t border-white/10 bg-slate-950 px-3 py-3 md:px-5">
+              <div className="flex min-w-0 flex-1 items-center">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoCapture}
+                  aria-label="자동 촬영"
+                  data-testid="camera-auto-toggle"
+                  data-state={autoCapture ? 'on' : 'off'}
+                  disabled={status !== 'live'}
+                  onClick={handleToggleAuto}
+                  className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-2.5 py-1.5 text-[12px] font-semibold text-slate-200 transition-colors hover:bg-white/10 disabled:opacity-40"
+                >
+                  <span
+                    className={cn(
+                      'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors',
+                      autoCapture ? 'bg-emerald-500' : 'bg-slate-600',
+                    )}
+                    aria-hidden
+                  >
+                    <span
+                      className={cn(
+                        'absolute h-3 w-3 rounded-full bg-white shadow transition-transform',
+                        autoCapture ? 'translate-x-3.5' : 'translate-x-0.5',
+                      )}
+                    />
+                  </span>
+                  <span className="whitespace-nowrap">자동 촬영</span>
+                </button>
+              </div>
+              <div className="relative flex h-[84px] w-[84px] shrink-0 items-center justify-center">
+                <svg
+                  data-testid="camera-auto-gauge"
+                  data-state={autoState}
+                  data-progress={progressText}
+                  data-armed={snapshot?.armed ? 'true' : 'false'}
+                  className={cn(
+                    'pointer-events-none absolute inset-0 h-full w-full -rotate-90',
+                    !autoCapture && 'opacity-0',
+                  )}
+                  viewBox="0 0 100 100"
+                  aria-hidden
+                >
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r={GAUGE_RADIUS}
+                    fill="none"
+                    stroke="rgba(255,255,255,0.16)"
+                    strokeWidth="5"
+                  />
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r={GAUGE_RADIUS}
+                    fill="none"
+                    stroke={autoState === 'cooldown' ? '#a5b4fc' : '#34d399'}
+                    strokeWidth="5"
+                    strokeLinecap="round"
+                    strokeDasharray={GAUGE_CIRCUMFERENCE}
+                    strokeDashoffset={ringOffset}
+                    className="transition-[stroke-dashoffset] duration-150 ease-linear"
+                  />
+                </svg>
                 <button
                   type="button"
                   aria-label="촬영"
                   data-testid="camera-shutter"
                   disabled={status !== 'live' || capturing}
                   onClick={handleShutter}
-                  className="flex h-16 w-16 items-center justify-center rounded-full border-4 border-white/80 bg-white/15 transition-transform active:scale-95 disabled:opacity-40"
+                  className="relative flex h-16 w-16 items-center justify-center rounded-full border-4 border-white/80 bg-white/15 transition-transform active:scale-95 disabled:opacity-40"
                 >
                   <span
                     className={cn(
@@ -484,7 +863,20 @@ export default function ScanCameraModal({
                   </span>
                 </button>
               </div>
-              <div className="hidden flex-1 sm:block" />
+              <div className="flex min-w-0 flex-1 items-center justify-end">
+                <p
+                  data-testid="camera-auto-count"
+                  className="break-keep text-right text-[11px] font-medium text-slate-400"
+                >
+                  {autoCount > 0 ? (
+                    <>
+                      <span className="text-emerald-300">자동 촬영</span> {autoCount}장
+                    </>
+                  ) : (
+                    <span className="hidden sm:inline">원본 해상도로 촬영됩니다</span>
+                  )}
+                </p>
+              </div>
             </footer>
           </>
         )}

@@ -5,8 +5,10 @@ import {
   cloneCanvas,
   detectDocumentCorners,
   warpPerspective,
+  type CornerDetectionResult,
   type ScanFilterMode,
 } from '../utils/docScan';
+import { detectCornersWithDocAligner, isDocAlignerSessionReady } from '../utils/docAligner';
 import type { ModelProgress } from '../utils/modelLoader';
 import { detectEdgeSkinMask, inpaintMask } from '../utils/fingerMask';
 import {
@@ -239,7 +241,16 @@ async function processScanQueueItem(
     } else {
       const ctx = sourceCanvas.getContext('2d', { willReadFrequently: true });
       const imageData = ctx?.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height);
-      const detection = imageData ? detectDocumentCorners(imageData) : null;
+      let detection: CornerDetectionResult | null = null;
+      // 카메라에서 정밀 테두리 인식을 이미 준비한 경우에만 재사용한다(새 다운로드 · 30MB UVDoc 요청은 없다).
+      if (imageData && isDocAlignerSessionReady()) {
+        try {
+          detection = await detectCornersWithDocAligner(imageData);
+        } catch {
+          detection = null;
+        }
+      }
+      if (!detection && imageData) detection = detectDocumentCorners(imageData);
       geomCanvas = detection
         ? warpPerspective(sourceCanvas, detection.corners, MAX_WORK_SIDE)
         : cloneCanvas(sourceCanvas);

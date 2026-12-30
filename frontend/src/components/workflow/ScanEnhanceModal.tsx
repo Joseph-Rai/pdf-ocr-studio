@@ -21,6 +21,7 @@ import {
   type ScanFilterMode,
 } from '../../utils/docScan';
 import { detectEdgeSkinMask, inpaintMask } from '../../utils/fingerMask';
+import { detectCornersWithDocAligner, isDocAlignerSessionReady } from '../../utils/docAligner';
 import type { ModelProgress } from '../../utils/modelLoader';
 import {
   dewarpWithUvdoc,
@@ -117,6 +118,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const [detection, setDetection] = useState<{ detected: boolean; confidence: number } | null>(
     null,
   );
+  /** 초기 4모서리 자동 감지 출처 — 카메라에서 정밀 테두리 인식을 이미 준비했으면 이를 재사용한다 */
+  const [detectionSource, setDetectionSource] = useState<'basic' | 'ai'>('basic');
   const [perspectiveOn, setPerspectiveOn] = useState(true);
   // false(기본): 보정된 결과만 깔끔하게 표시(핸들 숨김) · true: 원본 이미지 위에서 4모서리 다시 맞추기
   const [adjustingCorners, setAdjustingCorners] = useState(false);
@@ -336,6 +339,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     undoStackRef.current = [];
     setUndoDepth(0);
     setBrushMode('none');
+    setDetectionSource('basic');
     setAdjustingCorners(false);
     // 새 소스에는 곡면 펴기 기본 OFF — 세션(모델) 캐시는 유지되어 다시 켜면 즉시 적용된다.
     sourceTokenRef.current += 1;
@@ -397,9 +401,15 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
           confidence: source.initialConfidence ?? 0,
         };
       } else {
+        let imageData: ImageData | null = null;
+        try {
+          imageData = ctx.getImageData(0, 0, width, height);
+        } catch {
+          imageData = null;
+        }
         let result: CornerDetectionResult | null = null;
         try {
-          result = detectDocumentCorners(ctx.getImageData(0, 0, width, height));
+          result = imageData ? detectDocumentCorners(imageData) : null;
         } catch {
           result = null;
         }
@@ -409,6 +419,24 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         } else {
           initial = insetCorners(0.08);
           detectedInfo = { detected: false, confidence: 0 };
+        }
+        // 카메라에서 정밀 테두리 인식을 이미 준비해 둔 경우(추가 다운로드 없음) 같은 원본을
+        // 한 번 더 정밀 감지해 모서리를 보정한다. 사용자가 이미 모서리를 조정했으면 덮지 않는다.
+        if (imageData && isDocAlignerSessionReady()) {
+          const initialRef = initial;
+          void detectCornersWithDocAligner(imageData)
+            .then((ai) => {
+              if (cancelled || !ai) return;
+              if (adjustingCornersRef.current) return;
+              if (cornersRef.current !== initialRef) return;
+              autoCornersRef.current = ai.corners;
+              cornersRef.current = ai.corners;
+              setCorners(ai.corners);
+              setDetection({ detected: true, confidence: ai.confidence });
+              setDetectionSource('ai');
+              if (!detectedInfo.detected) setPerspectiveOn(true);
+            })
+            .catch(() => undefined);
         }
       }
       autoCornersRef.current = initial;
@@ -1084,6 +1112,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                 {/* 미리보기 */}
                 <ScanPreviewCanvas
                   detection={detection}
+                  detectionSource={detectionSource}
                   adjustingCorners={adjustingCorners}
                   uvdocOn={uvdocOn}
                   uvdocReady={uvdocReady}
