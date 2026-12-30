@@ -10,7 +10,7 @@
 
 - **목표**: 유료 PDF 변환·OCR 도구의 대체 — **무료 PDF 변환 · 이미지 내보내기 + BYOK AI OCR 웹앱**
 - **1차 MVP 범위**: 3단계 로드맵(9-1) — ① PDF ↔ 이미지 · 병합 · 분할 · 회전 · 페이지 삭제 → ② Google Cloud Vision BYOK OCR + 텍스트 위치 오버레이 → ③ **Searchable PDF** 생성 · Drive 동기화. **Word ↔ PDF 변환은 후순위 보류**(ADR-008)
-- **범위 밖**: **카메라 촬영 앱(촬영 UI)** — 제외. **Word → PDF / PDF → Word 문서 변환** — 1차 MVP 제외(ADR-008). 다만 이미 첨부한 문서 사진의 **선택형 온디바이스 스캔 보정(기울기 펴기 · 그림자 제거 · 곡면 펴기)과 손가락 지우기**는 선택형 후처리 기능으로 포함한다(ADR-013 ~ ADR-015, FR-045 ~ FR-049). 실시간 문서 가이드 카메라(FR-050)는 향후 확장으로 설계만 둔다(ADR-016)
+- **범위 밖**: **카메라 촬영 앱(촬영 UI)** — 제외. **Word → PDF / PDF → Word 문서 변환** — 1차 MVP 제외(ADR-008). 다만 이미 첨부한 문서 사진의 **선택형 온디바이스 스캔 보정(기울기 펴기 · 그림자 제거 · 곡면 펴기)과 손가락 지우기**는 선택형 후처리 기능으로 포함한다(ADR-013 ~ ADR-015, FR-045 ~ FR-049). 실시간 문서 가이드 카메라(FR-050)는 `/upload`의 `카메라 스캔`으로 구현돼 있다(ADR-016 — 2026-12-29 실시간 가이드 카메라, 2026-12-30 경량 AI 테두리 감지 · EMA 스무딩 · 자동 촬영)
 - **DAU 집계**: **Google Analytics 4 (GA4)** 이벤트 기반. 서버는 별도 집계 테이블을 두지 않는다.
 - **호스팅 구조**: **Oracle Cloud Always Free (Ampere A1.Flex ARM64) 단일 VM + Podman Compose + Caddy** — ADR-011. CI/CD는 GitHub Actions → GHCR → SSH 자동 배포(ADR-012), 운영 요청 흐름은 3-3 참고
 - **PWA 적용 여부**: 기능 구현 이후 결정 (ADR-007)
@@ -46,7 +46,7 @@
 | ADR-013 | **선택형 온디바이스 스캔 보정** — 문서 4모서리 자동 감지 → 원근 보정(기울기 펴기) → 배경 나눗셈 기반 **그림자 제거** → 컬러/그레이/흑백 필터. `@aiif/docscan`(Apache-2.0, DocAligner `lcnet100` 2.4MB + OpenCV.js ~9MB) + 경량 OpenCV.js(`chaxus/leaf` 참고, 압축 ~0.53MB · LAB L채널 조명 보정) | 사용자가 옵션을 **명시적으로 활성화할 때만** 모델 · WASM을 내려받아 **기본 번들 영향 0KB**. **모든 ONNX 모델 · WASM은 앱 정적 번들 · 서버에 포함하지 않고 외부 CDN(jsDelivr 버전 고정 URL · Hugging Face CDN 등)에서 직접 다운로드**하고 SHA-256 무결성 검증(또는 핀 고정 버전 URL) · 실패 시 안내/재시도. 다운로드 중 `모델 준비 중… (NN% · XX / XX MB)` 진행률 바 + 취소 UI(`ReadableStream` 스트리밍 카운트), Cache API / IndexedDB 영구 캐시 완료 후 즉시 실행. Web Worker + `onnxruntime-web`(WebGPU 우선 · WASM 폴백), 100% 브라우저 온디바이스(서버 업로드 없음) | 4점 평면 호모그래피 기준이라 곡면 펴기는 별도 모델로 보완한다(ADR-015, FR-049) |
 | ADR-014 | **손가락 지우기 — 2단계 파이프라인**: ① 자동 초안 마스크 — 1차 **테두리 피부톤 휴리스틱(0KB)**(바깥 10~15% 밴드 · 외곽 변에 닿은 연결 영역 · YCbCr+HSV + 종이 배경색 대비) + 보조/대체 **MediaPipe Hand Landmarker**(수 MB, CDN 지연 로딩) + 사용자 브러시 보정(추가/빼기) → ② 인페인팅(경량 `OpenCV.js inpaint()` / 고화질 지연 로딩 **LaMa ONNX** 수십 MB+) | 인페인팅 모델 혼자서는 손가락이 어디 있는지 모르므로 마스크 생성 단계가 반드시 선행되어야 하고, 가장자리 피부톤 휴리스틱은 모델 0KB로 대부분의 사진을 처리한다. 엄지 끝 · 손끝 그림자 · 모션 블러는 자동 감지가 놓칠 수 있어 브러시 보정이 필요하다 | 항상 초안 마스크 미리보기 → 브러시 보정 → 인페인팅 순서. 노란 조명 · 인물 사진 표지 오탐 가능. 모델은 외부 CDN 전용 + `모델 준비 중… (NN% · XX / XX MB)` + 취소(ADR-013 동일 원칙). 생성형 이미지 편집 API는 비용(1K 장당 $0.0336 · 1,000장 $33.6, Paid 전용)과 문서 숫자 · 한글 왜곡(환각) 위험으로 메인 엔진에서 제외(참고 ADR로만 기록). 구 `gemini-2.5-flash-image`는 2027-03-15 종료 예정이라 배제. 삼성 갤럭시 AI 객체 지우기/생성형 편집은 외부 공개 API가 없어 연동 불가 |
 | ADR-015 | **`UVDoc` 온디바이스 곡면 펴기**(선택) — `kittypdf/UVDoc-ONNX` `uvdoc-grid-v1.onnx`(Apache-2.0, **31,682,817 B** · SHA-256 `a3b1cbf9…56979ae6` 고정, `PaddlePaddle/UVDoc_onnx` 그리드 출력 파생)를 `onnxruntime-web` WASM으로 100% 온디바이스 실행. 4점 평면 호모그래피와 달리 **페이지 3D 곡면을 예측해 휘어진 글줄 자체를 편다**. 파이프라인은 **`원본 → UVDoc → 손가락 지우기 → 그림자 제거 · 스캔 필터`**(UVDoc ON이면 4점 원근 보정 · 모서리 다시 맞추기 자동 우회) | 4모서리 보정만으로는 해결되지 않는 책 곡면을 별도 유료 API 없이 브라우저에서 처리한다. CDN 전용 + SHA-256 + `모델 준비 중… (NN% · XX / XX MB)` + 취소(ADR-013 동일 원칙). 실측상 `4점 → UVDoc`은 과교정(−6.7px)·좌우 5% 잘림으로 금지 | 실측(2026-12-30, Chromium WASM): 추론 약 0.94~1.0초/장 · 전체 약 1.0~1.1초. 14줄 글줄 최대 y편차 13.98 → 10.36px, 처짐(sagitta) 12.3 → −1.9px. **양면 펼친 책보다 한 페이지씩 촬영했을 때 결과 우수**, 심한 접힘은 부분 보정 수준. 표 · 서식 · 줄노트는 AI 없이 선 편차 기반 **`chaxus/leaf`**(~0.53MB gzipped OpenCV.js)가 30MB 다운로드 없이 더 정확할 수 있다 |
-| ADR-016 | **실시간 문서 가이드 카메라 — 향후 확장**(1차 MVP 범위 밖) — `navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })` + `<video>` 위 투명 `<canvas>` 오버레이. Web Worker가 100~200ms마다 저해상도 프레임을 검출해 **반투명 문서 영역 네모 커버**를 표시하고, 셔터 촬영 시 **원본 고해상도 프레임**을 캡처해 원근 보정 + 그림자 제거 | 촬영 시점에 스캔 영역을 보여 주는 가이드는 `getUserMedia()` 실시간 프리뷰가 필수다. 검출은 ADR-013의 DocAligner · OpenCV.js를 재사용한다 | **HTTPS 필수**(`localhost` 제외) · 카메라 권한 허용 팝업. 1차 MVP는 첨부 이미지 후처리(FR-045 ~ FR-049)만 하며, 촬영 UI는 FR-050으로 향후 확장한다 |
+| ADR-016 | **실시간 문서 가이드 카메라 — 구현됨**(2026-12-29 카메라 · 2026-12-30 경량 AI 테두리 감지 · EMA 스무딩 · 자동 촬영) — `navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })` + `<video>` 위 투명 `<canvas>` 오버레이. 150ms마다 저해상도(320px) 프레임을 검출해 **반투명 에메랄드 다각형 + 4코너 포인트**를 그리고, 셔터 촬영 시 **원본 고해상도 프레임**을 캡처해 원근 보정 + 그림자 제거 | 촬영 시점에 스캔 영역을 보여 주는 가이드는 `getUserMedia()` 실시간 프리뷰가 필수다. 검출은 경량 AI **`DocAligner` lcnet100**(`kittypdf/DocAligner-ONNX` · Apache-2.0 · 4,767,987 B · SHA-256 `f4117b78…e79594e` · 커밋 고정 URL + Cache API + SHA-256 검증 · WebGPU→WASM 자동 폴백) + 0KB 폴백, **EMA 스무딩(`CornerSmoother`)** · **자동 촬영 토글**(0.7초 안정 유지 + 1.5초 쿨다운 + 재장전 게이트) | **HTTPS 필수**(`localhost` 제외) · 카메라 권한 허용 팝업. 2026-12-29 실시간 가이드 카메라 · 2026-12-30 DocAligner lcnet100(4.8MB · CDN · Cache API · SHA-256) · EMA 스무딩 · 자동 촬영(0.7초 안정 · 1.5초 쿨다운 · 재장전)으로 구현 |
 
 ### 1-1. ADR-001 · 무로그인 즉시 사용 + 선택형 로그인
 
@@ -439,22 +439,31 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 
 - 유료 스캔 앱 수준의 곡면 보정을 서버 비용 없이(무료 · 온디바이스) 제공한다. 별도 유료 API나 생성형 이미지 편집 모델(ADR-014에서 기각) 없이 원문 픽셀을 유지한 기하 보정만 수행한다.
 
-### 1-16. ADR-016 · 실시간 문서 가이드 카메라 — 향후 확장(1차 MVP 범위 밖)
+### 1-16. ADR-016 · 실시간 문서 가이드 카메라 — 구현됨(2026-12-29 카메라 · 2026-12-30 정밀 테두리 인식 · EMA 스무딩 · 자동 촬영)
 
-**결론**: 실시간으로 문서 영역을 잡아 주는 **촬영 UI(실시간 문서 가이드 카메라)**는 1차 MVP 범위 밖의 향후 확장으로 둔다(`FR-050`). 구현 시에는 표준 브라우저 API인 `navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })`로 후면 카메라 실시간 프리뷰(`<video>`)를 열고, 그 위에 투명 `<canvas>` 오버레이를 겹친다.
+**결론**: 실시간으로 문서 영역을 잡아 주는 **촬영 UI(실시간 문서 가이드 카메라)**(`FR-050`)는 `/upload`의 `카메라 스캔`(`ScanCameraModal`)으로 구현돼 있다. 표준 브라우저 API인 `navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })`로 후면 카메라 실시간 프리뷰(`<video>`)를 열고, 그 위에 투명 `<canvas>` 오버레이를 겹친다.
 
 **동작 구조**
 
 1. `<video>` 스트림 위에 투명 `<canvas>` 오버레이를 배치한다.
-2. **Web Worker**가 **100~200ms마다** 저해상도(예: 256~512px) 프레임을 검출(ADR-013의 DocAligner · OpenCV.js 재사용)해 종이 4모서리 좌표를 얻는다.
-3. 검출된 문서 영역에 **반투명 문서 영역 네모 커버**(테두리 포함)를 그려 촬영될 범위를 보여 준다.
+2. **150ms 주기**(감지가 끝난 뒤 다음 프레임 — 겹침 방지)로 저해상도(최대 변 320px) 프레임을 검출해 종이 4모서리 좌표를 얻는다. 검출은 카메라를 열 때 지연 로딩한 **`DocAligner` lcnet100** 이 우선하고, 준비 전 · 로드 실패 · 오프라인 · 추론 오류 시 기존 0KB `detectDocumentCorners()` 로 자동 폴백한다(앱이 멈추거나 깨지지 않는다).
+3. 검출된 문서 영역에 **EMA 스무딩된 4모서리**(`CornerSmoother` · alpha 0.4 · 히스테리시스 3프레임 · 큰 변화 0.12 이상이면 리셋)로 부드러운 반투명 에메랄드 다각형 + 4코너 포인트를 그려 촬영될 범위를 보여 준다.
 4. **셔터 촬영 시** 검출용 저해상도 프레임이 아니라 **원본 고해상도 `<video>` 프레임**을 캡처해 원근 보정 + 그림자 제거(ADR-013 파이프라인)로 넘긴다.
+5. **자동 촬영 토글**(기본 OFF · 브라우저 저장소에 남기지 않는 메모리 상태): ON 이면 4모서리 모두 신뢰도 이상 + 직전 프레임 대비 최대 모서리 이동량 ≤ 0.02(화면 2% 이내)가 **0.7초 연속 유지**될 때 원형 진행 게이지가 차오르고 자동으로 촬영해 페이지를 추가한다. 촬영 직후 **1.5초 쿨다운** + 촬영 시점 대비 모서리 이동(또는 16×12 블록 프레임 변화 점수) ≥ 0.06 이어야 재장전되어 같은 화면을 중복 촬영하지 않는다. 자동 촬영은 모달을 닫지 않고 이어서 촬영하며, 수동 셔터는 기존처럼 촬영 후 모달을 닫는다.
+
+**모델 · 표시 규칙**
+
+- `DocAligner` lcnet100(`kittypdf/DocAligner-ONNX` `docaligner-lcnet100.onnx` · Apache-2.0 · **4,767,987 B** · SHA-256 `f4117b78…e79594e` · 커밋 고정 URL)은 `.onnx`/`.wasm` 을 번들 · 저장소에 넣지 않고 Hugging Face CDN(커밋 고정 URL) + jsDelivr 버전 고정 WASM 경로에서만 받는다 — `modelLoader.fetchModelWithProgress`(Cache API · SHA-256 검증 · 스트리밍 진행률 · 취소) + `onnxruntime-web`(WebGPU 우선 → WASM 자동 폴백, `uvdoc.ts` 패턴) 재사용. 두 번째 호출부터는 캐시 즉시 반환(네트워크 0).
+- **전처리 · 후처리(실측 검증)**: 입력 `[1, 3, 256, 256]` float32 NCHW · **BGR 0..1** · cv2 `INTER_LINEAR` 하프픽셀 스트레치(레터박스 없음) / 출력 `heatmap [1, 4, 128, 128]` 채널 순서 **`[tl, tr, br, bl]`** → 0.3 미만 0 → 8비트 Otsu 이진화 → 최대 면적 8-연결 요소 무게중심 → 정규화 `((cx+0.5)/128, (cy+0.5)/128)`. 모서리 신뢰도 = 채널 peak, 전체 신뢰도 = 4모서리 peak 최솟값.
+- 화면 문구는 기술 용어 없이 `스캔 가이드 준비 중… (NN%)` · `정밀 테두리 인식 준비됨` · `기본 테두리 안내로 동작 중` 을 쓴다(`ModelProgressBar` 의 `label` · `ariaLabel` prop 재사용).
+- 일괄 스캔 보정(`useScanQueueStore`) · `ScanEnhanceModal` 의 초기 4모서리 감지도 카메라에서 정밀 테두리 인식 세션이 **이미 준비된 경우에만** 재사용한다 — 추가 다운로드 · `useUvdoc=false` 일 때 30MB UVDoc 요청 0건 원칙은 그대로다.
+- **실측(2026-12-30 · Chromium WASM)**: 흰 책상(235~245) 위 흰 종이(251, 얇은 테두리 그림자)에서 기존 0KB 감지 `null`(미검출) → 정밀 인식 평균 오차 **5.0px (정규화 0.25%)** · 신뢰도 0.852. 기울어진 문서 5.5 → 2.7px, 그림자 문서 4.3 → 2.0px, 어두운 책상 4.3 → 1.9px. 추론 약 **65ms**(전처리 1ms · 후처리 1ms) · EMA 지터 −74.4%(프레임 간 44.7 → 11.5px, 2000px 대각 기준) · 자동 촬영 토글 ON 0.7초 안정 유지 후 1회 발동 · 같은 화면 중복 촬영 0회.
 
 **필수 조건 · 제약**
 
 - **HTTPS 필수**(`localhost` 제외, HTTP에서는 `getUserMedia`가 차단됨)와 **카메라 권한 허용 팝업**이 필요하다.
 - 브라우저 카메라 프리뷰는 기기 기본 카메라 앱보다 초점 · HDR이 아쉬울 수 있다(iOS Safari 등).
-- 1차 MVP는 이미 첨부한 문서 사진의 선택형 후처리(`FR-045` ~ `FR-049`)만 구현하며, 촬영 UI는 이 ADR로 설계만 남긴다.
+- 테두리 그림자조차 없는 흰 배경 위 흰 종이(부드러운 그림자만 있는 극한 조건)는 저신뢰(0.55)로 모서리 일부가 어긋날 수 있다 — 이 한계는 실측으로 기록해 둔다.
 
 ---
 
@@ -534,7 +543,7 @@ pdf-ocr-studio/
 | `i18n/` | 다국어 메시지 리소스와 언어 설정. 화면 문자열은 키로 분리해 두고 언어 확장 시 여기에 연결한다 | 사용 중 — `ko.ts` (스텝 메타데이터 · 공통 액션 문구 · 경로→스텝 매핑) |
 | `store/` | 여러 페이지(라우트)에 걸친 전역 클라이언트 상태 관리 — Zustand store | 사용 중 — `usePdfWorkflowStore.ts` (PDF 변환 · 텍스트 인식 워크플로 상태 · 액션, persist 미사용 · 메모리 전용) |
 | `routes/` | 라우트 정의(경로 ↔ 화면 매핑, 인증 가드 라우트 구성). 현재 `App.tsx`에 있는 라우팅을 옮겨 온다 | 사용 중 — `AppRoutes.tsx`, `WorkflowLayout.tsx` (스텝 공통 레이아웃) |
-| `utils/` | 도메인과 무관한 순수 유틸 함수(형식 변환 · 파일 크기 · 다운로드 · 날짜 등) | 사용 중 — `cn.ts`, `format.ts`, `download.ts`, `zip.ts`, `imageFiles.ts`, `pdfjs.ts`, `pdfToImages.ts`, `pdfEngine.ts`, `ocr.ts`, `taskQueue.ts`(5병렬 슬라이딩 윈도우 태스크 큐), `ocrError.ts`(텍스트 인식 오류 진단 분류) |
+| `utils/` | 도메인과 무관한 순수 유틸 함수(형식 변환 · 파일 크기 · 다운로드 · 날짜 등) | 사용 중 — `cn.ts`, `format.ts`, `download.ts`, `zip.ts`, `imageFiles.ts`, `pdfjs.ts`, `pdfToImages.ts`, `pdfEngine.ts`, `ocr.ts`, `taskQueue.ts`(5병렬 슬라이딩 윈도우 태스크 큐), `ocrError.ts`(텍스트 인식 오류 진단 분류), `docAligner.ts`(경량 AI 문서 테두리 감지 — DocAligner lcnet100 CDN 지연 로딩), `cornerSmoother.ts`(EMA 모서리 스무딩 · 안정도 판별 · 자동 촬영 게이트) |
 
 **스타터에서 이어받은 폴더 (현행 유지 · 전환 전)**
 
@@ -562,6 +571,7 @@ pdf-ocr-studio/
   - **`T` 원형 스피너(`components/workflow/TextRecognitionSpinner.tsx`)**: 가운데 `T` 타이포그래피 원형 배지 + 외곽 원형 테두리 링. `queued` 는 무채색(slate) · 회전 없음, `running` 은 녹색(emerald) `T` + 반투명 녹색 트랙 + 녹색 원호 테두리 회전(`animate-spin`), `error` 는 빨간색(red) `T` + 빨간 테두리 · 회전 없음.
   - **스캔 보정 타일 커버 · `✨` 원형 스피너 (`components/workflow/ScanEnhanceSpinner.tsx` · `upload/ImageTile.tsx`)**: 일괄 스캔 보정(`store/useScanQueueStore.ts`) 진행 중 타일 상태를 스캔 보정 전용 스피너로 표시한다 — `pending` 무채색(slate) 정지 원형 테두리 + 회색 `Sparkles` + `대기`, `processing` 인디고(indigo-500) 원호 테두리 회전(`animate-spin` 0.9s) + 인디고 `Sparkles` + `보정 중`, `error` 빨간색(red) 테두리 + 빨간 `AlertCircle` + `실패`. 이 세 상태에서는 썸네일 전체를 덮는 반투명 커버(`bg-slate-900/45 backdrop-blur-[1px]`, 실패는 `bg-red-950/50`) 위 중앙에 스피너를 배치하고, `done` 은 커버를 완전히 벗겨 내고 작은 `✓ 보정 완료` 배지만, `canceled` 는 작은 `취소됨` 배지만 남긴다. 가운데 글자를 쓰지 않아 텍스트 인식의 `T` 스피너와 색 · 아이콘으로 명확히 구분되며, 기존 `data-testid="tile-batch-status"`(`data-status` · `data-finger-pixels` · `title`) · `보정`/`삭제` 버튼 · 선택 체크박스 동작은 그대로 유지한다.
   - **`OcrStep` 라이브 바둑판 · 진행 요약 · 실패 상세 · 선택 재시도**: 실행을 시작하면 반응형 바둑판(`grid-cols-2 sm:grid-cols-3 md:grid-cols-4`)에 이미지별 상태 오버레이를 표시한다 — `queued` 연한 반투명 커버 + 무채색 `T` + `대기 중`, `running` 반투명 커버 + 녹색 회전 `T` + `인식 중…`, `success` 커버가 완전히 벗겨진 원본 + 우상단 작은 녹색 체크 배지, `error` 붉은 틴트 커버 + 빨간 `T` + 오류 라벨 배지(타일 클릭 시 아래 실패 상세 카드 강조). 상단 요약 바는 `전체 N · 진행 중 a · 대기 b · 완료 c · 실패 d` + 진행률 바(완료·실패·진행 색 구분) + `최대 5개 병렬` 안내를 보여 준다. 실패가 1건 이상일 때만 실패 상세 진단 패널(순서/파일명 · 오류 라벨 · HTTP 상태 · 원인 설명 · 해결 안내 · 접이식 원본 API 메시지)을 표시한다. `실패 항목 재시도 (N)` 은 실패한 항목만 모은 바둑판을 열어 **기본 전체 선택** 상태로 보여 주고, 타일 클릭 · `전체 선택`/`전체 해제` 로 고른 항목만 `선택한 M개 다시 시작` 으로 큐에 재투입한다(선택하지 않은 실패 항목은 실패 상태 유지, 이미 성공한 항목은 재호출하지 않음). 전 항목 성공 시 자동 이동하지 않고 `다음 단계` 버튼을 활성화하며, 실패가 남으면 `성공한 N장으로 다음 단계`(또는 텍스트 인식 없이 다음 단계)도 제공한다. 성공 결과는 기존 `applyOcr` 로 `ocrPages` 에 반영되어 Step 4(`MergeStep`)의 Searchable PDF 생성과 이어진다.
+  - **실시간 문서 가이드 카메라 · 정밀 테두리 인식 · EMA 스무딩 · 자동 촬영 (2026-12-30 추가, `FR-050` · ADR-016)**: `components/workflow/ScanCameraModal.tsx` 가 `getUserMedia` 프리뷰(`<video>`) 위에 투명 `<canvas>` 오버레이를 겹치고, 150ms 주기(감지 완료 후 다음 프레임)로 최대 변 320px 프레임을 검출한다. 카메라를 열면 **`utils/docAligner.ts`** 의 `loadDocAlignerSession(onProgress, signal)` 이 `DocAligner` lcnet100(`docaligner-lcnet100.onnx` · 4,767,987 B · SHA-256 고정 · Hugging Face CDN 커밋 고정 URL · Cache API · SHA-256 검증 · 진행률 · WebGPU→WASM 자동 폴백)을 지연 로딩해 `detectCornersWithDocAligner(imageData | canvas)` 로 정밀 검출하고, 준비 전 · 로드 실패 · 오프라인 · 추론 오류에는 기존 0KB `detectDocumentCorners()` 로 자동 폴백한다(`isDocAlignerSessionReady()` · `getActiveDocAlignerProvider()`). 전처리 `[1,3,256,256]` BGR 0..1 스트레치 · 후처리 `heatmap [1,4,128,128]` `[tl,tr,br,bl]` → Otsu 최대 연결요소 무게중심, 신뢰도 = peak 최솟값. 진행 UI 는 `ModelProgressBar` 의 `label` · `ariaLabel` prop 으로 `스캔 가이드 준비 중… (NN%)` · `정밀 테두리 인식 준비됨` · `기본 테두리 안내로 동작 중` 을 표시한다(화면에 기술 용어 0건). **`utils/cornerSmoother.ts`** 의 `CornerSmoother`(EMA alpha 0.4 · 히스테리시스 3프레임 · 큰 변화 0.12 이상 스냅 리셋)가 표시 모서리를 부드럽게 하고, 4모서리 신뢰도 ≥ 0.5 + 직전 프레임 대비 최대 모서리 이동량 ≤ 0.02 가 0.7초(`holdMs`) 연속 유지되면 `progress` 0→1 · `ready` 가 된다. **자동 촬영 토글**(기본 OFF · 메모리 상태 · `persist` 미사용)이 ON 이면 셔터 위 원형 게이지가 차오른 뒤 자동으로 1회 촬영해 페이지를 추가하고 모달을 유지한다. 촬영 직후 `markCaptured()` 로 1.5초 쿨다운 + 촬영 시점 대비 모서리 이동(또는 16×12 블록 프레임 변화 점수) ≥ 0.06 이어야 재장전(`armed`)되어 같은 화면을 중복 촬영하지 않는다. 일괄 스캔 보정(`useScanQueueStore`) · `ScanEnhanceModal` 의 초기 모서리 감지도 세션이 이미 준비된 경우에만 `detectCornersWithDocAligner` 를 재사용하며, `useUvdoc=false` 일 때 30MB UVDoc 을 받지 않는 원칙은 그대로다.
 
 ### 2-2. 백엔드 표준 폴더 구조 (`backend/src/main/java/com/example/starter/`)
 
@@ -972,6 +982,6 @@ GOOGLE_CLIENT_SECRET=****
 - [ ] 프론트 폼 검증(react-hook-form + zod), 다국어(i18n) 예제
 - [x] 호스팅 방식 결정 — Oracle Cloud Always Free ARM A1.Flex + Podman Compose + Caddy (ADR-011)
 - [ ] 선택형 온디바이스 스캔 보정(원근 보정 · 그림자 제거 · 스캔 필터) · 곡면 펴기(`UVDoc` 30MB, 선택) · 손가락 지우기(테두리 피부톤 마스크 0KB + 브러시 보정 → 인페인팅) 구현 — 외부 CDN 전용 로드 · `모델 준비 중… (NN% · XX / XX MB)` 진행률 + 취소 · SHA-256 무결성 검증 · Cache API/IndexedDB · Web Worker (설계: ADR-013 ~ ADR-015, FR-045 ~ FR-049)
-- [ ] (향후 확장) 실시간 문서 가이드 카메라(`getUserMedia` + `<canvas>` 오버레이 · 100~200ms 저해상도 검출 · 고해상도 프레임 캡처) — HTTPS · 카메라 권한 (설계: ADR-016, FR-050)
+- [x] 실시간 문서 가이드 카메라(`getUserMedia` + `<canvas>` 오버레이 · 150ms 저해상도 320px 검출 · 고해상도 프레임 캡처 · `DocAligner` lcnet100 CDN 지연 로딩 + 0KB 폴백 · EMA 스무딩 `CornerSmoother` · 자동 촬영 토글 0.7초 안정 게이지 + 1.5초 쿨다운 + 재장전) — HTTPS · 카메라 권한 (ADR-016, FR-050, 2026-12-29 ~ 2026-12-30)
 - [ ] Oracle Cloud 가입(홈 리전 선택) · VM 생성 · 예산 알림 설정 · 도메인/DNS 연결(`pdf.oxstone.com` 또는 대체 도메인)
 - [ ] PWA 적용 여부 결정
