@@ -180,3 +180,11 @@ node node_modules/vite/bin/vite.js
 - [워크플로우 요구사항 (`.docs/requirements/WORKFLOW-001.md`)](.docs/requirements/WORKFLOW-001.md) — 5단계 화면과 동작 명세
 - [요구사항 목록 (`.docs/requirements/README.md`)](.docs/requirements/README.md) — 기능(FR) · 비기능(NFR)
 - [데이터베이스 ERD](.docs/spec/database/erd.md) · [API 명세](.docs/spec/api/README.md) · [인증 명세](.docs/spec/auth/README.md)
+
+## 📄 라이선스
+
+Copyright (c) 2026 최우석 (Joseph-Rai). All rights reserved.
+
+- 저작권자의 사전 서면 허가 없이 이 저장소의 소스 코드 · 문서의 복제, 수정, 재배포, 배포 및 상업적 이용을 금합니다.
+- 포트폴리오 · 학습 목적의 열람과 GitHub 플랫폼 기능(Fork · Star)은 GitHub 약관을 따르며, 런타임에 외부 CDN에서 불러오는 오픈소스 라이브러리와 AI 모델은 각 원작자의 라이선스를 따릅니다.
+- 전체 내용은 [LICENSE](LICENSE) 파일을 참고하세요.
