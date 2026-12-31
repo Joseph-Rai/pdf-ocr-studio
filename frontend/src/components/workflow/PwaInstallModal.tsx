@@ -130,7 +130,7 @@ export default function PwaInstallModal({ onClose }: PwaInstallModalProps) {
           >
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" aria-hidden />
             <span className="break-keep">
-              스토어 없이 브라우저에서 바로가기처럼 추가돼요 · 용량 부담 거의 없음
+              스토어 없이 브라우저에서 바로가기처럼 추가돼요.
             </span>
           </p>
 
