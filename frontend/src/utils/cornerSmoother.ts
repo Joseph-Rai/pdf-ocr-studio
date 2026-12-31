@@ -5,7 +5,7 @@
  * - 검출이 1~2프레임 끊겨도 바로 사라지지 않고 유지(히스테리시스)하고, 크게 바뀌거나
  *   미검출이 길어지면 리셋한다.
  * - **안정도 판별**: 4모서리 모두 신뢰도 임계치 이상 + 직전 프레임 대비 최대 모서리 이동량
- *   ≤ `moveThreshold`(정규화 0.02 = 화면 2% 이내) 가 `holdMs`(3000ms) 연속 유지되면
+ *   ≤ `moveThreshold`(정규화 0.02 = 화면 2% 이내) 가 `holdMs`(2000ms) 연속 유지되면
  *   `ready` 가 true 가 된다.
  * - **자동 촬영 게이트**: `markCaptured()` 로 촬영을 기록하면 `cooldownMs`(1500ms) 동안 잠기고,
  *   쿨다운이 끝난 뒤에도 **촬영 시점과 비교해** 모서리 이동(또는 호출부가 넘긴 프레임 변화 점수)이
@@ -21,7 +21,7 @@ export const DEFAULT_SMOOTHER_ALPHA = 0.4;
 export const DEFAULT_SMOOTHER_MIN_CONFIDENCE = 0.5;
 export const DEFAULT_SMOOTHER_HYSTERESIS_FRAMES = 3;
 export const DEFAULT_SMOOTHER_MOVE_THRESHOLD = 0.02;
-export const DEFAULT_SMOOTHER_HOLD_MS = 3000;
+export const DEFAULT_SMOOTHER_HOLD_MS = 2000;
 export const DEFAULT_SMOOTHER_COOLDOWN_MS = 1500;
 export const DEFAULT_SMOOTHER_REARM_SHIFT = 0.06;
 export const DEFAULT_SMOOTHER_RESET_SHIFT = 0.12;
@@ -35,7 +35,7 @@ export interface CornerSmootherOptions {
   hysteresisFrames?: number;
   /** 안정 판정을 위한 직전 프레임 대비 최대 모서리 이동량 (정규화 · 기본 0.02) */
   moveThreshold?: number;
-  /** 자동 촬영까지 안정 상태를 유지해야 하는 시간(ms · 기본 3000) */
+  /** 자동 촬영까지 안정 상태를 유지해야 하는 시간(ms · 기본 2000) */
   holdMs?: number;
   /** 자동 촬영 직후 중복 촬영 방지 쿨다운(ms · 기본 1500) */
   cooldownMs?: number;
