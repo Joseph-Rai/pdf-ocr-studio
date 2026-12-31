@@ -6,11 +6,99 @@
 
 ---
 
+## 현재 한눈에 (2026-12-31 · `03caf44`)
+
+> 이 문서 전체의 기준은 `origin/main` **`03caf44`** 다. 아래는 지금 코드에 있는 구조를 한 장으로 줄인 요약이다.
+
+### 핵심 파일 트리
+
+```
+frontend/src/
+├── workers/onnxWorker.ts          전용 ES module Worker — DocAligner · UVDoc · LaMa 세션 초기화 · 추론 · 전처리/후처리(단일 큐)
+├── store/
+│   ├── usePdfWorkflowStore.ts     워크플로 전역 상태(Zustand · 메모리 전용) · WorkflowFile(originalFile / baseFile / file)
+│   └── useScanQueueStore.ts       일괄 스캔 보정 큐(순차) · DEFAULT_SCAN_QUEUE_OPTIONS
+├── components/
+│   ├── ui/                        AppHeader · Button · IconButton · Logo · MobileActionBar · SegmentedControl · StepIndicator
+│   └── workflow/
+│       ├── ModeStep · UploadStep · OcrStep · MergeStep · CompleteStep     5단계 화면
+│       ├── ScanCameraModal · ScanEnhanceModal · FloatingSelectionBar · StickyActionBar · PdfPreview · 스피너 · ModelProgressBar
+│       ├── upload/                ImageGrid · ImageTile · ImageZoomModal · SortControls · ThumbnailHoverPreview · useFileSort · useGridMultiDrag
+│       ├── scan/                  FingerProgressBanner · ScanControlPanel · ScanPreviewCanvas
+│       └── ocr/                   OcrSettingsBar · OcrTaskGrid · OcrRetryPicker
+├── utils/
+│   ├── PDF · 텍스트 인식          pdfEngine · pdfToImages · pdfjs · ocr · taskQueue · ocrError
+│   ├── 스캔 보정                  docScan · cameraScan · docAligner · cornerSmoother · fingerMask · lamaInpaint · uvdoc · inpaintProjection · ortMutex
+│   ├── 온디바이스 AI 실행         onnxModels · onnxMath · onnxWorkerClient · onnxWorkerProtocol · modelLoader · modelProgressCopy
+│   └── 공통                       alerts(SweetAlert2) · zip · download · format · imageFiles · cn
+├── routes/                        AppRoutes(/, /upload, /ocr, /merge, /complete) · WorkflowLayout
+├── hooks/ · i18n/ · assets/ · api/ · layouts/ · pages/
+backend/src/main/java/com/example/starter/
+├── config/                        WebConfig · WebDevConfig · SpaRoutingInterceptor · MultiDataSourceConfig · JpaAuditConfig · SwaggerConfig
+├── domain/auth/ · domain/sample/  스타터 골격(데모 세션 · 예제)
+└── common/                        BaseEntity(감사 컬럼 6종 · Soft Delete) · ApiResponse · 예외 처리
+```
+
+### 데이터 흐름
+
+```
+[파일 첨부 / 카메라 촬영]
+   │  파일 첨부 = 원본 그대로 · 카메라 촬영 = 촬영 순간 사각 크롭한 A4 컬러 스캔본(croppedSource)
+   ▼
+originalFile ──▶ ① 곡면 펴기(UVDoc · ON일 때만, 정규화 전) ──▶ ② 기울기 보정 4점 크롭 / A4 2400px 정규화(DocAligner → 실패 시 0KB)
+   ──▶ ③ 손가락 지우기(0KB 테두리 피부톤 마스크 → LaMa 패치 인페인팅 · 지운 영역은 H⁻¹ 역투영으로 작업용 원본에 덮어씀)
+   ──▶ ④ 그림자 제거 ──▶ ⑤ 스캔 필터(원본 · 컬러 · 그레이 · 흑백) ──▶ A4 full-bleed(긴 변 2400px)
+   ▼
+baseFile(1층 컬러본 + lastScanOptions) ──▶ file(최종본 · 타일 / 미리보기 / 내보내기)
+   ▼
+(Image → PDF) OcrStep: Google Cloud Vision DOCUMENT_TEXT_DETECTION (BYOK · 브라우저 직접 호출 · 최대 5 병렬 · 30초 타임아웃)
+   ▼
+MergeStep: pdf-lib(+fontkit · NotoSansKR 서브셋) → CompleteStep 다운로드 / ZIP
+(Image → PDF 는 5단계, PDF → Image 는 텍스트 인식 없이 4단계 — /ocr 를 건너뛰고 /merge)
+```
+
+### 기본값 표 (`DEFAULT_SCAN_QUEUE_OPTIONS` · `DEFAULT_BATCH_ENHANCE_CHOICE` 공통 · 2026-12-31)
+
+| 항목 | 기본값 | 비고 |
+| --- | --- | --- |
+| 기울기 보정(테두리 자르기) | **ON** | 4모서리 크롭 + A4 정규화. `croppedSource` + `useUvdoc=false`면 재크롭 없이 A4만 |
+| 곡면 펴기 | **OFF** | 켤 때만 UVDoc 31.7MB CDN 다운로드 |
+| 손가락 자동 제거 | **ON** | 마스크 0px인 장은 LaMa 요청 · 추론 0건 |
+| 그림자 제거 | **ON** | |
+| 스캔 필터 | **컬러 (추천)** | 원본 · 컬러 · 그레이 · 흑백 |
+| 카메라 자동 촬영 | OFF | 2초 안정(`holdMs` 2000) + 1.5초 쿨다운 + 재장전 게이트 |
+| 카메라 프리뷰 | 1280×720 (ideal) | 촬영은 `ImageCapture.takePhoto()` 우선(기기 최대 해상도) · 미지원 · 실패 시 `<video>` 폴백 |
+| 저조도 재시도 | `allowLowLightRetry: true` | 프리뷰 · 정지 촬영 · 보정 모달 모두 기본 true |
+| 텍스트 인식 동시성 · 타임아웃 | 5 병렬 · 30초 | `OCR_MAX_CONCURRENCY` · `OCR_REQUEST_TIMEOUT_MS` |
+| 저장 | 메모리 전용 | `persist` 미사용 · API 키는 브라우저 세션 메모리 · 파일은 서버 미전송 |
+
+현재 구현된 화면은 `/`(작업 선택) · `/upload`(파일 첨부) · `/ocr`(텍스트 인식) · `/merge`(변환 설정) · `/complete`(완료) 다섯 라우트이며, **Image → PDF**(5단계)와 **PDF → Image**(4단계) 두 워크플로를 제공한다. PDF 분할 · 회전 등 나머지 변환은 로드맵(9-1)이다.
+
+### Worker 메시지 흐름 (`workers/onnxWorker.ts` ↔ `utils/onnxWorkerClient.ts`)
+
+```
+메인 스레드 onnxWorkerClient                                  전용 Worker onnxWorker
+  request  { type: 'load' | 'run-lama' | 'run-uvdoc' | 'run-docaligner', id, ... } ──▶ 단일 promise 큐에 넣고 직렬 실행
+    · load          : { model: 'docaligner' | 'uvdoc' | 'lama' }                ├─ Cache API(pdf-ocr-models-v1) 확인
+    · run-lama      : rgba · mask (Transferable)                                 ├─ 없으면 CDN 다운로드 + SHA-256 검증
+    · run-uvdoc     : rgba (Transferable)                                        ├─ InferenceSession.create (RAM 세션 보관)
+    · run-docaligner: rgba (Transferable) · allowLowLightRetry                   └─ 추론 → 결과
+  ◀──  progress { type: 'progress', id, progress: { phase, percent, loadedBytes, totalBytes, ... } }
+  ◀──  result   { type: 'result', id, ok: true, value } | { type: 'result', id, ok: false, error: { name, message } }
+  cancel   { type: 'cancel', id } ──▶ 큐를 거치지 않고 진행 중 다운로드 즉시 중단(AbortError)
+  phase: checking → downloading(첫 다운로드) → verifying → caching → initializing(RAM 세션 컴파일) → running → ready
+  대용량 버퍼(RGBA · 마스크)는 Transferable(ArrayBuffer)로 소유권만 이동
+  응답 타임아웃: 로드 15분 · LaMa 20분 · UVDoc 5분 · DocAligner 2분 → Worker 종료
+  Worker 미지원 · 생성 실패 · 타임아웃 → OnnxWorkerFallbackError → 기존 메인 스레드 경로(같은 onnxMath.ts)로 조용히 폴백
+```
+
+---
+
 ## 0. 제품 개요와 범위
 
 - **목표**: 유료 PDF 변환·OCR 도구의 대체 — **무료 PDF 변환 · 이미지 내보내기 + BYOK AI OCR 웹앱**
 - **1차 MVP 범위**: 3단계 로드맵(9-1) — ① PDF ↔ 이미지 · 병합 · 분할 · 회전 · 페이지 삭제 → ② Google Cloud Vision BYOK OCR + 텍스트 위치 오버레이 → ③ **Searchable PDF** 생성 · Drive 동기화. **Word ↔ PDF 변환은 후순위 보류**(ADR-008)
-- **범위 밖**: **카메라 촬영 앱(촬영 UI)** — 제외. **Word → PDF / PDF → Word 문서 변환** — 1차 MVP 제외(ADR-008). 다만 이미 첨부한 문서 사진의 **선택형 온디바이스 스캔 보정(기울기 펴기 · 그림자 제거 · 곡면 펴기)과 손가락 지우기**는 선택형 후처리 기능으로 포함한다(ADR-013 ~ ADR-015, FR-045 ~ FR-049). 실시간 문서 가이드 카메라(FR-050)는 `/upload`의 `카메라 스캔`으로 구현돼 있다(ADR-016 — 2026-12-29 실시간 가이드 카메라, 2026-12-30 경량 AI 테두리 감지 · EMA 스무딩 · 자동 촬영)
+- **범위 밖**: **Word → PDF / PDF → Word 문서 변환** — 1차 MVP 제외(ADR-008). **카메라 스캔(실시간 문서 가이드 카메라, FR-050)** 과 **선택형 온디바이스 스캔 보정(기울기 펴기 · 그림자 제거 · 곡면 펴기)과 손가락 지우기**는 1차 MVP에 포함해 이미 구현돼 있다(ADR-013 ~ ADR-016, FR-045 ~ FR-050) — `/upload`의 `카메라 스캔`(2026-12-29 실시간 가이드 카메라 → 2026-12-30 경량 AI 테두리 감지 · EMA 스무딩 · 자동 촬영 → 2026-12-31 720p 프리뷰 · `takePhoto()` 고화질 촬영 · 2초 자동 촬영)
 - **DAU 집계**: **Google Analytics 4 (GA4)** 이벤트 기반. 서버는 별도 집계 테이블을 두지 않는다.
 - **호스팅 구조**: **Oracle Cloud Always Free (Ampere A1.Flex ARM64) 단일 VM + Podman Compose + Caddy** — ADR-011. CI/CD는 GitHub Actions → GHCR → SSH 자동 배포(ADR-012), 운영 요청 흐름은 3-3 참고
 - **PWA 적용 여부**: 기능 구현 이후 결정 (ADR-007)
@@ -19,7 +107,7 @@
 
 | 구분 | 로그인 | 사용할 수 있는 것 |
 | --- | --- | --- |
-| 기본 사용자 | **불필요 (무로그인 즉시 사용)** | PDF 병합 · 분할 · 회전, PDF → 이미지, 이미지 → PDF, 이미지 내보내기, BYOK AI OCR |
+| 기본 사용자 | **불필요 (무로그인 즉시 사용)** | 이미지 → PDF(병합), PDF → 이미지, 카메라 스캔 · 스캔 보정, BYOK 텍스트 인식(Searchable PDF) — PDF 분할 · 회전은 로드맵 |
 | 로그인 사용자 (선택) | Google OAuth 1회 | 위 기능 전부 + Google Drive 기기 간 동기화(`drive.file`), Drive 동기화 시 작업 이력(`PROCESSING_LOGS` — Drive 연동 활성 시에만 기록), 변환 · OCR 프리셋(`USER_PRESETS`) |
 
 - 기본 사용은 가볍게, 로그인은 기기 간 동기화·개인 설정을 위한 선택 기능으로 동작하는 구조다.
@@ -43,10 +131,10 @@
 | ADR-010 | 프론트 PDF 처리는 **`pdfjs-dist`(읽기 · 렌더링) + `pdf-lib`(생성 · 편집)** 2종으로 고정. 한글 텍스트 임베딩은 **`@pdf-lib/fontkit` + `NotoSansKR` 서브셋/지연 로딩(`lazy import`)** | 읽기(PDF.js)와 쓰기(pdf-lib)의 역할이 겹치지 않고 둘 다 브라우저 100% 로컬 처리라 무로그인 즉시 사용(ADR-001) · 서버 무저장(ADR-006)에 맞다 | 한글 폰트를 번들에 그대로 넣으면 수 MB이므로 서브셋 폰트 또는 lazy import로 초기 번들 크기를 늘리지 않는다 |
 | ADR-011 | 호스팅은 **Oracle Cloud Always Free — Ampere A1.Flex(ARM64, 최대 4 OCPU / 24GB RAM) 1대 VM**에 **Podman Compose**로 앱(단일 `bootJar`) + DB(MariaDB/MySQL) + 리버스 프록시 **Caddy**(Let's Encrypt HTTPS 자동 발급 · 갱신) 통합 운영 | 상시 무료 VM 중 Spring Boot + DB를 함께 올릴 사양이 사실상 유일하다. PDF · 이미지 변환이 브라우저 로컬 처리라 서버는 메타데이터 · 정적 자산만 서빙해 서울 리전을 고집할 이유가 없다 | 홈 리전은 평생 변경 불가 → ARM 재고가 잘 잡히는 도쿄 · 오사카 또는 미국 서부(산호세 · 피닉스) 우선. 유휴 회수 방지로 PAYG 전환 시 **예산 알림 필수**(무료 한도 내 $0). 도메인 · DNS는 추후 연결 |
 | ADR-012 | CI/CD는 **GitHub Actions `ubuntu-24.04-arm` 네이티브 ARM64 러너 → GHCR(`ghcr.io/joseph-rai/pdf-ocr-studio`, `linux/arm64`) → SSH(`appleboy/ssh-action`) → `podman compose up -d`** | Public 저장소는 Actions · ARM 러너 · GHCR이 무료다. VM에서 직접 빌드하지 않고 네이티브 ARM 러너에서 이미지를 구워 내려받으므로 QEMU 에뮬레이션 없이 빠르고 VM 부하가 없다 | `main` push · `workflow_dispatch` 트리거. Secrets(`ORACLE_HOST` · `ORACLE_USER` · `ORACLE_SSH_KEY` · `ORACLE_PORT`) 등록 필요. 워크플로 · Dockerfile · compose 파일은 아직 미생성(구현 시 추가) |
-| ADR-013 | **선택형 온디바이스 스캔 보정** — 문서 4모서리 자동 감지 → 원근 보정(기울기 펴기) → 배경 나눗셈 기반 **그림자 제거** → 컬러/그레이/흑백 필터. `@aiif/docscan`(Apache-2.0, DocAligner `lcnet100` 2.4MB + OpenCV.js ~9MB) + 경량 OpenCV.js(`chaxus/leaf` 참고, 압축 ~0.53MB · LAB L채널 조명 보정) | 사용자가 옵션을 **명시적으로 활성화할 때만** 모델 · WASM을 내려받아 **기본 번들 영향 0KB**. **모든 ONNX 모델 · WASM은 앱 정적 번들 · 서버에 포함하지 않고 외부 CDN(jsDelivr 버전 고정 URL · Hugging Face CDN 등)에서 직접 다운로드**하고 SHA-256 무결성 검증(또는 핀 고정 버전 URL) · 실패 시 안내/재시도. 다운로드 중 `모델 준비 중… (NN% · XX / XX MB)` 진행률 바 + 취소 UI(`ReadableStream` 스트리밍 카운트), Cache API / IndexedDB 영구 캐시 완료 후 즉시 실행. Web Worker + `onnxruntime-web`(WebGPU 우선 · WASM 폴백), 100% 브라우저 온디바이스(서버 업로드 없음) | 4점 평면 호모그래피 기준이라 곡면 펴기는 별도 모델로 보완한다(ADR-015, FR-049). **보정 옵션은 한 벌로 통일(2026-12-30)** — `기울기 보정 (테두리 자르기)` · `곡면 펴기` · `손가락 자동 제거` · `그림자 제거` 4종 + 스캔 필터 4종(원본 · 컬러 · 그레이 · 흑백)을 `⚙ 스캔 설정` · `보정하기` · 개별 보정 모달이 **같은 기본값**(기울기 ON · 곡면 OFF · 손가락 ON · 그림자 ON · 컬러(추천) — 2026-12-31 손가락 자동 제거 기본 ON)과 **같은 함수**(`normalizeToA4` · `warpPerspective` · `detectDocumentCornersSmart` · `detectEdgeSkinMask` · `inpaintMask` · `applyScanFilter`)로 적용해, 같은 입력 · 같은 옵션이면 세 곳의 결과가 픽셀 단위로 같다(실측 일괄 ↔ 개별 `maxAbsDiff = 0`). 기울기 보정 OFF는 크롭 없이 `normalizeToA4` 만 한다. **2층 캐시 · 2400px A4(2026-12-30)** — `WorkflowFile` 은 `originalFile`(최초 원본) · `baseFile`(기울기 · 곡면 · 손가락 지우기까지 끝난 필터 · 그림자 전 컬러본) · `file`(최종본) + `lastScanOptions` 스냅샷을 둔다. 보정 모달을 다시 열면 `baseFile` + 스냅샷으로 즉시 열어 초기 화면이 타일의 `file` 과 일치하고(재추론 0회), 필터 · 그림자 제거만 바꾸면 `baseFile` 에 필터만 다시 입힌다. 기울기 · 곡면을 직접 바꿀 때만 `originalFile` 에서 다시 계산하고, `원본 되돌리기`(개별 · 일괄)는 `baseFile` · 스냅샷을 초기화한다. 기하 보정 결과 A4 정규화 캔버스는 긴 변 **2400px**(약 200 DPI · 세로 1697×2400 · 가로 2400×1697)다. **여백 없이 꽉 채우기(full-bleed fill, 2026-12-30 실기기 피드백)** — 예전에는 보정 결과를 종횡비 유지(contain)로 흰 배경 `#FFFFFF` A4 캔버스 중앙에 배치해 위아래/양옆 흰 띠가 생기고 종이가 눌려 보였다. 지금은 `warpPerspective` 가 문서 네 모서리를 A4 캔버스 네 꼭짓점 `(0,0)~(W-1,H-1)`에 직접 호모그래피 매핑(중간 캔버스 0 · 1회 리샘플)하고 `normalizeToA4` 도 `drawImage(source, 0, 0, W, H)` 로 캔버스 전체를 채운다 — 출력 크기는 세로 `1697×2400` · 가로 `2400×1697` 그대로이고 가장자리 5px 띠 `#FFFFFF` 0%다. 실측: 곡면 책 실사진 4점 보정에서 수정 전 상·하 흰 띠 9.63% → 수정 후 상·하·좌·우 0% · 3:4(2.33%) · 9:16(10.61%) · 4:3(3.38%) 합성 문서 모두 0% · 카메라 촬영 크롭(`cropCameraCaptureToA4`)도 0% |
+| ADR-013 | **선택형 온디바이스 스캔 보정** — 문서 4모서리 자동 감지 → 원근 보정(기울기 펴기) → 배경 나눗셈 기반 **그림자 제거** → 컬러/그레이/흑백 필터. `@aiif/docscan`(Apache-2.0 · DocAligner `lcnet100` + OpenCV.js 번들) + 경량 OpenCV.js(`chaxus/leaf` 참고) — 설계 검토 때의 후보 조합. **구현은 자체 코드로 정착(2026-12-31)**: `utils/docAligner.ts` 가 `kittypdf/DocAligner-ONNX` `lcnet100`(**4,767,987 B · 4.8MB**)를 직접 로드하고, 그림자 제거 · 필터는 OpenCV.js 없이 `utils/docScan.ts` Canvas 연산, 손가락 마스크는 0KB 테두리 피부톤 휴리스틱이다(`@aiif/docscan` · OpenCV.js 패키지는 미사용) | 사용자가 옵션을 **명시적으로 활성화할 때만** 모델 · WASM을 내려받아 **기본 번들 영향 0KB**. **모든 ONNX 모델 · WASM은 앱 정적 번들 · 서버에 포함하지 않고 외부 CDN(커밋 고정 Hugging Face URL · jsDelivr 버전 고정 WASM)에서 직접 다운로드**하고 SHA-256 무결성 검증 · 실패 시 0KB 폴백. 다운로드 중 `모델 준비 중… (NN% · XX / XX MB)` 진행률 바 + 취소 UI(`ReadableStream` 스트리밍 카운트), Cache API / IndexedDB 영구 캐시 완료 후 즉시 실행. Web Worker + `onnxruntime-web`(WebGPU 우선 · WASM 폴백), 100% 브라우저 온디바이스(서버 업로드 없음) | 4점 평면 호모그래피 기준이라 곡면 펴기는 별도 모델로 보완한다(ADR-015, FR-049). **보정 옵션은 한 벌로 통일(2026-12-30)** — `기울기 보정 (테두리 자르기)` · `곡면 펴기` · `손가락 자동 제거` · `그림자 제거` 4종 + 스캔 필터 4종(원본 · 컬러 · 그레이 · 흑백)을 `⚙ 스캔 설정` · `보정하기` · 개별 보정 모달이 **같은 기본값**(기울기 ON · 곡면 OFF · 손가락 ON · 그림자 ON · 컬러(추천) — 2026-12-31 손가락 자동 제거 기본 ON)과 **같은 함수**(`normalizeToA4` · `warpPerspective` · `detectDocumentCornersSmart` · `detectEdgeSkinMask` · `inpaintMask` · `applyScanFilter`)로 적용해, 같은 입력 · 같은 옵션이면 세 곳의 결과가 픽셀 단위로 같다(실측 일괄 ↔ 개별 `maxAbsDiff = 0`). 기울기 보정 OFF는 크롭 없이 `normalizeToA4` 만 한다. **2층 캐시 · 2400px A4(2026-12-30)** — `WorkflowFile` 은 `originalFile`(최초 원본) · `baseFile`(기울기 · 곡면 · 손가락 지우기까지 끝난 필터 · 그림자 전 컬러본) · `file`(최종본) + `lastScanOptions` 스냅샷을 둔다. 보정 모달을 다시 열면 `baseFile` + 스냅샷으로 즉시 열어 초기 화면이 타일의 `file` 과 일치하고(재추론 0회), 필터 · 그림자 제거만 바꾸면 `baseFile` 에 필터만 다시 입힌다. 기울기 · 곡면을 직접 바꿀 때만 `originalFile` 에서 다시 계산하고, `원본 되돌리기`(개별 · 일괄)는 `baseFile` · 스냅샷을 초기화한다. 기하 보정 결과 A4 정규화 캔버스는 긴 변 **2400px**(약 200 DPI · 세로 1697×2400 · 가로 2400×1697)다. **여백 없이 꽉 채우기(full-bleed fill, 2026-12-30 실기기 피드백)** — 예전에는 보정 결과를 종횡비 유지(contain)로 흰 배경 `#FFFFFF` A4 캔버스 중앙에 배치해 위아래/양옆 흰 띠가 생기고 종이가 눌려 보였다. 지금은 `warpPerspective` 가 문서 네 모서리를 A4 캔버스 네 꼭짓점 `(0,0)~(W-1,H-1)`에 직접 호모그래피 매핑(중간 캔버스 0 · 1회 리샘플)하고 `normalizeToA4` 도 `drawImage(source, 0, 0, W, H)` 로 캔버스 전체를 채운다 — 출력 크기는 세로 `1697×2400` · 가로 `2400×1697` 그대로이고 가장자리 5px 띠 `#FFFFFF` 0%다. 실측: 곡면 책 실사진 4점 보정에서 수정 전 상·하 흰 띠 9.63% → 수정 후 상·하·좌·우 0% · 3:4(2.33%) · 9:16(10.61%) · 4:3(3.38%) 합성 문서 모두 0% · 카메라 촬영 크롭(`cropCameraCaptureToA4`)도 0% |
 | ADR-014 | **손가락 지우기 — 2단계 파이프라인**: ① 자동 초안 마스크 — 1차 **테두리 피부톤 휴리스틱(0KB)**(바깥 10~15% 밴드 · 외곽 변에 닿은 연결 영역 · YCbCr+HSV + 종이 배경색 대비) + 보조/대체 **MediaPipe Hand Landmarker**(수 MB, CDN 지연 로딩) + 사용자 브러시 보정(추가/빼기) → ② 인페인팅(경량 `OpenCV.js inpaint()` / 고화질 지연 로딩 **LaMa ONNX** 수십 MB+) | 인페인팅 모델 혼자서는 손가락이 어디 있는지 모르므로 마스크 생성 단계가 반드시 선행되어야 하고, 가장자리 피부톤 휴리스틱은 모델 0KB로 대부분의 사진을 처리한다. 엄지 끝 · 손끝 그림자 · 모션 블러는 자동 감지가 놓칠 수 있어 브러시 보정이 필요하다 | 항상 초안 마스크 미리보기 → 브러시 보정 → 인페인팅 순서. 노란 조명 · 인물 사진 표지 오탐 가능. 모델은 외부 CDN 전용 + `모델 준비 중… (NN% · XX / XX MB)` + 취소(ADR-013 동일 원칙). 생성형 이미지 편집 API는 비용(1K 장당 $0.0336 · 1,000장 $33.6, Paid 전용)과 문서 숫자 · 한글 왜곡(환각) 위험으로 메인 엔진에서 제외(참고 ADR로만 기록). 구 `gemini-2.5-flash-image`는 2027-03-15 종료 예정이라 배제. 삼성 갤럭시 AI 객체 지우기/생성형 편집은 외부 공개 API가 없어 연동 불가. **인페인팅 품질 개선(2026-12-30 · 살색 번짐 제거)** — ① 마스크를 이미지 크기 비례 안전 여백(6~10px)으로 한 번 더 팽창해 손가락 경계의 반투명 살색 후광(anti-aliasing · 그림자 혼합)을 완전히 삼키고, ② 마스크 밖 3~28px 근접 링에서 **피부톤 · 따뜻한 색 · 극단적으로 어두운 그림자 픽셀을 샘플링에서 완전히 제외**한 뒤 24px 블록별 **35~85% 휘도 절사 평균**으로 국소 종이색을 추정(샘플 없는 블록은 이웃 블록 확산 보간 · 블록 격자 스무딩 2회 · 양선형 보간)하고, ③ 경계 2~4px 페더링으로 블렌딩한다 — 살색을 마스크 안쪽으로 문지르지 않는다. 실측(곡면 책 + 엄지 합성 사진, 같은 마스크로 이전/현재 알고리즘 비교): **마스크 내부 잔여 살색 67.24% → 0%**, 휘도 표준편차 42.0 → 14.7(얼룩 제거), 평균 휘도 194.3 → 243.1, 마스크 밖 10px 링 살색 4.62% → 0%. **고화질 복원 `LaMa` 패치 크롭 인페인팅(2026-12-30 · `utils/lamaInpaint.ts`)** — `othytenk/lama-int4-int8` `lama_int4_int8_r4.onnx`(Apache-2.0 · 36,931,151 B · SHA-256 `4e3b78a2…9b4aaa1` · 커밋 `b52ebb642126086fe3da1524a3b1d7629ae4c6a9` 고정 URL, `Carve/LaMa-ONNX` fp32 208MB 의 int4/int8 weight-only 양자화)를 CDN 지연 로딩 + Cache API + SHA-256 + `extra: { session: { disable_quant_qdq: '1' } }` 로 실행한다. ⓪ 원본 해상도 기준 **손가락 안전 여백 팽창**(`fingerSafetyRadius` — 긴 변의 2.2% ≈ 2400px에서 **53px** · `dilateMaskBinary`) — 모델 입력 마스크와 최종 합성 마스크 모두 이 팽창 마스크를 쓴다 → ① `mask > 0` bbox → ② 컨텍스트 여백(박스 크기 1.0배 · 최소 96px · 정사각, 문서 경계 클램핑) 패치 크롭 → `512×512`(마스크 0/1 이진화 + 1칸 경계 여유) → ③ `runOrtExclusive` 추론(image `[1,3,512,512]` RGB 0..1 · mask `[1,1,512,512]` 1=지움 · output `[1,3,512,512]` RGB 0..255) → ④ 마스크 영역만 합성(바깥쪽 3px 페더링, 페더링 밖 픽셀 `maxAbsDiff = 0`). 로드 실패 · 오프라인 · 추론 오류 시 0KB `inpaintMask()` 자동 폴백. 실측(Chromium WASM 단일 스레드): 로드 약 9.5~10.2초 · 추론 약 16.9~17.9초/장 · 마스크 내부 잔여 살색 85.58% → 0% · 마스크 밖 3px 페더링 제외 `maxAbsDiff = 0` · 표선 연속성 0KB 0.13 → LaMa 1.00. **자동 감지 버그 수정(2026-12-30)** — A4 흰 여백을 '그림자'로 오인해 '외곽 변에 닿음'을 판정하지 못하고 0px 로 조용히 건너뛰던 문제(손가락이 페이지 변에서 8~17px 안쪽에서 끝남)를 **문서 영역(A4 흰 여백 제외) 기준** + **연결 영역 전체(밴드 안쪽까지)** + 문서 변 접촉 허용 오차(긴 변 1%)로 고쳐 카메라 촬영(스캔 설정 손가락 자동 제거) · 일괄 보정에서 실제로 감지 · 복원된다 |
 | ADR-015 | **`UVDoc` 온디바이스 곡면 펴기**(선택) — `kittypdf/UVDoc-ONNX` `uvdoc-grid-v1.onnx`(Apache-2.0, **31,682,817 B** · SHA-256 `a3b1cbf9…56979ae6` 고정, `PaddlePaddle/UVDoc_onnx` 그리드 출력 파생)를 `onnxruntime-web` WASM으로 100% 온디바이스 실행. 4점 평면 호모그래피와 달리 **페이지 3D 곡면을 예측해 휘어진 글줄 자체를 편다**. 파이프라인은 **`원본 → UVDoc(원본 그대로 · 정규화 전) → 펴진 결과에서 DocAligner(준비 시 AI · AI 가 문서를 찾지 못하면 0KB 폴백) 4모서리 검출 → 4점 크롭(기울기 보정 ON일 때 · 배경 제거 + A4 정규화) → 손가락 지우기 → 그림자 제거 · 스캔 필터`** (2026-12-30 개편 — UVDoc ON이어도 기울기 보정 토글 · 모서리 다시 맞추기는 활성, 핸들은 곡면을 편 캔버스 위에서 조정) | 4모서리 보정만으로는 해결되지 않는 책 곡면을 별도 유료 API 없이 브라우저에서 처리한다. CDN 전용 + SHA-256 + `모델 준비 중… (NN% · XX / XX MB)` + 취소(ADR-013 동일 원칙). 실측상 `4점 → UVDoc`은 과교정(−6.7px)·좌우 5% 잘림으로 금지, 반대로 `UVDoc 단독`은 글줄은 펴지지만 배경(책상 · 손가락)이 남아 UVDoc 뒤에 4점 크롭을 이어 붙인다(`dewarpWithUvdoc(..., { normalizeA4: false })`) | 실측(2026-12-30, Chromium WASM): 추론 약 0.94~1.0초/장 · 전체 약 1.0~1.1초. 14줄 글줄 최대 y편차 13.98 → 10.36px, 처짐(sagitta) 12.3 → −1.9px. **양면 펼친 책보다 한 페이지씩 촬영했을 때 결과 우수**, 심한 접힘은 부분 보정 수준. 표 · 서식 · 줄노트는 AI 없이 선 편차 기반 **`chaxus/leaf`**(~0.53MB gzipped OpenCV.js)가 30MB 다운로드 없이 더 정확할 수 있다 |
-| ADR-016 | **실시간 문서 가이드 카메라 — 구현됨**(2026-12-29 카메라 · 2026-12-30 경량 AI 테두리 감지 · EMA 스무딩 · 자동 촬영) — `navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })` + `<video>` 위 투명 `<canvas>` 오버레이. 150ms마다 저해상도(320px) 프레임을 검출해 **반투명 에메랄드 다각형 + 4코너 포인트**를 그리고, 셔터 촬영 시 **원본 고해상도 프레임**을 캡처해 원근 보정 + 그림자 제거 | 촬영 시점에 스캔 영역을 보여 주는 가이드는 `getUserMedia()` 실시간 프리뷰가 필수다. 검출은 경량 AI **`DocAligner` lcnet100**(`kittypdf/DocAligner-ONNX` · Apache-2.0 · 4,767,987 B · SHA-256 `f4117b78…e79594e` · 커밋 고정 URL + Cache API + SHA-256 검증 · WebGPU→WASM 자동 폴백) + 0KB 폴백, **EMA 스무딩(`CornerSmoother`)** · **자동 촬영 토글**(2초 안정 유지 + 1.5초 쿨다운 + 재장전 게이트) | **HTTPS 필수**(`localhost` 제외) · 카메라 권한 허용 팝업. 2026-12-29 실시간 가이드 카메라 · 2026-12-30 DocAligner lcnet100(4.8MB · CDN · Cache API · SHA-256) · EMA 스무딩 · 자동 촬영(2초 안정 · 1.5초 쿨다운 · 재장전)으로 구현. **촬영 순간 사각 스캔 = 기본본(2026-12-30)** — 테두리가 잡힌 촬영(`cornersDetected && corners`)은 그 모서리로 `warpPerspective`(Canvas 연산만 · ORT 추론 0회 · 실측 약 0.7~1.1초)한 **A4 컬러 스캔본**을 만들어 타일의 `originalFile` 로 두고 `WorkflowFile.croppedSource = true` 로 표시한다. 따라서 타일은 추가되는 순간부터 사각 스캔이고, `원본 되돌리기` · `원본` 필터(개별 · 일괄)로도 책상이 함께 찍힌 전체 프레임이 아니라 **사각 컬러 스캔본으로 복원**된다. 이미 사각 스캔된 기본본은 일괄 큐 · 개별 모달이 **다시 자동 감지 · 재크롭하지 않고** 테두리 그대로 A4 만 맞춘다. 단 **곡면 펴기(`useUvdoc`) + 기울기 보정을 함께 켜면** UVDoc 이 이미지를 다시 휘어 놓으므로 펴진 결과(`dewarpedCanvas`)에서 DocAligner 4모서리 검출 → `warpPerspective` 재크롭을 다시 한다(일괄 큐 · 개별 모달 같은 순서 · 픽셀 일치 · 실측 `maxAbsDiff = 0`, 2026-12-31). 곡면 펴기 OFF(기울기 보정만)면 종전대로 전체 프레임 = 무크롭. 테두리를 못 잡은 촬영만 전체 프레임을 그대로 쓴다. 무거운 `UVDoc` · 배경 나눗셈 · `DocAligner` 재추론은 카메라가 열려 있는 동안 돌리지 않아 프리뷰 멈춤은 0 이다. **프리뷰 720p 경량화 + 고화질 촬영(2026-12-31)** — `getUserMedia` 프리뷰는 `width: { ideal: 1280 }, height: { ideal: 720 }`(720p 경량 스트림 · 4K 3840×2160 대비 픽셀 1/9 로 CPU · 렉 대폭 감소 · 기기 지원에 따라 자동 협상), 셔터 시 `ImageCapture.takePhoto()` 로 센서의 실제 고화질 정지 사진(기기 최대 해상도)을 우선 캡처해 결과물 화질 손해는 없고, 미지원(iOS Safari 등) · 실패 시 `<video>` 프레임 캡처로 조용히 자동 폴백한다(감지 루프는 기존 150ms · 320px 저해상도 유지 · 저조도 폴백 재시도도 실시간 · 정지 공통 기본 기준 그대로). **촬영본 비율 · EXIF 정합(2026-12-30 수정)** — `takePhoto()` 촬영본이 프리뷰와 비율(9:16 ↔ 3:4) · 방향이 다르면 프리뷰 정규화 모서리를 그대로 쓰지 않고 `cameraScan.ts` `resolveCaptureCorners` 가 EXIF 방향을 반영해 디코딩한 실제 촬영본에서 `detectDocumentCornersSmart` 로 모서리를 다시 검출하고, 실패 시 `mapPreviewCornersToCapture` 비율 역변환으로 폴백한다(`CapturedScan.previewAspect` · `UploadStep` 촬영 순서 직렬 처리). 개별 보정 모달 `모서리 다시 맞추기` 안에는 `자동 인식`(`detectDocumentCornersSmart`) 버튼 · 모서리 핸들 드래그 중 확대 돋보기(`corner-loupe` · 2.8× · 십자선 + 중심 점 · 상단 Flip · 클램프)를 둔다 |
+| ADR-016 | **실시간 문서 가이드 카메라 — 구현됨**(2026-12-29 카메라 · 2026-12-30 경량 AI 테두리 감지 · EMA 스무딩 · 자동 촬영) — `navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } })` + `<video>` 위 투명 `<canvas>` 오버레이. 150ms마다 저해상도(320px) 프레임을 검출해 **반투명 에메랄드 다각형 + 4코너 포인트**를 그리고, 셔터 촬영은 `ImageCapture.takePhoto()` 고화질 정지 사진 우선(미지원 · 실패 시 `<video>` 프레임 폴백)으로 캡처해 원근 보정 + 그림자 제거 | 촬영 시점에 스캔 영역을 보여 주는 가이드는 `getUserMedia()` 실시간 프리뷰가 필수다. 검출은 경량 AI **`DocAligner` lcnet100**(`kittypdf/DocAligner-ONNX` · Apache-2.0 · 4,767,987 B · SHA-256 `f4117b78…e79594e` · 커밋 고정 URL + Cache API + SHA-256 검증 · WebGPU→WASM 자동 폴백) + 0KB 폴백, **EMA 스무딩(`CornerSmoother`)** · **자동 촬영 토글**(2초 안정 유지 + 1.5초 쿨다운 + 재장전 게이트) | **HTTPS 필수**(`localhost` 제외) · 카메라 권한 허용 팝업. 2026-12-29 실시간 가이드 카메라 · 2026-12-30 DocAligner lcnet100(4.8MB · CDN · Cache API · SHA-256) · EMA 스무딩 · 자동 촬영(2초 안정 · 1.5초 쿨다운 · 재장전)으로 구현. **촬영 순간 사각 스캔 = 기본본(2026-12-30)** — 테두리가 잡힌 촬영(`cornersDetected && corners`)은 그 모서리로 `warpPerspective`(Canvas 연산만 · ORT 추론 0회 · 실측 약 0.7~1.1초)한 **A4 컬러 스캔본**을 만들어 타일의 `originalFile` 로 두고 `WorkflowFile.croppedSource = true` 로 표시한다. 따라서 타일은 추가되는 순간부터 사각 스캔이고, `원본 되돌리기` · `원본` 필터(개별 · 일괄)로도 책상이 함께 찍힌 전체 프레임이 아니라 **사각 컬러 스캔본으로 복원**된다. 이미 사각 스캔된 기본본은 일괄 큐 · 개별 모달이 **다시 자동 감지 · 재크롭하지 않고** 테두리 그대로 A4 만 맞춘다. 단 **곡면 펴기(`useUvdoc`) + 기울기 보정을 함께 켜면** UVDoc 이 이미지를 다시 휘어 놓으므로 펴진 결과(`dewarpedCanvas`)에서 DocAligner 4모서리 검출 → `warpPerspective` 재크롭을 다시 한다(일괄 큐 · 개별 모달 같은 순서 · 픽셀 일치 · 실측 `maxAbsDiff = 0`, 2026-12-31). 곡면 펴기 OFF(기울기 보정만)면 종전대로 전체 프레임 = 무크롭. 테두리를 못 잡은 촬영만 전체 프레임을 그대로 쓴다. 무거운 `UVDoc` · 배경 나눗셈 · `DocAligner` 재추론은 카메라가 열려 있는 동안 돌리지 않아 프리뷰 멈춤은 0 이다. **프리뷰 720p 경량화 + 고화질 촬영(2026-12-31)** — `getUserMedia` 프리뷰는 `width: { ideal: 1280 }, height: { ideal: 720 }`(720p 경량 스트림 · 4K 3840×2160 대비 픽셀 1/9 로 CPU · 렉 대폭 감소 · 기기 지원에 따라 자동 협상), 셔터 시 `ImageCapture.takePhoto()` 로 센서의 실제 고화질 정지 사진(기기 최대 해상도)을 우선 캡처해 결과물 화질 손해는 없고, 미지원(iOS Safari 등) · 실패 시 `<video>` 프레임 캡처로 조용히 자동 폴백한다(감지 루프는 기존 150ms · 320px 저해상도 유지 · 저조도 폴백 재시도도 실시간 · 정지 공통 기본 기준 그대로). **촬영본 비율 · EXIF 정합(2026-12-30 수정)** — `takePhoto()` 촬영본이 프리뷰와 비율(9:16 ↔ 3:4) · 방향이 다르면 프리뷰 정규화 모서리를 그대로 쓰지 않고 `cameraScan.ts` `resolveCaptureCorners` 가 EXIF 방향을 반영해 디코딩한 실제 촬영본에서 `detectDocumentCornersSmart` 로 모서리를 다시 검출하고, 실패 시 `mapPreviewCornersToCapture` 비율 역변환으로 폴백한다(`CapturedScan.previewAspect` · `UploadStep` 촬영 순서 직렬 처리). 개별 보정 모달 `모서리 다시 맞추기` 안에는 `자동 인식`(`detectDocumentCornersSmart`) 버튼 · 모서리 핸들 드래그 중 확대 돋보기(`corner-loupe` · 2.8× · 십자선 + 중심 점 · 상단 Flip · 클램프)를 둔다 |
 | ADR-017 | **온디바이스 AI 실행을 전용 Web Worker 로 분리 — "페이지 응답 없음" 제거 (2026-12-31)** — `LaMa` · `UVDoc` · `DocAligner` 세 모델의 Cache API 확인 · CDN 다운로드 · RAM 세션 컴파일(`InferenceSession.create`) · 추론(`session.run`) · 전처리 · 후처리를 `frontend/src/workers/onnxWorker.ts`(Vite ES module worker · `new Worker(new URL('../workers/onnxWorker.ts', import.meta.url), { type: 'module' })`)가 **직렬 실행**한다(Worker 단일 큐 = 기존 `ortMutex.runOrtExclusive` 효과 유지). 메인 스레드는 RGBA · 마스크 버퍼를 **Transferable(`ArrayBuffer`)** 로 넘기고 결과를 `putImageData` 로 붙이기만 한다. `utils/onnxWorkerClient.ts`(Promise RPC `requestId` 매칭 · 진행률 구독 · `AbortSignal` 취소 → `cancel` 메시지 · 응답 타임아웃 시 Worker 종료 후 폴백 · Worker RAM 세션 `ready` · `provider` 미러) · `utils/onnxMath.ts`(두 경로 공용 순수 연산) · `utils/onnxModels.ts`(모델 메타) · `utils/onnxWorkerProtocol.ts`(메시지 · Transferable 타입). **Worker 미지원 · 생성 실패 · 타임아웃이면 기존 메인 스레드 구현으로 조용히 폴백**(같은 계산식 → 결과 픽셀 단위 동일). 진행 phase `checking` → `downloading`(첫 CDN 다운로드 · 캐시 미스) / `initializing`(캐시에서 꺼내거나 다운로드 후 RAM 세션 컴파일) → `running`(실제 추론) → `ready` — 화면 문구는 첫 다운로드 `처음 준비 중… (NN%)` + `다음부턴 훨씬 빨라요` · 캐시 히트 초기화 `지우기 도구 불러오는 중…` / `곡면 펴기 불러오는 중…` · 복원 `자연스럽게 지우는 중…` + `잠시만 기다려 주세요 · 화면은 그대로 쓸 수 있어요` 로 구분한다(기술 용어 노출 0건). 빌드는 `vite.config.ts` `worker.format = 'es'` + `worker.plugins: [ortWasmCdnFallback()]` 로 `.wasm` · `.onnx` 미포함. **실측(Chromium headless · 실제 ONNX 3종 · WASM)**: 메인 스레드 rAF 최대 간격 — DocAligner 로드 17.6ms · 추론 16.8~19ms, UVDoc 로드 29.3ms · 추론 19.5ms, LaMa 로드+추론(약 19.8초) 23.3ms · 재추론 21.9ms, 일괄 보정 모델 준비 구간 26.3~47.5ms · 개별 모달 준비 90.8ms · 추론 94ms. 같은 작업을 Worker 없이 메인 스레드에서 실행하면 rAF 최대 간격 **LaMa 20,640ms · 13,994ms · UVDoc 추론 1,162ms · DocAligner 로드 217ms**(하트비트 20,637 · 13,994 · 1,164 · 217ms) — 이 블로킹이 Chrome "페이지 응답 없음" 팝업의 원인이었다. 픽셀 동일성: LaMa 체크섬 `3805204200` · 살색 잔여 0% · 팽창 마스크 밖 `maxAbsDiff = 0` · `disable_quant_qdq: '1'` 유지, UVDoc 체크섬 `1153191208`, DocAligner 모서리 좌표 · 신뢰도 완전 일치 · 저조도 재시도 기본 `true` 유지. 다운로드 중 취소 → 즉시 `AbortError` · 다음 요청 정상 |
 
 ### 1-1. ADR-001 · 무로그인 즉시 사용 + 선택형 로그인
@@ -100,7 +188,7 @@
 
 ### 1-4. ADR-004 · 개발자 GCP 1회 설정 구조 (사용자는 Drive API 활성화 불필요)
 
-OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **개발자(우석님)의 GCP 프로젝트**에 속한다. 그래서 일반 사용자는 GCP 콘솔을 열 이유가 전혀 없고, 앱에서 "Google로 로그인 → 드라이브 접근 허용"을 한 번 누르면 끝난다.
+OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **개발자의 GCP 프로젝트**에 속한다. 그래서 일반 사용자는 GCP 콘솔을 열 이유가 전혀 없고, 앱에서 "Google로 로그인 → 드라이브 접근 허용"을 한 번 누르면 끝난다.
 
 **개발자 1회 설정 체크리스트**
 
@@ -352,7 +440,7 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 
 ### 1-13. ADR-013 · 선택형 온디바이스 스캔 보정 — 4모서리 감지 · 원근 보정 · 그림자 제거
 
-**결론**: 이미 첨부한 문서 사진에 대해 사용자가 **스캔 보정 옵션을 명시적으로 켤 때만** 100% 브라우저 온디바이스로 ① 문서 4모서리 자동 감지 → ② 원근 보정(기울기 펴기) → ③ 배경 나눗셈 기반 **그림자 제거** → ④ 컬러 / 그레이 / 흑백 스캔 필터를 적용한다. 카메라 촬영 UI는 여전히 범위 밖이고, 이미 있는 이미지 파일을 보정하는 후처리 기능이다.
+**결론**: 이미 첨부한 문서 사진에 대해 사용자가 **스캔 보정 옵션을 명시적으로 켤 때만** 100% 브라우저 온디바이스로 ① 문서 4모서리 자동 감지 → ② 원근 보정(기울기 펴기) → ③ 배경 나눗셈 기반 **그림자 제거** → ④ 컬러 / 그레이 / 흑백 스캔 필터를 적용한다. 카메라 촬영 UI는 ADR-016에서 `/upload`의 `카메라 스캔`으로 구현됐고(2026-12-29 ~), 카메라 촬영본도 같은 보정 파이프라인을 탄다(촬영 순간 사각 스캔본이 `originalFile`).
 
 **동작 원칙**
 
@@ -360,22 +448,22 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 - **영구 캐시**: 첫 다운로드 후 브라우저 **Cache API / IndexedDB**에 저장해 재방문 시 즉시 실행한다.
 - **Web Worker + `onnxruntime-web`**: WebGPU를 우선 사용하고 미지원 환경은 WASM으로 폴백해 메인 스레드 · UI가 멈추지 않게 한다.
 - **100% 온디바이스**: 이미지 · 보정 결과는 서버에 업로드하지 않는다(ADR-006 유지).
-- **CDN 전용 로드 (앱 번들 · 서버 미포함)**: 모든 ONNX 모델 · WASM(`@aiif/docscan` DocAligner 2.4MB, OpenCV.js, `UVDoc` ~30MB, LaMa ONNX 등)은 앱 정적 번들 · 서버에 포함하지 않고 **반드시 외부 CDN**(예: jsDelivr 버전 고정 URL, Hugging Face CDN 등)에서 **직접 다운로드**한다. 버전 고정 URL 핀 고정 또는 **SHA-256 해시 무결성 검증**을 적용하고, 다운로드 실패 시 안내 문구와 **재시도**를 제공한다.
+- **CDN 전용 로드 (앱 번들 · 서버 미포함)**: 모든 ONNX 모델 · WASM(`DocAligner` 4.8MB, `UVDoc` 31.7MB, `LaMa` 36.9MB, `onnxruntime-web` WASM)은 앱 정적 번들 · 서버에 포함하지 않고 **반드시 외부 CDN**(커밋 고정 Hugging Face URL · jsDelivr 버전 고정 WASM)에서 **직접 다운로드**한다. **SHA-256 해시 무결성 검증**을 적용하고, 다운로드 · 추론 실패 시 0KB 폴백으로 앱이 멈추지 않는다.
 - **다운로드 진행 UI (`모델 준비 중…`)**: 30MB급 `UVDoc`을 포함한 **모든 모델 다운로드 중** `모델 준비 중… (NN% · XX / XX MB)` **진행률 바 + 취소 가능** UI를 필수로 표시한다. `ReadableStream` 스트리밍 카운트로 바이트 진행률을 계산하고, Cache API / IndexedDB 영구 캐싱이 완료된 뒤에는 캐시에서 즉시 실행한다.
 
 **후보 라이브러리 · 처리 단계**
 
 | 옵션 | 구성 | 판단 |
 | --- | --- | --- |
-| **`@aiif/docscan`** (Apache-2.0) | DocAligner `lcnet100` 모델(약 **2.4MB**) + OpenCV.js(약 **9MB**) | ✅ 채택 — 문서 4모서리 감지 · 원근 보정에 특화된 경량 ONNX 모델과 파이프라인을 함께 제공한다 |
-| **경량 커스텀 OpenCV.js** (`chaxus/leaf` 참고) | 압축 약 **0.53MB** OpenCV.js 빌드 + LAB L채널 조명 보정 | ✅ 채택(그림자 제거 · 필터) — 가볍고, LAB L채널만 보정해 **도장 · 인주 색을 보존**한다 |
+| **DocAligner `lcnet100` 직접 연동** (`kittypdf/DocAligner-ONNX`, Apache-2.0 · **4,767,987 B · 4.8MB** · `utils/docAligner.ts`) | 문서 4모서리 감지 (원근 보정은 Canvas `warpPerspective` 로 직접 구현) | ✅ 채택 — `@aiif/docscan` 패키지 · OpenCV.js 없이 ONNX 모델만 CDN에서 받아 쓴다 |
+| **그림자 제거 · 스캔 필터** (`utils/docScan.ts` `applyScanFilter`) | OpenCV.js 없이 Canvas 픽셀 연산 | ✅ 채택 — 추가 다운로드 0KB로 배경 나눗셈 기반 그림자 제거 · 컬러/그레이/흑백 필터를 직접 구현(경량 OpenCV.js `chaxus/leaf` 는 도입하지 않음) |
 
 - 파이프라인: 4모서리 감지 → 호모그래피로 원근 보정 → 추정 배경을 **나눗셈(division)** 해 조명 · 그림자 제거 → 컬러 / 그레이 / 흑백 스캔 필터.
 
 **한계**
 
-- **4점 평면 호모그래피 기준**이므로 휘어진 글줄(곡면)은 기본 보정으로 펴지지 않는다 — 선택 옵션 **`UVDoc` 온디바이스 곡면 펴기**(ADR-015, `FR-049`)나 경량 `chaxus/leaf` 선 편차 보정으로 보완한다.
-- 모서리가 잘리거나 배경 대비가 낮은 사진은 자동 감지가 실패할 수 있다 → 이때는 보정을 적용하지 않고 원본을 유지한다(수동 4점 보정 경로는 구현 시 검토).
+- **4점 평면 호모그래피 기준**이므로 휘어진 글줄(곡면)은 기본 보정으로 펴지지 않는다 — 선택 옵션 **`UVDoc` 온디바이스 곡면 펴기**(ADR-015, `FR-049`)로 보완한다(경량 OpenCV.js `chaxus/leaf` 는 도입하지 않음).
+- 모서리가 잘리거나 배경 대비가 낮은 사진은 자동 감지가 실패할 수 있다 → 이때는 보정을 적용하지 않고 원본을 유지한다(`모서리 다시 맞추기` — 4모서리 핸들 드래그 + 확대 돋보기 + `자동 인식` 으로 수동 보정할 수 있다).
 
 ### 1-14. ADR-014 · 손가락 지우기 — 2단계 파이프라인(마스크 생성 → 인페인팅) + 지연 로딩 ONNX
 
@@ -384,7 +472,7 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 **1단계 — 마스크 생성**
 
 - **1차 경량 자동 감지 — 테두리 피부톤 휴리스틱 (모델 용량 0KB, `utils/fingerMask.ts` `detectEdgeSkinMask`)**: 보통 스캔 사진에서 손가락은 문서 가장자리 테두리에만 걸치므로, 탐색 기준을 **문서 영역**(A4 정규화 · 4점 원근 보정 캔버스는 2026-12-30 여백 없이 꽉 채우기로 바뀌어 보통 이미지 전체 — 순백 여백이 남은 레거시 입력만 바깥에서 이어지는 순백 행 · 열을 건너뛰어 bounding box 를 찾음)으로 잡고, **문서 영역 바깥 10~15% 테두리 밴드**에 걸친 **문서 외곽 변에 닿아 있는 연결 영역(Connected Component)**만 채택해 중앙 텍스트 · 삽화 오탐을 차단한다. 채택한 연결 영역은 **밴드 안쪽까지 뻗은 부분까지 통째로** 마스크로 잡고, 문서 변 접촉은 허용 오차(긴 변의 1% · 최소 4px — 워프 보간 · 가장자리 혼합 여유)로 판정한다. **`YCbCr` + `HSV` 피부톤 복합 임계값**에 **종이 배경색 대비**를 결합해 조명 · 그림자 · 다양한 피부톤을 보완한다. 순수 Canvas / OpenCV.js 픽셀 연산만으로 수 ms 안에 끝난다. **버그 수정(2026-12-30)**: 예전에는 이미지 캔버스의 바깥 변(`x=0` 등)에 닿아야만 채택하고 밴드 안 픽셀만 마스크로 잡아, A4 흰 여백 때문에 페이지 변에서 몇 px 안쪽에 멈춘 손가락을 0px 로 조용히 건너뛰었다(카메라 '스캔 설정 → 손가락 자동 제거'가 동작하지 않던 원인). 지금은 감지 0px 이면 일괄 큐가 `console.info` 로 기록을 남기고, 완료 안내에 '손가락은 감지되지 않아 따로 지우지 않았습니다' 를 표시한다. **인접 그림자 확장(2026-12-31)** — 손가락은 지워졌는데 그 옆에 길게 남는 어두운 그림자 띠를 함께 잡도록, 채택된 피부 마스크 경계에서만 출발하는 제한적 BFS(문서 영역 안 · 피부 마스크까지 긴 변 3.5%(2400px → 84px) 거리장 이내 · 종이 휘도 대비 0.28~0.82 로 어둡고 채도 낮은 중성 회색만 — 파란 클립보드 · 컬러 일러스트 · 빨간 도장 제외 · 3×3 이웃 6개 이상인 넓은 띠만 통과시켜 얇은 글자 잉크 획 제외 · 면적 상한 피부 마스크의 0.9배)으로 확장한다. `FingerMaskResult.shadowPixels` 로 확장 픽셀 수를 돌려준다.
-- **보조 · 대체 자동 감지**: **MediaPipe Hand Landmarker**(수 MB, CDN 지연 로딩)를 보조 / 대체 수단으로 유지한다.
+- **보조 · 대체 자동 감지(계획)**: **MediaPipe Hand Landmarker**(수 MB, CDN 지연 로딩)는 후보로만 두었고 아직 코드에 없다 — 현재 자동 마스크는 0KB 테두리 피부톤 휴리스틱 하나다.
 - **사용자 브러시 보정**: 자동 감지만으로는 빠지는 영역이 있다 — **엄지 끝 · 손끝 그림자 · 모션 블러**가 대표적이다. 사용자가 터치 / 마우스 브러시로 마스크를 **추가 / 빼기** 보정한 뒤 2단계로 넘긴다.
 - **한계와 보완**: 노란 조명, 인물 사진 · 컬러 표지 같은 예외에서는 오탐 가능성이 있다 → **항상 초안 마스크 미리보기 + 사용자 브러시 보정(추가/빼기)** 후 인페인팅을 실행한다.
 - 마스크 미리보기에서 지워질 영역을 먼저 확인한 뒤 인페인팅을 실행한다.
@@ -403,7 +491,7 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 3. **국소 종이색(블록 보간)**: 24px 블록마다 밝은 종이 픽셀을 모아 **35~85% 휘도 절사 평균**으로 국소 종이색을 추정한다(전체 단일색이 아니라 행 · 블록별 보간이라 책상 · 조명 그라데이션이 자연스럽게 이어진다). 샘플이 없는 블록은 이웃 유효 블록에서 물결 확산으로 채우고, 블록 격자를 2회 스무딩한 뒤 픽셀별 양선형 보간 + 미세 질감 노이즈로 칠한다.
 4. **2~4px 페더링**: 경계에서 뚝 끊기지 않게 블렌딩한다 — 마스크 내부에는 살색 픽셀이 남지 않고 안쪽으로 문질러지지도 않는다.
 
-실측(곡면 책 페이지 + 엄지 합성 사진, 같은 마스크 · 이전 알고리즘 vs 현재): 마스크 내부 잔여 살색 **67.24% → 0%**, 휘도 표준편차 **42.0 → 14.7**(번짐 얼룩 제거), 평균 휘도 **194.3 → 243.1**(종이색), 마스크 밖 10px 링 살색 **4.62% → 0%**. 비교 이미지: `downloads/pdf-ocr-ui/batch-options-and-finger/02-finger-inpaint-before-after.png`.
+실측(곡면 책 페이지 + 엄지 합성 사진, 같은 마스크 · 이전 알고리즘 vs 현재): 마스크 내부 잔여 살색 **67.24% → 0%**, 휘도 표준편차 **42.0 → 14.7**(번짐 얼룩 제거), 평균 휘도 **194.3 → 243.1**(종이색), 마스크 밖 10px 링 살색 **4.62% → 0%**.
 
 **구현된 고화질 인페인팅 — `LaMa` 패치 크롭 복원 (`utils/lamaInpaint.ts` · `inpaintWithLama`, 2026-12-30)**
 
@@ -413,7 +501,7 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 - **패치 크롭(본문 화질 100% 보존) + 손가락 안전 여백 53px(2026-12-30 실기기 피드백)**: ⓪ 입력 마스크를 **원본 해상도 기준 안전 여백**(`FINGER_SAFETY_MARGIN_RATIO = 0.022` — 긴 변 2400px → **53px**, `fingerSafetyRadius`)만큼 팽창한다(`dilateMaskBinary` — 행/열 구간 확장 + 누적 합 O(W·H)). 예전에는 `512×512` 패치 그리드에서 12px 팽창했고 최종 합성은 원본 입력 마스크 + 3px 페더만 반영해, 실제로 지워지는 여백이 ~3px(감지 halo 포함 ~10px)뿐이라 손가락 주변 그림자 · 후광이 남았다. 이제 모델 입력 마스크와 최종 합성 마스크 모두 팽창 마스크를 쓴다 → ① `mask > 0` bounding box → ② 박스 주변 컨텍스트 여백(박스 크기의 1.0배 · 최소 96px · 정사각, 문서 경계 클램핑) → ③ 패치 크롭 → ④ `512×512` 리사이즈(마스크 0/1 이진화 + 1칸 경계 여유) → ⑤ `LaMa` 추론 → ⑥ 결과를 패치 크기로 복원해 **팽창 마스크 영역만** 원본 캔버스에 합성(경계 바깥쪽 3px 페더링). 팽창 마스크 밖 픽셀은 원본 그대로다. 실측(곡면 책 + 손가락 + 그림자 38px/후광 12px 픽스처 1697×2400 · 실제 LaMa WASM): 팽창 실측 위·좌·우 **53px** · 잔여 살색 **0%** · 그림자 띠 100% 지움 영역에 포함 · 그림자 띠 잔존 68.83% → **0.5%** (합성 픽스처 36.95% → **0%**, 팽창 링 평균 휘도 227.9 → 229.4 vs 주변 종이 228.3) · 팽창 마스크 + 3px 페더 밖 `maxAbsDiff = 0` · 먼 본문 잉크 101,368px 100% 보존 · 추론 13.0초/장
 - **폴백**: 로드 실패 · 오프라인 · 추론 오류 시 0KB `inpaintMask()` 로 자동 폴백하고 `console.warn` 기록만 남긴다(에러로 멈추지 않음). 취소(`AbortSignal`)는 `AbortError` 로 전달한다.
 - **연동**: `ScanEnhanceModal` 의 `선택 영역 지우기` — 세션이 없으면 `ModelProgressBar` 로 **`지우개 기능 준비 중… (NN%)`** 진행률 + 취소를 표시하고 준비 완료 즉시 `inpaintWithLama()` 를 실행한다. `useScanQueueStore` — `removeFinger === true` 이고 손가락 마스크가 잡힌 장만 세션을 준비해 `inpaintWithLama()` 를 적용하고 **마스크 0px 인 장은 모델 요청 · 추론 없이 스킵**(로그 기록 + 완료 안내), `removeFinger === false` 이면 `LaMa` 요청 0건. 화면 문구에는 `LaMa` · `ONNX` · `WASM` · `WebGPU` · `CDN` · `모델` · `37MB` 같은 기술 용어를 쓰지 않는다. **상단 고정(fixed) 진행 배너(2026-12-30 실기기 피드백 · `components/workflow/scan/FingerProgressBanner.tsx`)**: 손가락 지우기 진행 상태를 모달 스크롤 위치와 무관하게 화면 최상단에 보여 준다 — `document.body` 포털 렌더 · `finger-progress-banner` · `top-[max(0.75rem,env(safe-area-inset-top))]` · `left-1/2 -translate-x-1/2` · `z-[120]` · `pointer-events-none` · 다크 글래스(`bg-slate-900/90 backdrop-blur-md`). `fingerBusy` 일 때만 표시하며 준비 중(`fingerPreparing && fingerProgress?.phase !== 'ready'`)은 스피너 + `지우기 도구 준비 중…`(숫자 · `%` 없이) + 3px 하단 indeterminate(`w-1/2 animate-pulse`) 바, 복원 중(`phase === 'ready'` 또는 캐시된 세션)은 스피너 + `자연스럽게 지우는 중…` + `잠시 화면이 멈춘 듯 보여도 곧 마무리돼요`, 완료 직후에는 `emerald` 체크 + `손가락을 자연스럽게 지웠어요`(0KB 폴백은 `손가락 영역을 지웠어요`)를 약 1.8초 보여 주고 자동 숨김, 취소·실패는 `amber` 안내(2초 · 2.4초)다. 모달을 열기만 해서는 내려받지 않고 `지우기` 를 눌렀을 때만 준비를 시작한다. 하단 미니 툴바(`ScanPreviewCanvas`)는 `bg-slate-900/90 backdrop-blur-md p-1.5` 위 화이트 솔리드 pill `지우기`(`floating-erase-button` · `min-w-[68px]` · 툴바 안쪽 7px)로 바꿔고 모바일(`sm` 미만)은 `되돌리기`(`canvas-brush-undo` · `aria-label="되돌리기"`)를 아이콘 전용으로 줄여 390px에서 5개 버튼이 한 줄에 들어간다(잘림 · 넘침 0px · `fingerBusy` 중에는 `Loader2` 스피너만 바꿔며 폭 유지). **다운로드 진행률 0% 고정 수정(2026-12-30)** — CDN 이 CORS 로 `Content-Length` 를 노출하지 않거나 chunked/압축 전송이면 `totalBytes === 0` 이 되어 `percent` 가 0% 에 고정되던 문제를 `modelLoader.fetchModelWithProgress({ expectedTotalBytes })` 폴백으로 고쳤다: `lamaInpaint.ts` · `uvdoc.ts` · `docAligner.ts` 가 각자의 `*_MODEL_SIZE_BYTES` 상수를 넘기고(`let totalBytes = headerTotal || expectedTotalBytes || 0`), 진행률 emit 은 80ms 스로틀(마지막 99% · phase 전환 `verifying`/`caching`/`ready` 는 즉시 emit)이다. **실기기 결정으로 상단 `FingerProgressBanner` 의 준비 중 문구는 숫자(`%` · `MB`) 없이 `지우기 도구 준비 중…` + 은은한 indeterminate(`w-1/2 animate-pulse` · `aria-valuenow` 생략) 바만 보여 준다** — 계산된 `%` 는 카드의 `ModelProgressBar`(`지우개 기능 준비 중… (NN%)`)에만 쓴다. 전체 크기를 정말 모르는 단위 케이스(`expectedTotalBytes` 없음 · `totalBytes === 0`)에서도 `ModelProgressBar` 는 `0%` 대신 받은 용량을 `보정 기능 준비 중… (12.3MB)` 처럼 표시하고 진행 바는 indeterminate(`animate-pulse` · `w-1/2`, `aria-valuenow` 생략)로 그린다. `lamaInpaint.ts` · `uvdoc.ts` 도 `docAligner.ts` 처럼 `progressListeners` 로 진행 중 다운로드(`inflightSession`)를 구독해 동시 호출에도 진행률을 공유한다. 실측(Chromium · 390×844 · `Content-Length` · `Access-Control-Expose-Headers` 를 뺀 mock CDN · 3MB/s 스로틀 · 실제 LaMa): 배너는 전 구간 `지우기 도구 준비 중…` 숫자 0 · indeterminate 펄스 바, 카드 `ModelProgressBar` 는 `0% → 1% → … → 99%`(서로 다른 `%` 97개 · 최대 증가폭 4%p · `totalBytes` 36,931,151 B) · `expectedTotalBytes` 없는 단위 케이스는 `totalBytes` 0 을 유지하며 `loadedBytes` 누적(4MB/128청크 → 80ms 스로틀로 31회 emit) · `12.3MB` + indeterminate 렌더 · 콘솔/페이지 에러 0 · 금지 기술 용어 0건.
-- **실측(2026-12-30 · 곡면 책 + 엄지 합성 사진, Chromium WASM 단일 스레드)**: 마스크 56,898px(1개 연결 영역 · bbox 257,1203~518,1453) · 패치 786×786([0, 814]) · 모델 로드 **약 9.5~10.2초**(36.9MB 다운로드 + 세션 생성) · 추론 **약 16.9~17.9초/장**(캐시 후 2회차 16.9초) · 마스크 내부 잔여 살색 **85.58% → 0%** · 마스크 밖(3px 페더링 제외) **`maxAbsDiff = 0`** · 표선 연속성(마스크를 가로지르는 표 선 4개) **0KB 0.13 → LaMa 1.00**. 비교 이미지: `downloads/pdf-ocr-ui/lama-finger/01-lama-before-after-compare.png` · `01b-lama-zoom-compare.png`.
+- **실측(2026-12-30 · 곡면 책 + 엄지 합성 사진, Chromium WASM 단일 스레드)**: 마스크 56,898px(1개 연결 영역 · bbox 257,1203~518,1453) · 패치 786×786([0, 814]) · 모델 로드 **약 9.5~10.2초**(36.9MB 다운로드 + 세션 생성) · 추론 **약 16.9~17.9초/장**(캐시 후 2회차 16.9초) · 마스크 내부 잔여 살색 **85.58% → 0%** · 마스크 밖(3px 페더링 제외) **`maxAbsDiff = 0`** · 표선 연속성(마스크를 가로지르는 표 선 4개) **0KB 0.13 → LaMa 1.00**.
 
 
 **검토한 대안과 기각 이유**
@@ -426,7 +514,7 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 **한계**
 
 - 손가락 아래에 **완전히 가려진 글자 · 숫자**는 어떤 인페인팅도 원문을 복원할 수 없다 — 지워진 자리는 배경 질감(종이 · 표 격자)을 채우는 수준이며, 원본과 비교 미리보기를 제공한다.
-- LaMa 양자화 ONNX 모델(36,931,151 B) · MediaPipe Hand Landmarker는 **외부 CDN에서만 직접 다운로드**하고 SHA-256으로 무결성을 검증하며, 다운로드 중 `지우개 기능 준비 중… (NN%)`(일괄 큐는 `보정 기능 준비 중… (NN%)`) 진행률 바 + 취소 UI를 표시한다(ADR-013과 동일 원칙, `FR-047` · `NFR-031`). WASM 단일 스레드(COOP/COEP 없는 배포) 추론은 실측 약 17초/장으로 느리므로, 손가락 지우기는 사용자가 마스크를 확인한 뒤 명시적으로 누를 때만 실행하고 대량 일괄 보정에서는 장당 시간이 늘어난다는 점을 감수한다.
+- LaMa 양자화 ONNX 모델(36,931,151 B)은 **외부 CDN에서만 직접 다운로드**하고 SHA-256으로 무결성을 검증하며, 다운로드 중 `지우개 기능 준비 중… (NN%)`(일괄 큐는 `보정 기능 준비 중… (NN%)`) 진행률 바 + 취소 UI를 표시한다(ADR-013과 동일 원칙, `FR-047` · `NFR-031`). WASM 단일 스레드(COOP/COEP 없는 배포) 추론은 실측 약 17초/장으로 느리므로, 손가락 지우기는 사용자가 마스크를 확인한 뒤 명시적으로 누를 때만 실행하고 대량 일괄 보정에서는 장당 시간이 늘어난다는 점을 감수한다.
 
 ### 1-15. ADR-015 · `UVDoc` 온디바이스 곡면 펴기 — 휘어진 글줄 보정(선택)
 
@@ -454,7 +542,7 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 
 - **성능**: PC WASM 기준 장당 약 **1초**(위 실측), 저사양 모바일은 더 느림.
 - **촬영 권장**: **양면 펼친 책보다 한 페이지씩 촬영했을 때 결과가 우수**하다. 심하게 접힌 부분은 **부분 보정 수준**에 그친다.
-- **경량 보완**: 표 · 서식 · 줄노트는 AI 모델 없이 선 편차 기반 **`chaxus/leaf`**(~0.53MB gzipped OpenCV.js)가 30MB 다운로드 없이 더 정확할 수 있다 — 선이 뚜렷한 문서를 위한 경량 대안으로 둔다.
+- **경량 보완(후보)**: 표 · 서식 · 줄노트는 AI 모델 없이 선 편차 기반 보정(경량 OpenCV.js `chaxus/leaf` ~0.53MB 등)이 30MB 다운로드 없이 더 정확할 수 있다 — 아직 도입하지 않은 후보로 둔다.
 
 **채택 근거**
 
@@ -521,6 +609,8 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 
 (유휴 상태 rAF 간격 16.9ms — Worker 경로의 모든 구간이 유휴와 같은 수준이다. 메인 스레드 실행 시 20.6초짜리 프레임 정지가 Chrome "페이지 응답 없음" 팝업의 원인이었다.)
 
+**최종 검증 실행 재측정(2026-12-31 · 같은 조건, Chromium · 실제 ONNX 3종 · WASM)**: 메인 스레드 rAF 최대 간격 — LaMa 첫 요청 **20,666.5ms → 21.3ms** · 재추론 **14,199.8ms → 20.8ms** · UVDoc 추론 **1,122.2ms → 19.3ms** · DocAligner 로드 **222.2ms → 19.0ms** (유휴 17.3ms). 두 실행 모두 Worker 경로는 20ms대이고, 경로 간 출력 체크섬 · 모서리 좌표 · 신뢰도가 완전히 같다.
+
 **결과 동일성**: LaMa 출력 체크섬(FNV-1a) `3805204200` 동일 · 마스크 안 잔여 살색 **0%** · 팽창 마스크 밖 `maxAbsDiff = 0` · `disable_quant_qdq: '1'` 유지, UVDoc 체크섬 `1153191208` · 크기 `649×938` 동일, DocAligner 세 프레임 모서리 좌표 · 신뢰도 · `lowLightBoosted` 완전 일치(저조도 110~150 프레임 보정 재시도 기본 `true` 유지). 다운로드 도중 취소하면 0.9초 만에 `AbortError` 로 끝나고(세션 미준비 유지) 다음 요청은 정상 완료된다 — Worker 는 취소 후에도 살아 있다.
 
 **대안과 기각 이유**: ① `env.wasm.proxy = true`(ORT 자체 proxy worker) — 모델 로드 · 전처리 · 후처리 · 그리드 리샘플은 여전히 메인 스레드에 남고, 취소 · 진행률 · Transferable 제어가 어렵다. ② 전체 파이프라인을 Worker 로 옮기기 — `docScan.ts` · `fingerMask.ts` 가 `HTMLCanvasElement` · `ImageData` 에 의존해 대규모 이식이 필요하고, 캔버스 연산은 수백 ms 수준이라 팝업의 원인이 아니었다. ③ 서버 추론 — 무료 · 온디바이스(서버 업로드 없음) 원칙(ADR-013)과 비용에 어긋난다.
@@ -535,6 +625,7 @@ pdf-ocr-studio/
 ├── README.md                    # 프로젝트 소개만 (간결)
 ├── .docs/                       # 상세 문서
 │   ├── architecture.md          # 이 문서 (구조 · 설정 · ADR)
+│   ├── requirements/            # 요구사항 명세(FR-001~050 · NFR-001~032 · WORKFLOW-001)
 │   └── spec/
 │       ├── database/erd.md      # Mermaid ERD + 테이블 명세
 │       ├── api/README.md        # API 명세 자리
@@ -569,17 +660,29 @@ pdf-ocr-studio/
 │           ├── java/com/example/starter # SampleControllerTest, SampleServiceTest, SampleRepositoryTest
 │           └── resources/application-test.yml
 └── frontend/                    # React 19 + TypeScript + Vite
-    ├── vite.config.ts           # server.proxy: /api → http://localhost:8080, build.outDir → backend static
+    ├── vite.config.ts           # server.proxy: /api → http://localhost:8080, build.outDir → backend static,
+    │                            # ortWasmCdnFallback 플러그인(정적 .wasm 0건) · worker.format 'es' + worker.plugins
     ├── index.html
     └── src
         ├── assets/              # fonts/NotoSansKR-subset.ttf (OCR 텍스트 레이어용 한글 서브셋 폰트 · OCR 시 지연 로딩)
-        ├── components/          # ui/ (Button, IconButton, Logo, AppHeader, StepIndicator, SegmentedControl, MobileActionBar)
-        │                        # workflow/ (ModeStep, UploadStep, OcrStep, MergeStep, CompleteStep, PdfPreview, TextRecognitionSpinner)
-        ├── hooks/               # queryKeys.ts, useAuth.ts, useSamples.ts (TanStack Query 훅)
+        ├── components/
+        │   ├── ui/              # AppHeader, Button, IconButton, Logo, MobileActionBar, SegmentedControl, StepIndicator
+        │   └── workflow/        # ModeStep, UploadStep, OcrStep, MergeStep, CompleteStep, ScanCameraModal, ScanEnhanceModal,
+        │                        # FloatingSelectionBar, StickyActionBar, PdfPreview, ScanEnhanceSpinner, ScanQueueProgressBar,
+        │                        # TextRecognitionSpinner, ModelProgressBar
+        │                        # upload/ (ImageGrid, ImageTile, ImageZoomModal, SortControls, ThumbnailHoverPreview, useFileSort, useGridMultiDrag)
+        │                        # scan/   (FingerProgressBanner, ScanControlPanel, ScanPreviewCanvas)
+        │                        # ocr/    (OcrSettingsBar, OcrTaskGrid, OcrRetryPicker)
+        ├── hooks/               # queryKeys.ts, useAuth.ts, useSamples.ts, useModalHistoryBack.ts, useUnsavedWorkGuard.ts
         ├── i18n/                # ko.ts (스텝 메타데이터 · 공통 문구)
-        ├── store/               # usePdfWorkflowStore.ts (PDF 변환 · 텍스트 인식 워크플로 전역 상태 — Image → PDF 5단계 · PDF → Image 4단계, Zustand, 메모리 전용)
-        ├── routes/              # AppRoutes.tsx, WorkflowLayout.tsx (스텝 공통 레이아웃)
-        ├── utils/               # cn.ts, format.ts, download.ts, zip.ts, imageFiles.ts, pdfjs.ts, pdfToImages.ts, pdfEngine.ts, ocr.ts, taskQueue.ts, ocrError.ts
+        ├── store/               # usePdfWorkflowStore.ts (워크플로 전역 상태 · WorkflowFile 2층 캐시 — Zustand, 메모리 전용)
+        │                        # useScanQueueStore.ts (일괄 스캔 보정 큐 · 기본 옵션)
+        ├── routes/              # AppRoutes.tsx (/, /upload, /ocr, /merge, /complete), WorkflowLayout.tsx
+        ├── utils/               # PDF · 텍스트 인식: pdfjs.ts, pdfToImages.ts, pdfEngine.ts, ocr.ts, taskQueue.ts, ocrError.ts
+        │                        # 스캔 보정: docScan.ts, cameraScan.ts, docAligner.ts, cornerSmoother.ts, fingerMask.ts, lamaInpaint.ts, uvdoc.ts, inpaintProjection.ts, ortMutex.ts
+        │                        # 온디바이스 AI 실행: onnxModels.ts, onnxMath.ts, onnxWorkerClient.ts, onnxWorkerProtocol.ts, modelLoader.ts, modelProgressCopy.ts
+        │                        # 공통: cn.ts, format.ts, download.ts, zip.ts, imageFiles.ts, alerts.ts(SweetAlert2)
+        ├── workers/             # onnxWorker.ts (전용 ES module Worker — DocAligner · UVDoc · LaMa 세션 초기화 · 추론 · 단일 큐)
         ├── api/                 # client.ts(axios + 인터셉터), auth.ts, samples.ts (스타터 · 현행 유지)
         ├── layouts/             # AuthLayout.tsx (인증 가드) (스타터 · 현행 유지)
         ├── pages/               # LoginPage.tsx, SamplePage.tsx (스타터 · 현행 유지)
@@ -703,6 +806,8 @@ pdf-ocr-studio/
 | `zustand` | `^5.1.1` | 5.1.1 | 여러 라우트에 걸친 워크플로 전역 상태 (`src/store/usePdfWorkflowStore.ts`, persist 미사용 · 메모리 전용) |
 | `pdf-lib` / `@pdf-lib/fontkit` | `^1.17.1` / `^1.1.1` | 1.17.1 / 1.1.1 | Image → PDF 생성 · 한글 OCR 텍스트 레이어 |
 | `pdfjs-dist` | `^6.5.438` | 6.5.438 | PDF → Image · PDF 미리보기 (보안 패치된 v6로 설치) |
+| `sweetalert2` | `^11.27.0` | 11.27.0 | 알림 · 확인 모달(스캔 설정 · ZIP 파일명 · 원본 되돌리기 등, `src/utils/alerts.ts`) |
+| `onnxruntime-web` | `1.31.1` | 1.31.1 | 온디바이스 AI 런타임 — 동적 import · `.wasm`은 jsDelivr 버전 고정 CDN(`ortWasmCdnFallback`) · 전용 Worker(`workers/onnxWorker.ts`) 안에서 실행 |
 | `@types/react` / `@types/react-dom` | `^19.3.4` / `^19.3.0` | 19.3.4 / 19.3.0 | |
 | Node.js (`engines`) | `^20.19.0 \|\| >=22.12.0` | — | Vite 7 요구사항 |
 
