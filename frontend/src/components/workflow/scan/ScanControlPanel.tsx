@@ -107,7 +107,7 @@ export interface ScanControlPanelProps {
 /**
  * 우측/하단 컨트롤 패널 — 핵심 카드 3개만 둔다: 기울기 보정 · 곡면 펴기 · 그림자 제거/스캔 필터.
  *
- * 손가락 지우기 조작(`자동 · 브러쉬 · 지우개 · 되돌리기 · 지우기`)은 사진 하단 1줄 스마트 툴바(`ScanPreviewCanvas`),
+ * 손가락 지우기 조작(`자동 · 브러쉬 · 지우개 · 되돌리기 · 지우기`)은 사진 바로 아래 별도 행의 1줄 스마트 툴바(`ScanPreviewCanvas` — 이미지를 가리지 않는다),
  * 진행/완료/취소/실패 표시는 상단 고정 배너(`FingerProgressBanner`)가 담당한다 — 중복 카드를 두지 않는다.
  */
 export default function ScanControlPanel({

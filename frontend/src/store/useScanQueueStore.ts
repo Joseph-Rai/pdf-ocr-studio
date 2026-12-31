@@ -116,7 +116,9 @@ export const DEFAULT_SCAN_QUEUE_OPTIONS: ScanQueueOptions = {
   // 곡면 펴기는 기본 OFF — 이미 반듯한 이미지(스크린샷 · 평면 스캔)가 찌그러지지 않도록
   // 사용자가 스캔 설정 · 보정하기 모달에서 직접 켤 때만 적용한다.
   useUvdoc: false,
-  removeFinger: false,
+  // 손가락 자동 제거는 기본 ON(2026-12-31) — 가장자리에 잡힌 손가락은 자동 마스크 감지 후 복원하고,
+  // 손가락 마스크가 0px 인 장은 모델 요청 · 추론 없이 그대로 둔다.
+  removeFinger: true,
   // 기본 · 추천 필터는 컬러 — 원본 색감(도장 · 빨간 글씨 · 사진)을 살린다.
   filter: 'color',
   removeShadow: true,

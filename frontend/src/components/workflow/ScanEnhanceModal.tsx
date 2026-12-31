@@ -220,7 +220,7 @@ function stampMaskLine(
  *   컬러 / 그레이 / 흑백을 고르면 원본에서 다시 보정해 컬러가 100% 살아난다.
  * - 손가락 지우기: 테두리 피부톤 자동 감지(0KB) → 붉은 마스크 미리보기 → 브러시 추가/지우개 →
  *   선택 영역 지우기(인페인팅, 컬러 기하 보정본 기준) — `원본` 필터에서도 그대로 활성화된다
- *   · 조작은 사진 하단 1줄 스마트 툴바(`ScanPreviewCanvas`, 브러시/지우개를 켰을 때만 그 위에 얇은 크기 슬라이더 pill),
+ *   · 조작은 사진 바로 아래 별도 행의 1줄 스마트 툴바(`ScanPreviewCanvas` — 이미지를 가리지 않는다, 브러시/지우개를 켰을 때만 툴바 밑에 얇은 크기 슬라이더 pill),
  *     진행/완료/취소/실패는 상단 고정 배너(`FingerProgressBanner`)가 담당한다 — 우측 컨트롤 패널은 핵심 카드 3개만 둔다.
  *   · **역투영 유지(2026-12-31)**: 4점 기울기 보정 · 기울기 OFF(A4 정규화) 결과에서 손가락을 지우면, 지운 영역만
  *     `destToSource` 호모그래피 역변환(`invertHomography` · `projectInpaintToSource`)으로 모달 작업용 원본
@@ -1502,7 +1502,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     }
   };
 
-  /** 사진 위 미니 툴바 · 우측 패널 공용 — 같은 버튼을 다시 누르면 'none'(OFF)으로 해제 */
+  /** 사진 아래 미니 툴바 · 우측 패널 공용 — 같은 버튼을 다시 누르면 'none'(OFF)으로 해제 */
   const handleBrushModeToggle = useCallback((mode: ActiveBrushMode) => {
     if (adjustingCornersRef.current) return;
     setBrushMode((prev) => (prev === mode ? 'none' : mode));
@@ -1531,7 +1531,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       maskRef.current = null;
       setHasMask(false);
       drawOverlayNow();
-      setMessage('테두리에서 손가락을 찾지 못했습니다. 사진 위 브러쉬를 켜서 직접 칠해 주세요.');
+      setMessage('테두리에서 손가락을 찾지 못했습니다. 사진 아래 브러쉬를 켜서 직접 칠해 주세요.');
       showFingerOutcome(
         { kind: 'warn', message: '손가락을 찾지 못했어요. 브러쉬로 직접 칠해 주세요.' },
         3200,
@@ -1909,7 +1909,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                   onCornerPointerUp={handleCornerPointerUp}
                 />
 
-                {/* 컨트롤 — 핵심 카드 3개(기울기 보정 · 곡면 펴기 · 그림자 제거·스캔 필터). 손가락 지우기 조작은 사진 위 툴바 · 상단 배너가 담당한다 */}
+                {/* 컨트롤 — 핵심 카드 3개(기울기 보정 · 곡면 펴기 · 그림자 제거·스캔 필터). 손가락 지우기 조작은 사진 아래 툴바 · 상단 배너가 담당한다 */}
                 <ScanControlPanel
                   perspectiveOn={perspectiveOn}
                   onPerspectiveChange={(next) => void handlePerspectiveChange(next)}

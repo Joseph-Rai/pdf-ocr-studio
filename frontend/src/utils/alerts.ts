@@ -22,11 +22,11 @@ export interface BatchEnhanceChoice {
   filter: ScanFilterMode;
 }
 
-/** 카메라 자동 보정 · 별도 보정 모달의 기본값 — 개별 보정 모달과 같은 기본값(기울기 ON · 곡면 OFF · 손가락 OFF · 그림자 ON · 컬러(추천)). */
+/** 카메라 자동 보정 · 별도 보정 모달의 기본값 — 개별 보정 모달과 같은 기본값(기울기 ON · 곡면 OFF · 손가락 ON · 그림자 ON · 컬러(추천)). */
 export const DEFAULT_BATCH_ENHANCE_CHOICE: BatchEnhanceChoice = {
   usePerspective: true,
   useUvdoc: false,
-  removeFinger: false,
+  removeFinger: true,
   removeShadow: true,
   filter: 'color',
 };
