@@ -47,7 +47,7 @@ export default defineConfig({
     // → 모델 캐시는 기존 `Cache API: pdf-ocr-models-v1`(`src/utils/modelLoader.ts`) 단독 관리(이중 캐싱 방지).
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png'],
+      includeAssets: ['favicon.ico', 'apple-touch-icon.png'],
       manifest: {
         name: 'PDF OCR Studio',
         short_name: 'PDF OCR',
