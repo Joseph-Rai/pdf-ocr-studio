@@ -171,7 +171,12 @@ node node_modules/vite/bin/vite.js
 구조 · 아키텍처 · 설계 이유(ADR)는 개발 문서에 정리해 두었습니다.
 
 - [아키텍처 · 설계 결정 (`.docs/architecture.md`)](.docs/architecture.md) — 아키텍처 다이어그램, 레이어별 책임, 데이터 흐름, 설계 결정(ADR-001 ~ 017), 배포 구조
-- [스캔 엔진 & 런타임 아키텍처 매뉴얼 (`.docs/scan-engine-manual.md`)](.docs/scan-engine-manual.md) — 카메라 촬영 · 보정 파이프라인 · 저장소 수명 · Web Worker 실행 구조
+- [스캔 · 변환 엔진 매뉴얼 (허브) (`.docs/scan-engine-manual.md`)](.docs/scan-engine-manual.md) — 전체 아키텍처 · 사용자 사용 순서별 라이브러리 매핑 · 공통 데이터 · 저장소 요약
+  - [01 카메라 문서 인식 & 자동 촬영](.docs/engines/01-camera-docaligner.md) — DocAligner · CornerSmoother · 촬영본 EXIF 정합
+  - [02 곡면 문서 펴기 & 재크롭](.docs/engines/02-uvdoc-dewarp.md) — UVDoc · 호모그래피 A4 · 보정 파이프라인 · 기본값 · 모달 vs 일괄 큐
+  - [03 손가락 지우기](.docs/engines/03-lama-inpaint.md) — fingerMask · LaMa 패치 인페인팅 · H⁻¹ 역투영
+  - [04 ONNX Runtime Web · Web Worker · Cache API](.docs/engines/04-onnx-worker-cache.md) — Worker 직렬 실행 · 프로토콜 · Cache API · 3층 저장 구조
+  - [05 PDF 렌더링 · 조립 & Google Cloud Vision OCR](.docs/engines/05-pdf-ocr-pipeline.md) — pdfjs-dist · pdf-lib · ZIP · Vision OCR 5병렬 큐
 - [워크플로우 요구사항 (`.docs/requirements/WORKFLOW-001.md`)](.docs/requirements/WORKFLOW-001.md) — 5단계 화면과 동작 명세
 - [요구사항 목록 (`.docs/requirements/README.md`)](.docs/requirements/README.md) — 기능(FR) · 비기능(NFR)
 - [데이터베이스 ERD](.docs/spec/database/erd.md) · [API 명세](.docs/spec/api/README.md) · [인증 명세](.docs/spec/auth/README.md)
