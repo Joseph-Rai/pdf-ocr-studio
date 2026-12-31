@@ -59,7 +59,7 @@ function downloadLabel(state: DownloadFeedbackState, idleLabel: string): string 
 
 /** `완료` 상태 공통 스타일 — `Drive 저장` 완료 버튼과 같은 에메랄드 톤 */
 const DOWNLOAD_DONE_CLASS =
-  'border border-emerald-300 bg-emerald-50 text-emerald-700 shadow-sm shadow-emerald-200/60 hover:bg-emerald-50 active:bg-emerald-50';
+  'border border-emerald-300 bg-emerald-50 text-emerald-700 shadow-sm shadow-emerald-200/60 hover:border-emerald-300 hover:bg-emerald-50 active:border-emerald-300 active:bg-emerald-50 duration-0';
 
 /** 이미지 타일 1장 아래의 개별 다운로드 버튼 — 클릭 시 스피너 → 체크(✓) → 2초 뒤 원래 아이콘으로 돌아간다. */
 function ImageDownloadButton({ image }: { image: GeneratedImage }) {
@@ -68,12 +68,11 @@ function ImageDownloadButton({ image }: { image: GeneratedImage }) {
     <IconButton
       label={state === 'done' ? `${image.name} 다운로드 완료` : `${image.name} 다운로드`}
       size="sm"
-      tone="primary"
+      tone={state === 'done' ? 'success' : 'primary'}
       data-testid="done-image-download"
       data-download-state={state}
       aria-busy={state === 'downloading'}
       disabled={state === 'downloading'}
-      className={cn(state === 'done' && DOWNLOAD_DONE_CLASS)}
       onClick={() =>
         void run(() => {
           downloadBlob(image.blob, image.name);
