@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { VitePWA } from 'vite-plugin-pwa';
 
 // onnxruntime-web 번들(ort.wasm.bundle.min.mjs · ort.webgpu.bundle.min.mjs) 안의
 // `new URL("ort-wasm-simd-threaded*.wasm", import.meta.url)` 은 Vite 가 정적 에셋으로 판단해
@@ -37,7 +38,49 @@ const ortWasmCdnFallback = (): Plugin => ({
 // 운영(단일 서버 배포): `npm run build` 산출물이 backend/src/main/resources/static 으로 직접 출력되어
 // 별도 복사 없이 8080 하나로 서빙된다.
 export default defineConfig({
-  plugins: [ortWasmCdnFallback(), react(), tailwindcss()],
+  plugins: [
+    ortWasmCdnFallback(),
+    react(),
+    tailwindcss(),
+    // PWA: 앱 셸(index.html · JS/CSS · 아이콘)만 precache 한다.
+    // AI 모델(`.onnx`) · 런타임(`.wasm`) · 외부 CDN 은 `globPatterns` 에 없고 `runtimeCaching` 도 두지 않는다
+    // → 모델 캐시는 기존 `Cache API: pdf-ocr-models-v1`(`src/utils/modelLoader.ts`) 단독 관리(이중 캐싱 방지).
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png'],
+      manifest: {
+        name: 'PDF OCR Studio',
+        short_name: 'PDF OCR',
+        description:
+          '이미지 → PDF, PDF → 이미지 변환과 텍스트 인식을 브라우저에서 바로 처리하는 무료 도구',
+        theme_color: '#2563EB',
+        background_color: '#FFFFFF',
+        display: 'standalone',
+        lang: 'ko',
+        start_url: '/',
+        scope: '/',
+        icons: [
+          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          {
+            src: '/pwa-maskable-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,ico,svg,png,woff2}'],
+        globIgnores: ['**/og-image.png'],
+        navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/api\//],
+        cleanupOutdatedCaches: true,
+        clientsClaim: true,
+        skipWaiting: true,
+      },
+    }),
+  ],
   optimizeDeps: {
     // onnxruntime-web 은 동적 import 로 지연 로딩되는 별도 청크 — 사전 번들(esbuild)에서 제외해
     // 위 CDN 폴백 변환이 그대로 적용되도록 한다.
