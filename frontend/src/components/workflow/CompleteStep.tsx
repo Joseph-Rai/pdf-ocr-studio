@@ -3,6 +3,7 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Download,
   FileCheck2,
@@ -48,9 +49,11 @@ export default function CompleteStep() {
   const navigate = useNavigate();
   const { result, reset } = usePdfWorkflowStore();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [ocrOpen, setOcrOpen] = useState(false);
 
   useEffect(() => {
     setSelectedIds(new Set());
+    setOcrOpen(false);
   }, [result]);
 
   const imageList = useMemo(() => result?.images ?? [], [result]);
@@ -322,12 +325,33 @@ export default function CompleteStep() {
             </div>
 
             {result.ocrApplied && result.ocrPages.length > 0 && (
-              <details className="group rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:p-5">
-                <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold text-slate-800">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:p-5">
+                <button
+                  type="button"
+                  data-testid="done-ocr-toggle"
+                  aria-expanded={ocrOpen}
+                  aria-controls="done-ocr-text-panel"
+                  onClick={() => setOcrOpen((prev) => !prev)}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md text-left text-sm font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                >
                   인식된 텍스트 보기
-                  <span className="text-[11px] font-medium text-blue-600 group-open:hidden">펼치기</span>
-                </summary>
-                <div className="mt-3 max-h-56 space-y-3 overflow-auto pr-1">
+                  <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-blue-600">
+                    {ocrOpen ? '접기' : '펼치기'}
+                    <ChevronDown
+                      className={cn(
+                        'h-3.5 w-3.5 transition-transform duration-200',
+                        ocrOpen && 'rotate-180',
+                      )}
+                      aria-hidden
+                    />
+                  </span>
+                </button>
+                <div
+                  id="done-ocr-text-panel"
+                  data-testid="done-ocr-text-panel"
+                  hidden={!ocrOpen}
+                  className="mt-3 max-h-56 space-y-3 overflow-auto pr-1"
+                >
                   {result.ocrPages.map((page) => (
                     <div key={`${page.fileId}-${page.pageIndex}`}>
                       <p className="text-[11px] font-semibold text-slate-500">
@@ -339,7 +363,7 @@ export default function CompleteStep() {
                     </div>
                   ))}
                 </div>
-              </details>
+              </div>
             )}
           </aside>
         </div>
