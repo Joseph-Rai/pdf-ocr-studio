@@ -30,6 +30,8 @@ import {
   type WorkflowFile,
 } from '../../store/usePdfWorkflowStore';
 import { useScanQueueStore } from '../../store/useScanQueueStore';
+import { usePwaInstallStore } from '../../store/usePwaInstallStore';
+import { useWakeLock } from '../../hooks/useWakeLock';
 import { ko } from '../../i18n/ko';
 import { confirmBatchEnhance, confirmRestoreOriginals, openScanDefaultsModal } from '../../utils/alerts';
 import { cropCameraCaptureToA4 } from '../../utils/cameraScan';
@@ -77,6 +79,10 @@ export default function UploadStep() {
   const pendingScanIdsRef = useRef<string[]>([]);
   /** 촬영본 처리(크롭 · 비율 보정 재검출 → 타일 추가)를 촬영 순서대로 하나씩 실행하는 체인 */
   const captureProcessingRef = useRef<Promise<void>>(Promise.resolve());
+  // PDF → Image 변환 중에는 화면이 꺼지지 않도록 Wake Lock 을 잡아 둔다(미지원 환경은 조용히 무시).
+  useWakeLock(convertRunning);
+  // 홈 화면에 추가해 앱처럼(standalone) 실행 중일 때만 보여 줄 변환 중 안내 문구
+  const isInstalled = usePwaInstallStore((state) => state.isInstalled);
 
   const openCamera = () => {
     cameraOpenRef.current = true;
@@ -553,6 +559,14 @@ export default function UploadStep() {
                   style={{ width: `${convertPercent}%` }}
                 />
               </div>
+              {isInstalled && (
+                <p
+                  data-testid="convert-app-only-notice"
+                  className="border-t border-blue-100 px-3.5 py-1.5 text-[11px] text-slate-500"
+                >
+                  변환 중엔 다른 앱으로 이동하지 말아 주세요.
+                </p>
+              )}
             </div>
           )}
 

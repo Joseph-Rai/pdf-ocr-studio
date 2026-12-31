@@ -16,14 +16,33 @@ export interface ExportPdfImagesArgs {
   onProgress?: (done: number, total: number) => void;
 }
 
-/** 다음 페인트까지 양보해 진행 카운터 · 진행 바가 화면에 실제로 그려지게 한다. */
+/**
+ * 다음 페인트까지 양보해 진행 카운터 · 진행 바가 화면에 실제로 그려지게 한다.
+ *
+ * - 문서가 이미 숨겨져 있으면(`document.hidden`) 즉시 양보한다 — 앱을 바꾸자마자 변환을 눌렀을 때
+ *   `requestAnimationFrame` 이 오지 않아 진행률이 0% 에 멈춘 것처럼 보이는 일을 막는다.
+ * - 숨겨진 뒤에도 한 번은 페인트를 기다리지 못할 수 있으므로, rAF 가 오지 않으면 안전 시간 뒤에 진행한다.
+ */
 export function nextPaint(): Promise<void> {
   return new Promise((resolve) => {
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => resolve());
-    } else {
-      window.setTimeout(resolve, 0);
+    if (typeof document !== 'undefined' && document.hidden) {
+      resolve();
+      return;
     }
+    if (typeof requestAnimationFrame === 'function') {
+      let settled = false;
+      let fallbackTimer = 0;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (fallbackTimer) window.clearTimeout(fallbackTimer);
+        resolve();
+      };
+      requestAnimationFrame(finish);
+      fallbackTimer = window.setTimeout(finish, 120);
+      return;
+    }
+    window.setTimeout(resolve, 0);
   });
 }
 
