@@ -155,10 +155,13 @@ async function capturePhotoWithImageCapture(stream: MediaStream | null): Promise
 /**
  * 실시간 문서 가이드 카메라 모달.
  *
- * - `getUserMedia({ facingMode: 'environment', width: { ideal: 3840 }, height: { ideal: 2160 } })` — 4K 요청
- *   (기기가 1080p까지만 지원하면 브라우저가 자동 협상). 셔터 시 `ImageCapture.takePhoto()` 로 센서의
- *   실제 고화질 사진을 우선 캡처하고, 미지원(iOS Safari 등) · 실패 시 `<video>` 프레임 캡처로 자동 폴백한다.
- *   실시간 가이드 검출은 기존 150ms · 최대 320px 저해상도 프레임을 그대로 써 성능을 보존한다.
+ * - `getUserMedia({ facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } })` — 프리뷰는
+ *   **720p 경량 스트림** 요청(4K 3840×2160 대비 픽셀 1/9 로 CPU · 발열 · 렉 대폭 감소, 기기 지원에 따라 브라우저가 자동 협상).
+ *   셔터 시 `ImageCapture.takePhoto()` 로 센서의 실제 고화질 정지 사진(기기 최대 해상도)을 우선 캡처해 결과물 화질 손해는 없고,
+ *   미지원(iOS Safari 등) · 실패 시 `<video>` 프레임 캡처로 자동 폴백한다. 실시간 가이드 검출은 기존 150ms · 최대 320px
+ *   저해상도 프레임을 그대로 쓴다. 실시간 가이드 검출과 정지 촬영 · 보정 모달 재검출은 같은 기준
+ *   (`detectCornersWithDocAligner` 기본값 · 저조도 110~150 폴백 재시도 유지)으로 동작해 화면의 초록 테두리와
+ *   촬영 후 결과가 어긋나지 않는다.
  * - 카메라가 열리면 **경량 테두리 인식(DocAligner lcnet100 · CDN 지연 로딩)** 을 백그라운드로 준비하고,
  *   준비되는 동안 · 실패/오프라인일 때는 기존 0KB `detectDocumentCorners()` 로 자동 폴백한다.
  * - 150ms 주기로 저해상도 프레임을 검출해 **EMA 스무딩(`CornerSmoother`)** 된 4모서리로 투명
@@ -504,9 +507,9 @@ export default function ScanCameraModal({
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: 'environment' },
-            // 4K 요청 — 기기가 1080p까지만 지원하면 브라우저가 자동으로 협상한다.
-            width: { ideal: 3840 },
-            height: { ideal: 2160 },
+            // 프리뷰는 720p 경량 스트림(4K 대비 픽셀 1/9) — 촬영은 takePhoto() 고화질 정지 사진으로 한다.
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
           },
           audio: false,
         });

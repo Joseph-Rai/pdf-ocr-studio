@@ -25,6 +25,8 @@
  *     휘도 2%·98% 퍼센타일 스트레치 + 평균에 따른 적응형 감마(0.5~0.7)로 종이/배경 경계를 살린 뒤 추론한다.
  *   - 밝은 프레임(평균 ≥ 110)은 전처리하지 않는다(0회귀 · 추가 비용 0).
  *   - 1차 추론이 null 이고 프레임이 다소 어둡기만 하면(110 ≤ 평균 < 150) 보정본으로 1회만 재시도한다.
+ *     실시간 카메라 프리뷰 · 정지 촬영 · 보정 모달 모두 기본 `true`(폴백 재시도 유지)로 같은 기준을 쓴다 —
+ *     프리뷰에서 초록 테두리가 뜬 프레임과 촬영 후 결과가 어긋나지 않게 하기 위해서다.
  *
  * 모델 세션이 준비되지 않았거나 추론이 실패하면 호출부(`detectDocumentCornersSmart`)가
  * 기존 0KB `detectDocumentCorners()` 로 자동 폴백한다.
@@ -749,6 +751,15 @@ export function postprocessDocAlignerHeatmap(
   };
 }
 
+/** `detectCornersWithDocAligner` · `detectDocumentCornersSmart` 공용 옵션 */
+export interface DocAlignerDetectOptions {
+  /**
+   * 1차 추론이 null 일 때 다소 어두운 프레임(110 ≤ 평균 < 150)을 보정본으로 한 번 더 추론할지 여부.
+   * 기본 `true` — 실시간 카메라 프리뷰 · 정지 촬영 · 보정 모달 재검출 모두 기본값 그대로 쓴다.
+   */
+  allowLowLightRetry?: boolean;
+}
+
 /**
  * DocAligner 세션으로 문서 4모서리를 감지한다.
  * 세션이 준비되지 않았으면 `null` 을 돌려준다(호출부에서 0KB 폴백).
@@ -756,7 +767,9 @@ export function postprocessDocAlignerHeatmap(
  */
 export async function detectCornersWithDocAligner(
   source: ImageData | HTMLCanvasElement,
+  options?: DocAlignerDetectOptions,
 ): Promise<DocAlignerDetectionResult | null> {
+  const allowLowLightRetry = options?.allowLowLightRetry !== false;
   const session = cachedSession;
   if (!session) return null;
   const imageData = sourceToImageData(source);
@@ -819,6 +832,7 @@ export async function detectCornersWithDocAligner(
   // 1차 추론이 실패(null)했고 프레임이 다소 어둡기만 하면(110~150) 보정본으로 1회만 재시도한다.
   // (밝은 프레임의 실패는 재시도하지 않아 정상 환경 속도에 영향이 없다)
   if (
+    allowLowLightRetry &&
     !parsed &&
     !lowLightBoosted &&
     frameStats.mean < DOCALIGNER_LOWLIGHT_FALLBACK_MEAN_THRESHOLD
@@ -863,11 +877,12 @@ export async function detectCornersWithDocAligner(
  */
 export async function detectDocumentCornersSmart(
   source: ImageData | HTMLCanvasElement,
+  options?: DocAlignerDetectOptions,
 ): Promise<CornerDetectionResult | null> {
   const imageData = sourceToImageData(source);
   if (isDocAlignerSessionReady()) {
     try {
-      return await detectCornersWithDocAligner(imageData);
+      return await detectCornersWithDocAligner(imageData, options);
     } catch {
       // 추론 오류는 조용히 0KB 방식으로 폴백한다.
     }
