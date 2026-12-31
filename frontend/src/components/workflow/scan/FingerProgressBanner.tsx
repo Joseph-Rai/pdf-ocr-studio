@@ -3,13 +3,18 @@ import { cn } from '../../../utils/cn';
 
 /**
  * 상단 고정(fixed) 손가락 지우기 진행 배너의 상태.
- * - `preparing`: 지우기 도구를 처음 준비하는 중 — 숫자(% · MB) 없이 `지우기 도구 준비 중…` + indeterminate 바만 보여 준다
- * - `restoring`: 선택한 손가락 영역을 실제로 지우는 중(잠시 화면이 멈춰 보일 수 있음)
+ * - `preparing`: 지우기 도구를 처음 준비하는 중 — 숫자(% · MB) 없이 문구 + indeterminate 바만 보여 준다
+ *   · `stage = 'checking'`(준비 시작)
+ *   · `stage = 'downloading'`(첫 다운로드 — `처음 준비 중…` / `다음부턴 훨씬 빨라요`)
+ *   · `stage = 'initializing'`(이미 받아 둔 도구를 불러와 준비만 — `지우기 도구 불러오는 중…`)
+ * - `restoring`: 선택한 손가락 영역을 지우는 중(백그라운드에서 처리되어 화면은 그대로 쓸 수 있다)
  * - `done`: 방금 지우기를 마침 — 잠깐 보여 주고 자동으로 숨긴다
  * - `warn`: 취소 · 실패 안내 — 잠깐 보여 주고 자동으로 숨긴다
  */
+export type FingerPrepareStage = 'checking' | 'downloading' | 'initializing';
+
 export type FingerBannerState =
-  | { kind: 'preparing' }
+  | { kind: 'preparing'; stage?: FingerPrepareStage }
   | { kind: 'restoring' }
   | { kind: 'done'; message: string }
   | { kind: 'warn'; message: string };
@@ -33,11 +38,20 @@ export interface FingerProgressBannerProps {
  */
 export default function FingerProgressBanner({ state, onCancel }: FingerProgressBannerProps) {
   if (!state) return null;
+  const prepareStage: FingerPrepareStage =
+    state.kind === 'preparing' ? (state.stage ?? 'checking') : 'checking';
+  const preparingTitle =
+    prepareStage === 'downloading'
+      ? '처음 준비 중…'
+      : prepareStage === 'initializing'
+        ? '지우기 도구 불러오는 중…'
+        : '지우기 도구 준비 중…';
 
   return (
     <div
       data-testid="finger-progress-banner"
       data-state={state.kind}
+      data-stage={state.kind === 'preparing' ? prepareStage : undefined}
       role="status"
       aria-live="polite"
       className="pointer-events-none fixed left-1/2 top-[max(0.75rem,env(safe-area-inset-top))] z-[120] w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2 overflow-hidden rounded-2xl border border-white/10 bg-slate-900/90 text-white shadow-xl shadow-slate-950/30 backdrop-blur-md"
@@ -62,12 +76,22 @@ export default function FingerProgressBanner({ state, onCancel }: FingerProgress
         )}
         <div className="min-w-0">
           {state.kind === 'preparing' ? (
-            <p
-              data-testid="finger-progress-banner-text"
-              className="whitespace-nowrap text-[12.5px] font-semibold leading-5"
-            >
-              지우기 도구 준비 중…
-            </p>
+            <>
+              <p
+                data-testid="finger-progress-banner-text"
+                className="whitespace-nowrap text-[12.5px] font-semibold leading-5"
+              >
+                {preparingTitle}
+              </p>
+              {prepareStage === 'downloading' && (
+                <p
+                  data-testid="finger-progress-banner-sub"
+                  className="whitespace-nowrap text-[11px] leading-4 text-slate-300"
+                >
+                  다음부턴 훨씬 빨라요
+                </p>
+              )}
+            </>
           ) : state.kind === 'restoring' ? (
             <>
               <p
@@ -80,7 +104,7 @@ export default function FingerProgressBanner({ state, onCancel }: FingerProgress
                 data-testid="finger-progress-banner-sub"
                 className="whitespace-nowrap text-[11px] leading-4 text-slate-300"
               >
-                잠시 화면이 멈춘 듯 보여도 곧 마무리돼요
+                잠시만 기다려 주세요 · 화면은 그대로 쓸 수 있어요
               </p>
             </>
           ) : (

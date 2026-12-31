@@ -5,6 +5,9 @@
  * - 모델 `docaligner-lcnet100.onnx` (kittypdf/DocAligner-ONNX · Apache-2.0 · 4,767,987 B ·
  *   SHA-256 `f4117b78…e79594e` 고정)은 앱 정적 번들 · 서버에 포함하지 않고 Hugging Face CDN
  *   (커밋 고정 URL)에서만 내려받는다. `.onnx`/`.wasm` 파일은 저장소에 넣지 않는다.
+ * - **전용 Web Worker (`workers/onnxWorker.ts`) 실행이 기본 경로** — 세션 초기화(4.8MB 모델 컴파일)와
+ *   150ms 주기 카메라 감지 추론이 메인 스레드를 막지 않는다. Worker 미지원 · 생성 실패 환경에서는 기존
+ *   메인 스레드 구현으로 조용히 폴백한다(같은 계산식 · 같은 결과).
  * - `modelLoader.fetchModelWithProgress` 로 Cache API 영구 캐시 + `ReadableStream` 진행률 +
  *   SHA-256 무결성 검증 + `AbortSignal` 취소를 그대로 사용한다.
  * - 백엔드는 `uvdoc.ts` 와 같은 패턴: WebGPU 우선(`onnxruntime-web/webgpu`) →
@@ -38,53 +41,75 @@ import {
   detectDocumentCorners,
   type CornerDetectionResult,
   type DocCorners,
-  type Point,
 } from './docScan';
+import {
+  ONNX_MODEL_SPECS,
+  ONNX_ORT_VERSION,
+  ONNX_ORT_WASM_PATH,
+  type OnnxProvider,
+} from './onnxModels';
+import {
+  DOCALIGNER_HEATMAP_SIZE,
+  DOCALIGNER_HEATMAP_THRESHOLD,
+  DOCALIGNER_INPUT_SIZE,
+  DOCALIGNER_LOWLIGHT_FALLBACK_MEAN_THRESHOLD,
+  DOCALIGNER_LOWLIGHT_GAMMA_MAX,
+  DOCALIGNER_LOWLIGHT_GAMMA_MIN,
+  DOCALIGNER_LOWLIGHT_MEAN_THRESHOLD,
+  DOCALIGNER_LOWLIGHT_MIN_RANGE,
+  DOCALIGNER_LOWLIGHT_STRETCH_HIGH_PCT,
+  DOCALIGNER_LOWLIGHT_STRETCH_LOW_PCT,
+  analyzeDocAlignerLuminance,
+  boostDocAlignerLowLight,
+  lowLightGammaForMean,
+  postprocessDocAlignerHeatmap,
+  preprocessDocAlignerPixels,
+  type DocAlignerLuminanceStats,
+} from './onnxMath';
+import {
+  OnnxWorkerFallbackError,
+  createWorkerSessionHandle,
+  getWorkerModelProvider,
+  isOnnxWorkerBackendActive,
+  isWorkerModelReady,
+  loadModelInWorker,
+  noteWorkerProvider,
+  runDocAlignerInWorker,
+  subscribeWorkerModelProvider,
+} from './onnxWorkerClient';
 import type { InferenceSession } from 'onnxruntime-web/wasm';
 
-export const DOCALIGNER_MODEL_URL =
-  'https://huggingface.co/kittypdf/DocAligner-ONNX/resolve/b5bcc39f281246b5a62ee671bb262b82f7f00328/docaligner-lcnet100.onnx';
-export const DOCALIGNER_MODEL_SHA256 =
-  'f4117b786e3a18470f3865c93f3c2bd69d9b998edd60f385574a5c665e79594e';
-export const DOCALIGNER_MODEL_SIZE_BYTES = 4767987;
+export const DOCALIGNER_MODEL_URL = ONNX_MODEL_SPECS.docaligner.url;
+export const DOCALIGNER_MODEL_SHA256 = ONNX_MODEL_SPECS.docaligner.sha256;
+export const DOCALIGNER_MODEL_SIZE_BYTES = ONNX_MODEL_SPECS.docaligner.sizeBytes;
 
 /** `onnxruntime-web` 패키지 버전 고정 (package.json 과 동일 · jsDelivr CDN 경로에 사용) */
-export const DOCALIGNER_ORT_VERSION = '1.31.1';
+export const DOCALIGNER_ORT_VERSION = ONNX_ORT_VERSION;
 /** 정적 빌드에 `.wasm` 을 포함하지 않고 jsDelivr 버전 고정 CDN 에서만 받는다. */
-export const DOCALIGNER_ORT_WASM_PATH = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${DOCALIGNER_ORT_VERSION}/dist/`;
+export const DOCALIGNER_ORT_WASM_PATH = ONNX_ORT_WASM_PATH;
 
-/** 모델 입력 크기 (정사각 256×256 스트레치) */
-export const DOCALIGNER_INPUT_SIZE = 256;
-/** 출력 heatmap 한 변 (128×128 = 입력의 1/2 해상도) */
-export const DOCALIGNER_HEATMAP_SIZE = 128;
-/** heatmap peak 임계값 — 공식 기본값 0.3 보다 낮춰 저조도에서 약한 모서리 응답을 살린다(문서 없는 배경 실측 peak < 0.03) */
-export const DOCALIGNER_HEATMAP_THRESHOLD = 0.2;
-
-/** 이 평균 휘도(0~255) 미만이면 저조도로 보고 추론 입력에만 밝기 · 대비 보정을 적용한다 */
-export const DOCALIGNER_LOWLIGHT_MEAN_THRESHOLD = 110;
-/** 1차 추론 실패(null) 시 보정본으로 한 번 더 시도하는 상한 평균 휘도(이보다 밝으면 재시도하지 않는다) */
-export const DOCALIGNER_LOWLIGHT_FALLBACK_MEAN_THRESHOLD = 150;
-/** 적응형 감마 범위 — 어두울수록 낮은 값(밝게) */
-export const DOCALIGNER_LOWLIGHT_GAMMA_MIN = 0.5;
-export const DOCALIGNER_LOWLIGHT_GAMMA_MAX = 0.7;
-/** 퍼센타일 스트레치 하한 · 상한 (%) */
-export const DOCALIGNER_LOWLIGHT_STRETCH_LOW_PCT = 2;
-export const DOCALIGNER_LOWLIGHT_STRETCH_HIGH_PCT = 98;
-/** 스트레치 구간이 이보다 좁으면(단색에 가까운 프레임) 이 폭으로 벌려 노이즈 폭주를 막는다 */
-export const DOCALIGNER_LOWLIGHT_MIN_RANGE = 0.08;
-
-export interface DocAlignerLuminanceStats {
-  /** 평균 휘도 (0~255) */
-  mean: number;
-  /** 2% · 98% 휘도 퍼센타일 (0~255) */
-  p2: number;
-  p98: number;
-}
+export {
+  DOCALIGNER_HEATMAP_SIZE,
+  DOCALIGNER_HEATMAP_THRESHOLD,
+  DOCALIGNER_INPUT_SIZE,
+  DOCALIGNER_LOWLIGHT_FALLBACK_MEAN_THRESHOLD,
+  DOCALIGNER_LOWLIGHT_GAMMA_MAX,
+  DOCALIGNER_LOWLIGHT_GAMMA_MIN,
+  DOCALIGNER_LOWLIGHT_MEAN_THRESHOLD,
+  DOCALIGNER_LOWLIGHT_MIN_RANGE,
+  DOCALIGNER_LOWLIGHT_STRETCH_HIGH_PCT,
+  DOCALIGNER_LOWLIGHT_STRETCH_LOW_PCT,
+  analyzeDocAlignerLuminance,
+  boostDocAlignerLowLight,
+  lowLightGammaForMean,
+  postprocessDocAlignerHeatmap,
+  type DocAlignerLuminanceStats,
+};
 
 const CORNER_KEYS: Array<keyof DocCorners> = ['tl', 'tr', 'br', 'bl'];
 
 /** 실제 추론에 사용된 실행 백엔드 */
-export type DocAlignerProvider = 'webgpu' | 'wasm';
+export type DocAlignerProvider = OnnxProvider;
 
 export interface DocAlignerDetectionResult extends CornerDetectionResult {
   /** 모서리별 신뢰도(해당 heatmap 채널 peak 0~1) */
@@ -109,6 +134,8 @@ export interface DocAlignerDetectionResult extends CornerDetectionResult {
 
 type OrtModule = typeof import('onnxruntime-web/wasm');
 type WebgpuOrtModule = typeof import('onnxruntime-web/webgpu');
+
+/* ─────────────── 메인 스레드 폴백 경로(Worker 미지원 환경) 전용 상태 ─────────────── */
 
 let wasmOrtPromise: Promise<OrtModule> | null = null;
 let webgpuOrtPromise: Promise<WebgpuOrtModule> | null = null;
@@ -199,13 +226,20 @@ function setActiveProvider(provider: DocAlignerProvider): void {
 
 /** 실제 사용된(또는 사용 중인) 실행 백엔드를 돌려준다. 아직 세션 전이면 null */
 export function getActiveDocAlignerProvider(): DocAlignerProvider | null {
+  if (isOnnxWorkerBackendActive()) return getWorkerModelProvider('docaligner');
   return activeProvider;
 }
 
 /** 백엔드 변경(예: WebGPU → WASM 자동 폴백) 구독 */
-export function subscribeDocAlignerProvider(listener: (provider: DocAlignerProvider) => void): () => void {
+export function subscribeDocAlignerProvider(
+  listener: (provider: DocAlignerProvider) => void,
+): () => void {
   providerListeners.add(listener);
-  return () => providerListeners.delete(listener);
+  const offWorker = subscribeWorkerModelProvider('docaligner', listener);
+  return () => {
+    providerListeners.delete(listener);
+    offWorker();
+  };
 }
 
 /** 브라우저가 WebGPU 어댑터를 제공하는지 확인한다(실패 시 Wasm). */
@@ -229,22 +263,14 @@ async function detectWebGpuSupport(): Promise<boolean> {
   return webgpuSupportPromise;
 }
 
-/** 모델 세션이 이미 메모리에 준비되어 있는지 */
+/** 모델 세션이 이미 메모리에 준비되어 있는지 (Worker 경로는 Worker RAM 세션 미러) */
 export function isDocAlignerSessionReady(): boolean {
+  if (isOnnxWorkerBackendActive()) return isWorkerModelReady('docaligner');
   return cachedSession !== null;
 }
 
-/**
- * DocAligner(lcnet100) 세션을 준비한다 (모듈 싱글톤 캐싱 — 한 번 초기화되면 재사용).
- *
- * 1) Hugging Face CDN(커밋 고정 URL)에서 `fetchModelWithProgress` 로 다운로드
- *    (Cache API 영구 캐시 · 스트리밍 진행률 · SHA-256 검증 · AbortSignal 취소)
- * 2) WebGPU 지원 환경이면 `onnxruntime-web/webgpu` 로 세션 생성(`executionProviders: ['webgpu', 'wasm']`).
- *    세션 생성이 실패하면 즉시 `onnxruntime-web/wasm` 단일 스레드(`['wasm']`)로 자동 폴백한다.
- *
- * 진행 중에 여러 호출부가 붙어도(onProgress 리스너 공유) 다운로드는 한 번만 일어난다.
- */
-export async function loadDocAlignerSession(
+/** 메인 스레드 폴백 — DocAligner(lcnet100) 세션 준비 (모듈 싱글톤 캐싱). */
+async function loadDocAlignerSessionLegacy(
   onProgress?: (progress: ModelProgress) => void,
   signal?: AbortSignal,
 ): Promise<InferenceSession> {
@@ -330,6 +356,38 @@ export async function loadDocAlignerSession(
   }
 }
 
+/**
+ * DocAligner(lcnet100) 세션을 준비한다 (모듈 싱글톤 캐싱 — 한 번 초기화되면 재사용).
+ *
+ * 1) Hugging Face CDN(커밋 고정 URL)에서 `fetchModelWithProgress` 로 다운로드
+ *    (Cache API 영구 캐시 · 스트리밍 진행률 · SHA-256 검증 · AbortSignal 취소)
+ * 2) 기본은 전용 Web Worker 안에서 세션을 만든다(메인 스레드 블로킹 0 · ES module worker).
+ *    Worker 미지원 · 생성 실패 환경에서는 기존 메인 스레드 구현으로 폴백한다.
+ * 3) WebGPU 지원 환경이면 `['webgpu', 'wasm']` 세션 → 실패 시 즉시 WASM 단일 스레드로 자동 폴백.
+ */
+export async function loadDocAlignerSession(
+  onProgress?: (progress: ModelProgress) => void,
+  signal?: AbortSignal,
+): Promise<InferenceSession> {
+  if (signal?.aborted) throw createAbortError();
+  if (isOnnxWorkerBackendActive()) {
+    try {
+      const provider = await loadModelInWorker(
+        'docaligner',
+        onProgress,
+        signal,
+        '테두리 인식 준비가 취소되었습니다.',
+      );
+      setActiveProvider(provider);
+      return createWorkerSessionHandle<InferenceSession>('docaligner');
+    } catch (error) {
+      if (!(error instanceof OnnxWorkerFallbackError)) throw error;
+      // Worker 경로를 쓸 수 없음 → 아래 메인 스레드 구현으로 폴백
+    }
+  }
+  return loadDocAlignerSessionLegacy(onProgress, signal);
+}
+
 /** WebGPU 세션이 추론에 실패했을 때 모델 바이트로 WASM 단일 스레드 세션을 다시 만든다. */
 async function rebuildWasmSession(): Promise<InferenceSession> {
   if (!cachedModelBytes) {
@@ -353,11 +411,12 @@ async function runDocAlignerInference(
 ): Promise<Record<string, import('onnxruntime-web/wasm').OnnxValue>> {
   const ort = provider === 'webgpu' ? await loadWebgpuOrt() : await loadWasmOrt();
   const inputName = session.inputNames?.[0] ?? 'img';
-  const inputTensor = new ort.Tensor(
-    'float32',
-    input,
-    [1, 3, DOCALIGNER_INPUT_SIZE, DOCALIGNER_INPUT_SIZE],
-  );
+  const inputTensor = new ort.Tensor('float32', input, [
+    1,
+    3,
+    DOCALIGNER_INPUT_SIZE,
+    DOCALIGNER_INPUT_SIZE,
+  ]);
   // 전역 ORT 직렬화 락 — 카메라 감지 루프와 스캔 보정 큐가 동시에 같은 세션을 호출해도
   // 추론이 겹치지 않게 한다(단일 스레드 WASM · proxy:false 환경에서의 세션 충돌 방지).
   return runOrtExclusive(() => session.run({ [inputName]: inputTensor }));
@@ -377,378 +436,7 @@ function sourceToImageData(source: ImageData | HTMLCanvasElement): ImageData {
  * 종횡비 그대로 256×256 으로 스트레치한다(레터박스 없음 — DocAligner 공식 전처리와 동일).
  */
 export function preprocessDocAlignerInput(imageData: ImageData): Float32Array {
-  const sw = imageData.width;
-  const sh = imageData.height;
-  const data = imageData.data;
-  const dst = DOCALIGNER_INPUT_SIZE;
-  const plane = dst * dst;
-  const out = new Float32Array(plane * 3);
-
-  const x0s = new Int32Array(dst);
-  const x1s = new Int32Array(dst);
-  const txs = new Float32Array(dst);
-  for (let x = 0; x < dst; x += 1) {
-    const sx = ((x + 0.5) * sw) / dst - 0.5;
-    if (sx <= 0) {
-      x0s[x] = 0;
-      x1s[x] = 0;
-      txs[x] = 0;
-    } else if (sx >= sw - 1) {
-      x0s[x] = sw - 1;
-      x1s[x] = sw - 1;
-      txs[x] = 0;
-    } else {
-      const x0 = Math.floor(sx);
-      x0s[x] = x0;
-      x1s[x] = Math.min(sw - 1, x0 + 1);
-      txs[x] = sx - x0;
-    }
-  }
-
-  for (let y = 0; y < dst; y += 1) {
-    const sy = ((y + 0.5) * sh) / dst - 0.5;
-    let y0: number;
-    let y1: number;
-    let ty: number;
-    if (sy <= 0) {
-      y0 = 0;
-      y1 = 0;
-      ty = 0;
-    } else if (sy >= sh - 1) {
-      y0 = sh - 1;
-      y1 = sh - 1;
-      ty = 0;
-    } else {
-      y0 = Math.floor(sy);
-      y1 = Math.min(sh - 1, y0 + 1);
-      ty = sy - y0;
-    }
-    const w0 = 1 - ty;
-    const row0 = y0 * sw;
-    const row1 = y1 * sw;
-    const rowOut = y * dst;
-    for (let x = 0; x < dst; x += 1) {
-      const xa = x0s[x];
-      const xb = x1s[x];
-      const tx = txs[x];
-      const wa = 1 - tx;
-      const i00 = (row0 + xa) * 4;
-      const i10 = (row0 + xb) * 4;
-      const i01 = (row1 + xa) * 4;
-      const i11 = (row1 + xb) * 4;
-      const w00 = wa * w0;
-      const w10 = tx * w0;
-      const w01 = wa * ty;
-      const w11 = tx * ty;
-      const r =
-        data[i00] * w00 + data[i10] * w10 + data[i01] * w01 + data[i11] * w11;
-      const g =
-        data[i00 + 1] * w00 + data[i10 + 1] * w10 + data[i01 + 1] * w01 + data[i11 + 1] * w11;
-      const b =
-        data[i00 + 2] * w00 + data[i10 + 2] * w10 + data[i01 + 2] * w01 + data[i11 + 2] * w11;
-      const p = rowOut + x;
-      // BGR 순서 · 0..1 정규화
-      out[p] = b / 255;
-      out[plane + p] = g / 255;
-      out[2 * plane + p] = r / 255;
-    }
-  }
-  return out;
-}
-
-/**
- * `[1, 3, 256, 256]` BGR 0..1 버퍼에서 휘도(Y) 평균과 2% · 98% 퍼센타일을 256빈 히스토그램으로 빠르게 구한다.
- * (65,536픽셀 순회 한 번 — 원본 ImageData 에는 아무것도 쓰지 않는다)
- */
-export function analyzeDocAlignerLuminance(input: Float32Array): DocAlignerLuminanceStats {
-  const plane = DOCALIGNER_INPUT_SIZE * DOCALIGNER_INPUT_SIZE;
-  const hist = new Uint32Array(256);
-  let sum = 0;
-  for (let i = 0; i < plane; i += 1) {
-    const b = input[i];
-    const g = input[plane + i];
-    const r = input[2 * plane + i];
-    let y = Math.round((0.114 * b + 0.587 * g + 0.299 * r) * 255);
-    if (y < 0) y = 0;
-    else if (y > 255) y = 255;
-    hist[y] += 1;
-    sum += y;
-  }
-  const lowCount = Math.floor(plane * (DOCALIGNER_LOWLIGHT_STRETCH_LOW_PCT / 100));
-  const highCount = Math.ceil(plane * (DOCALIGNER_LOWLIGHT_STRETCH_HIGH_PCT / 100));
-  let acc = 0;
-  let p2 = 0;
-  let p98 = 255;
-  let gotLow = false;
-  let gotHigh = false;
-  for (let v = 0; v < 256; v += 1) {
-    acc += hist[v];
-    if (!gotLow && acc > lowCount) {
-      p2 = v;
-      gotLow = true;
-    }
-    if (!gotHigh && acc >= highCount) {
-      p98 = v;
-      gotHigh = true;
-    }
-    if (gotLow && gotHigh) break;
-  }
-  if (p98 < p2) p98 = p2;
-  return { mean: sum / plane, p2, p98 };
-}
-
-/** 평균 휘도에 따른 적응형 감마 (어두울수록 작아 밝게) */
-export function lowLightGammaForMean(mean: number): number {
-  const t = Math.max(0, Math.min(1, (mean - 20) / 90));
-  return DOCALIGNER_LOWLIGHT_GAMMA_MIN + (DOCALIGNER_LOWLIGHT_GAMMA_MAX - DOCALIGNER_LOWLIGHT_GAMMA_MIN) * t;
-}
-
-/**
- * 저조도 보정 — 준비된 256×256 BGR 버퍼를 **제자리에서** 변환한다(원본 ImageData 아님).
- * ① 휘도 2%~98% 퍼센타일 스트레치(채널 비율 유지) → ② 적응형 감마(mean 기반 0.5~0.7)로 밝게.
- */
-export function boostDocAlignerLowLight(input: Float32Array, stats: DocAlignerLuminanceStats): void {
-  const plane = DOCALIGNER_INPUT_SIZE * DOCALIGNER_INPUT_SIZE;
-  let lo = stats.p2 / 255;
-  let hi = stats.p98 / 255;
-  if (hi - lo < DOCALIGNER_LOWLIGHT_MIN_RANGE) {
-    hi = Math.min(1, lo + DOCALIGNER_LOWLIGHT_MIN_RANGE);
-    if (hi - lo < DOCALIGNER_LOWLIGHT_MIN_RANGE) lo = Math.max(0, hi - DOCALIGNER_LOWLIGHT_MIN_RANGE);
-  }
-  const inv = 1 / (hi - lo);
-  const gamma = lowLightGammaForMean(stats.mean);
-  // 0~1 구간 1024단계 룩업 테이블 (BGR 3채널 × 65,536픽셀 pow 호출 제거)
-  const lut = new Float32Array(1025);
-  for (let i = 0; i <= 1024; i += 1) {
-    let v = (i / 1024 - lo) * inv;
-    if (v < 0) v = 0;
-    else if (v > 1) v = 1;
-    lut[i] = Math.pow(v, gamma);
-  }
-  const total = plane * 3;
-  for (let i = 0; i < total; i += 1) {
-    let idx = Math.round(input[i] * 1024);
-    if (idx < 0) idx = 0;
-    else if (idx > 1024) idx = 1024;
-    input[i] = lut[idx];
-  }
-}
-
-/** 0..255 히스토그램의 Otsu 임계값 (cv2.THRESH_OTSU 와 같은 between-class variance 최대화) */
-function otsuThresholdFromUint8Histogram(hist: Uint32Array, total: number): number {
-  let sum = 0;
-  for (let v = 0; v < 256; v += 1) sum += v * hist[v];
-  let sumB = 0;
-  let wB = 0;
-  let best = 0;
-  let bestVar = -1;
-  for (let t = 0; t < 256; t += 1) {
-    wB += hist[t];
-    if (wB === 0) continue;
-    const wF = total - wB;
-    if (wF === 0) break;
-    sumB += t * hist[t];
-    const mB = sumB / wB;
-    const mF = (sum - sumB) / wF;
-    const between = wB * wF * (mB - mF) * (mB - mF);
-    if (between > bestVar) {
-      bestVar = between;
-      best = t;
-    }
-  }
-  return best;
-}
-
-interface HeatCornerPoint {
-  peak: number;
-  x: number;
-  y: number;
-}
-
-/**
- * heatmap 한 채널에서 모서리 하나를 뽑는다 (DocAligner 공식 postprocess 와 동일).
- * 임계값 미만은 0 → 8비트 → Otsu 이진화 → 최대 면적 8-연결 요소의 무게중심 → 정규화 좌표.
- */
-function extractCornerFromHeatmapChannel(
-  heatmap: Float32Array,
-  offset: number,
-  gh: number,
-  gw: number,
-  threshold: number,
-): HeatCornerPoint | null {
-  const total = gh * gw;
-  let peak = 0;
-  for (let i = 0; i < total; i += 1) {
-    const v = heatmap[offset + i];
-    if (v > peak) peak = v;
-  }
-  if (peak < threshold) return null;
-
-  const q = new Uint8Array(total);
-  const hist = new Uint32Array(256);
-  let above = 0;
-  for (let i = 0; i < total; i += 1) {
-    const v = heatmap[offset + i];
-    if (v < threshold) continue;
-    let qv = Math.round(v * 255);
-    if (qv > 255) qv = 255;
-    if (qv < 1) qv = 1;
-    q[i] = qv;
-    hist[qv] += 1;
-    above += 1;
-  }
-  if (above === 0) return null;
-  hist[0] = total - above;
-  const t = otsuThresholdFromUint8Histogram(hist, total);
-
-  // Otsu 이진화(q > t) → 8-연결 요소 중 최대 면적의 무게중심
-  const labels = new Int32Array(total).fill(-1);
-  const queue = new Int32Array(total);
-  let bestArea = 0;
-  let bestSumX = 0;
-  let bestSumY = 0;
-  let nextId = 0;
-  for (let start = 0; start < total; start += 1) {
-    if (q[start] <= t || labels[start] !== -1) continue;
-    const id = nextId;
-    nextId += 1;
-    let head = 0;
-    let tail = 0;
-    queue[tail] = start;
-    tail += 1;
-    labels[start] = id;
-    let area = 0;
-    let sumX = 0;
-    let sumY = 0;
-    while (head < tail) {
-      const idx = queue[head];
-      head += 1;
-      area += 1;
-      const x = idx % gw;
-      const y = (idx - x) / gw;
-      sumX += x;
-      sumY += y;
-      for (let dy = -1; dy <= 1; dy += 1) {
-        const ny = y + dy;
-        if (ny < 0 || ny >= gh) continue;
-        for (let dx = -1; dx <= 1; dx += 1) {
-          if (dx === 0 && dy === 0) continue;
-          const nx = x + dx;
-          if (nx < 0 || nx >= gw) continue;
-          const n = ny * gw + nx;
-          if (q[n] > t && labels[n] === -1) {
-            labels[n] = id;
-            queue[tail] = n;
-            tail += 1;
-          }
-        }
-      }
-    }
-    if (area > bestArea) {
-      bestArea = area;
-      bestSumX = sumX;
-      bestSumY = sumY;
-    }
-  }
-  if (bestArea === 0) return null;
-  return {
-    peak,
-    // 픽셀 중심(+0.5)을 128×128 정규화 좌표로 — 256 입력 → 원본 정규화 좌표와 같다.
-    x: (bestSumX / bestArea + 0.5) / gw,
-    y: (bestSumY / bestArea + 0.5) / gh,
-  };
-}
-
-function shoelaceArea(points: Point[]): number {
-  let area = 0;
-  for (let i = 0; i < points.length; i += 1) {
-    const a = points[i];
-    const b = points[(i + 1) % points.length];
-    area += a.x * b.y - b.x * a.y;
-  }
-  return Math.abs(area) / 2;
-}
-
-function isConvexQuad(corners: DocCorners): boolean {
-  const pts = [corners.tl, corners.tr, corners.br, corners.bl];
-  let sign = 0;
-  for (let i = 0; i < 4; i += 1) {
-    const a = pts[i];
-    const b = pts[(i + 1) % 4];
-    const c = pts[(i + 2) % 4];
-    const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-    if (Math.abs(cross) < 1e-9) return false;
-    const s = cross > 0 ? 1 : -1;
-    if (sign === 0) sign = s;
-    else if (sign !== s) return false;
-  }
-  return true;
-}
-
-/**
- * heatmap `[1, 4, 128, 128]` → 정규화 4모서리 · 신뢰도.
- * 네 채널(tl, tr, br, bl) 중 하나라도 peak < `DOCALIGNER_HEATMAP_THRESHOLD`(0.2) 이거나 사각형 기하가 깨지면 null.
- */
-export function postprocessDocAlignerHeatmap(
-  heatmap: Float32Array,
-  gh: number,
-  gw: number,
-  sourceWidth: number,
-  sourceHeight: number,
-): Omit<
-  DocAlignerDetectionResult,
-  'preprocessMs' | 'inferenceMs' | 'postprocessMs' | 'provider' | 'frameLuminance' | 'lowLightBoosted'
-> | null {
-  const channelSize = gh * gw;
-  if (heatmap.length < 4 * channelSize) return null;
-  const points: HeatCornerPoint[] = [];
-  for (let c = 0; c < 4; c += 1) {
-    const point = extractCornerFromHeatmapChannel(
-      heatmap,
-      c * channelSize,
-      gh,
-      gw,
-      DOCALIGNER_HEATMAP_THRESHOLD,
-    );
-    if (!point) return null;
-    points.push(point);
-  }
-  const corners: DocCorners = {
-    tl: { x: points[0].x, y: points[0].y },
-    tr: { x: points[1].x, y: points[1].y },
-    br: { x: points[2].x, y: points[2].y },
-    bl: { x: points[3].x, y: points[3].y },
-  };
-  const all = [corners.tl, corners.tr, corners.br, corners.bl];
-  if (all.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
-  if (all.some((p) => p.x < -0.02 || p.x > 1.02 || p.y < -0.02 || p.y > 1.02)) return null;
-  const areaRatio = shoelaceArea(all);
-  if (areaRatio < 0.015 || areaRatio > 0.998) return null;
-  if (!isConvexQuad(corners)) return null;
-  // tl/tr/br/bl 순서가 뒤집힌 경우(위·아래 또는 좌·우 반전)는 버린다.
-  if (!(corners.tl.y + corners.tr.y < corners.bl.y + corners.br.y)) return null;
-  if (!(corners.tl.x + corners.bl.x < corners.tr.x + corners.br.x)) return null;
-
-  const cornerConfidences = {
-    tl: points[0].peak,
-    tr: points[1].peak,
-    br: points[2].peak,
-    bl: points[3].peak,
-  };
-  const confidence = Math.max(
-    0,
-    Math.min(1, Math.min(points[0].peak, points[1].peak, points[2].peak, points[3].peak)),
-  );
-  return {
-    corners,
-    confidence,
-    detected: true,
-    areaRatio,
-    cornerConfidences,
-    peaks: { ...cornerConfidences },
-    sourceWidth,
-    sourceHeight,
-  };
+  return preprocessDocAlignerPixels(imageData.data, imageData.width, imageData.height);
 }
 
 /** `detectCornersWithDocAligner` · `detectDocumentCornersSmart` 공용 옵션 */
@@ -760,12 +448,38 @@ export interface DocAlignerDetectOptions {
   allowLowLightRetry?: boolean;
 }
 
+/* ─────────────────────────── 기본 경로: Worker 실행 ─────────────────────────── */
+
+async function detectCornersWithDocAlignerViaWorker(
+  source: ImageData | HTMLCanvasElement,
+  options?: DocAlignerDetectOptions,
+): Promise<DocAlignerDetectionResult | null> {
+  const allowLowLightRetry = options?.allowLowLightRetry !== false;
+  if (!isWorkerModelReady('docaligner')) return null;
+  const imageData = sourceToImageData(source);
+  if (imageData.width < 8 || imageData.height < 8) return null;
+  // 사본의 buffer 만 넘긴다(transfer) — 호출부의 ImageData 는 0KB 폴백에 그대로 쓸 수 있다.
+  const copy = imageData.data.slice();
+  const { result } = await runDocAlignerInWorker(
+    imageData.width,
+    imageData.height,
+    copy.buffer as ArrayBuffer,
+    allowLowLightRetry,
+  );
+  if (!result) return null;
+  noteWorkerProvider('docaligner', result.provider);
+  setActiveProvider(result.provider);
+  return result;
+}
+
+/* ─────────────────────────── 폴백 경로: 메인 스레드 실행 ─────────────────────────── */
+
 /**
- * DocAligner 세션으로 문서 4모서리를 감지한다.
+ * DocAligner 세션으로 문서 4모서리를 감지한다(메인 스레드 폴백).
  * 세션이 준비되지 않았으면 `null` 을 돌려준다(호출부에서 0KB 폴백).
  * 추론 중 WebGPU 오류가 나면 즉시 WASM 세션으로 재생성해 한 번 더 시도한다.
  */
-export async function detectCornersWithDocAligner(
+async function detectCornersWithDocAlignerLegacy(
   source: ImageData | HTMLCanvasElement,
   options?: DocAlignerDetectOptions,
 ): Promise<DocAlignerDetectionResult | null> {
@@ -776,7 +490,7 @@ export async function detectCornersWithDocAligner(
   if (imageData.width < 8 || imageData.height < 8) return null;
 
   const startedAt = performance.now();
-  const input = preprocessDocAlignerInput(imageData);
+  const input = preprocessDocAlignerPixels(imageData.data, imageData.width, imageData.height);
   const frameStats = analyzeDocAlignerLuminance(input);
   // 저조도 프레임만 추론 입력 버퍼를 보정한다(원본 ImageData · 촬영 사진은 그대로).
   let lowLightBoosted = false;
@@ -868,6 +582,26 @@ export async function detectCornersWithDocAligner(
     frameLuminance: Math.round(frameStats.mean * 10) / 10,
     lowLightBoosted,
   };
+}
+
+/**
+ * DocAligner 세션으로 문서 4모서리를 감지한다.
+ * 기본은 전용 Web Worker 에서 실행하고, Worker 미지원 · 생성 실패 환경에서는 메인 스레드 구현으로 폴백한다.
+ * 세션이 준비되지 않았으면 `null` 을 돌려준다(호출부에서 0KB 폴백).
+ */
+export async function detectCornersWithDocAligner(
+  source: ImageData | HTMLCanvasElement,
+  options?: DocAlignerDetectOptions,
+): Promise<DocAlignerDetectionResult | null> {
+  if (isOnnxWorkerBackendActive()) {
+    try {
+      return await detectCornersWithDocAlignerViaWorker(source, options);
+    } catch (error) {
+      if (!(error instanceof OnnxWorkerFallbackError)) throw error;
+      // Worker 경로를 쓸 수 없음 → 아래 메인 스레드 구현으로 폴백
+    }
+  }
+  return detectCornersWithDocAlignerLegacy(source, options);
 }
 
 /**

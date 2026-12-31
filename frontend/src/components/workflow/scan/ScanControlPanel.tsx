@@ -13,6 +13,7 @@ import ModelProgressBar from '../ModelProgressBar';
 import { cn } from '../../../utils/cn';
 import type { ScanFilterMode } from '../../../utils/docScan';
 import type { ModelProgress } from '../../../utils/modelLoader';
+import { modelProgressLabel } from '../../../utils/modelProgressCopy';
 import { UVDOC_MODEL_SIZE_BYTES } from '../../../utils/uvdoc';
 
 export type BrushMode = 'none' | 'add' | 'erase';
@@ -275,6 +276,8 @@ export default function ScanControlPanel({
               loadedBytes={uvdocProgress.loadedBytes}
               totalBytes={uvdocProgress.totalBytes || UVDOC_MODEL_SIZE_BYTES}
               phase={uvdocProgress.phase}
+              label={modelProgressLabel('uvdoc', uvdocProgress.phase)}
+              ariaLabel="곡면 펴기 준비 진행률"
               onCancel={() => onToggleUvdoc(false)}
             />
             <p className="break-keep text-[11px] leading-snug text-slate-500">

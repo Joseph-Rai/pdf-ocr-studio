@@ -13,6 +13,7 @@ import ModelProgressBar from './ModelProgressBar';
 import { useScanQueueStore } from '../../store/useScanQueueStore';
 import { confirmCancelBatch } from '../../utils/alerts';
 import { cn } from '../../utils/cn';
+import { modelProgressLabel } from '../../utils/modelProgressCopy';
 import { UVDOC_MODEL_SIZE_BYTES } from '../../utils/uvdoc';
 
 /** 전부 성공 완료 토스트를 보여 주는 시간(약 2.5초) */
@@ -157,6 +158,7 @@ export default function ScanQueueProgressBar() {
             loadedBytes={modelProgress.loadedBytes}
             totalBytes={modelProgress.totalBytes || UVDOC_MODEL_SIZE_BYTES}
             phase={modelProgress.phase}
+            label={modelProgressLabel(modelProgress.model, modelProgress.phase)}
             onCancel={cancelBatch}
             className="rounded-2xl border-0 bg-transparent px-3.5 py-2.5"
           />

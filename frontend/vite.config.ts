@@ -52,6 +52,15 @@ export default defineConfig({
       },
     },
   },
+  // 온디바이스 AI 세션 초기화 · 추론을 맡는 전용 Worker(`src/workers/onnxWorker.ts`)는
+  // onnxruntime-web 을 동적 import(`import('onnxruntime-web/wasm' | '/webgpu')`)하므로
+  // 코드 스플리팅이 필요하다 → ES module worker 로 번들한다(`new Worker(new URL(...), { type: 'module' })`).
+  worker: {
+    format: 'es',
+    // Worker 번들에도 onnxruntime-web 의 `.wasm` 폴백 URL → CDN 변환을 적용한다
+    // (없으면 Worker 청크가 ort-wasm-simd-threaded*.wasm 14.8MB ~ 28.7MB 를 정적 에셋으로 복사한다).
+    plugins: () => [ortWasmCdnFallback()],
+  },
   build: {
     outDir: '../backend/src/main/resources/static',
     emptyOutDir: true,

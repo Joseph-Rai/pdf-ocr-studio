@@ -9,7 +9,28 @@
  * - `crypto.subtle.digest('SHA-256', ...)` 무결성 검증 옵션.
  */
 
-export type ModelLoadPhase = 'downloading' | 'verifying' | 'caching' | 'ready';
+export type ModelLoadPhase =
+  | 'checking'
+  | 'downloading'
+  | 'verifying'
+  | 'caching'
+  | 'initializing'
+  | 'running'
+  | 'ready';
+
+/**
+ * 아직 준비가 끝나지 않은 단계인지 — 다운로드(네트워크) · 캐시 확인 · RAM 초기화.
+ * `running`(실제 추론) · `ready` 는 준비 완료 이후 단계다.
+ */
+export function isModelPreparePhase(phase: ModelLoadPhase | null | undefined): boolean {
+  return (
+    phase === 'checking' ||
+    phase === 'downloading' ||
+    phase === 'verifying' ||
+    phase === 'caching' ||
+    phase === 'initializing'
+  );
+}
 
 export interface ModelProgress {
   /** 0~100 */
@@ -17,6 +38,8 @@ export interface ModelProgress {
   loadedBytes: number;
   totalBytes: number;
   phase: ModelLoadPhase;
+  /** 진행률을 내는 모델 — UI 가 문구를 고를 때만 쓴다(값 자체는 화면에 노출하지 않는다) */
+  model?: 'lama' | 'uvdoc' | 'docaligner';
 }
 
 export interface FetchModelOptions {

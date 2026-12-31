@@ -24,9 +24,12 @@ export function formatModelMegabytes(bytes: number): string {
 }
 
 const PHASE_LABEL: Record<ModelLoadPhase, string | null> = {
-  downloading: null,
+  checking: null,
+  downloading: '다음부턴 훨씬 빨라요',
   verifying: '거의 다 됐어요…',
   caching: '마지막 정리 중…',
+  initializing: '거의 다 됐어요…',
+  running: '처리하고 있어요…',
   ready: '준비 완료',
 };
 
@@ -50,15 +53,20 @@ export default function ModelProgressBar({
   const showCancel = Boolean(onCancel) && phase !== 'ready';
   const safeLoaded = Number.isFinite(loadedBytes) && loadedBytes > 0 ? loadedBytes : 0;
   const safeTotal = Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes : 0;
-  // 전체 크기를 모를 때(헤더 미노출 · 폴백 상수 없음)는 0% 로 멈추지 않고 받은 용량을 보여 준다.
+  // 전체 크기를 알 수 있는 다운로드 구간만 % 를 보여 준다.
+  // 캐시에서 불러와 초기화만 하는 구간(initializing) · 추론(running)은 숫자 없이 진행 바만 돈다.
+  const showPercent = phase !== 'checking' && phase !== 'initializing' && phase !== 'running';
   const hasTotal = safeTotal > 0;
-  const showReceivedBytes = !hasTotal && safeLoaded > 0;
+  const determinate = showPercent && hasTotal;
+  const showReceivedBytes = showPercent && !hasTotal && safeLoaded > 0;
   const receivedMegabytes = formatModelMegabytes(safeLoaded);
-  const labelText = hasTotal
-    ? `${label} (${clamped}%)`
-    : showReceivedBytes
-      ? `${label} (${receivedMegabytes}MB)`
-      : label;
+  const labelText = !showPercent
+    ? label
+    : hasTotal
+      ? `${label} (${clamped}%)`
+      : showReceivedBytes
+        ? `${label} (${receivedMegabytes}MB)`
+        : label;
 
   return (
     <div
@@ -66,7 +74,7 @@ export default function ModelProgressBar({
       data-phase={phase}
       data-loaded-bytes={Math.round(safeLoaded)}
       data-total-bytes={Math.round(safeTotal)}
-      data-indeterminate={hasTotal ? 'false' : 'true'}
+      data-indeterminate={determinate ? 'false' : 'true'}
       className={cn(
         'rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-2.5 text-slate-700',
         className,
@@ -99,7 +107,7 @@ export default function ModelProgressBar({
         aria-label={ariaLabel}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={hasTotal ? clamped : undefined}
+        aria-valuenow={determinate ? clamped : undefined}
         aria-valuetext={showReceivedBytes ? `${receivedMegabytes}MB` : undefined}
         className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-blue-100"
       >
@@ -107,9 +115,9 @@ export default function ModelProgressBar({
           data-testid="model-progress-fill"
           className={cn(
             'h-full rounded-full bg-blue-600 transition-[width] duration-150',
-            !hasTotal && 'w-1/2 animate-pulse',
+            !determinate && 'w-1/2 animate-pulse',
           )}
-          style={hasTotal ? { width: `${clamped}%` } : undefined}
+          style={determinate ? { width: `${clamped}%` } : undefined}
         />
       </div>
       {phaseLabel && (

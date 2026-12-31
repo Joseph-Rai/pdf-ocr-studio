@@ -338,8 +338,11 @@ async function processScanQueueItem(
             geomCanvas,
             maskResult.mask,
             (progress) => {
-              if (progress.phase !== 'ready') {
-                useScanQueueStore.setState({ modelProgress: progress });
+              if (progress.phase === 'running') {
+                // 실제 추론 단계 — '스캔 보정 중 (i / total · %)’ 진행 바로 넘긴다.
+                useScanQueueStore.setState({ modelProgress: null });
+              } else if (progress.phase !== 'ready') {
+                useScanQueueStore.setState({ modelProgress: { ...progress, model: 'lama' } });
               }
             },
             signal,
@@ -471,14 +474,17 @@ async function runLoop(): Promise<void> {
           percent: 0,
           loadedBytes: 0,
           totalBytes: UVDOC_MODEL_SIZE_BYTES,
-          phase: 'downloading',
+          phase: 'checking',
+          model: 'uvdoc',
         },
       });
       try {
         await loadUvdocSession({
           signal: controller.signal,
           onProgress: (progress) => {
-            if (abortController === controller) store.setState({ modelProgress: progress });
+            if (abortController === controller) {
+              store.setState({ modelProgress: { ...progress, model: 'uvdoc' } });
+            }
           },
         });
       } catch (error) {

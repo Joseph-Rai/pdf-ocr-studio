@@ -40,7 +40,7 @@ import {
   detectDocumentCornersSmart,
   isDocAlignerSessionReady,
 } from '../../utils/docAligner';
-import type { ModelProgress } from '../../utils/modelLoader';
+import { isModelPreparePhase, type ModelProgress } from '../../utils/modelLoader';
 import {
   dewarpWithUvdoc,
   loadUvdocSession,
@@ -1258,7 +1258,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       percent: 0,
       loadedBytes: 0,
       totalBytes: UVDOC_MODEL_SIZE_BYTES,
-      phase: 'downloading',
+      phase: 'checking',
+      model: 'uvdoc',
     });
     setMessage('곡면 펴기 기능을 준비하는 중… (처음 한 번만 준비합니다)');
     void (async () => {
@@ -1605,7 +1606,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         percent: 0,
         loadedBytes: 0,
         totalBytes: LAMA_MODEL_SIZE_BYTES,
-        phase: 'downloading',
+        phase: 'checking',
+        model: 'lama',
       });
     }
 
@@ -1809,11 +1811,22 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
 
   /**
    * 화면 상단 고정 배너 상태 — 손가락 지우기가 진행 중이면 진행(준비 · 복원)을, 아니면 방금 끝난 결과를 보여 준다.
-   * 준비 중에는 숫자(% · MB) 없이 `지우기 도구 준비 중…` + indeterminate 바만, 추론 단계(`phase === 'ready'`)는 `지우는 중`으로 바꾼다.
+   * 준비 중에는 숫자(% · MB) 없이 문구 + indeterminate 바만 보여 주고, 단계에 따라 문구를 구분한다.
+   *  · `downloading`(첫 다운로드) → `처음 준비 중…` + `다음부턴 훨씬 빨라요`
+   *  · `initializing`(이미 받아 둔 도구를 불러와 준비만) → `지우기 도구 불러오는 중…`
+   * 추론 단계(`running` 이후)는 `자연스럽게 지우는 중…`으로 바꾼다.
    */
+  const fingerInPrepare =
+    fingerPreparing && (fingerProgress === null || isModelPreparePhase(fingerProgress.phase));
+  const fingerPrepareStage =
+    fingerProgress?.phase === 'initializing'
+      ? ('initializing' as const)
+      : fingerProgress && fingerProgress.phase !== 'checking' && isModelPreparePhase(fingerProgress.phase)
+        ? ('downloading' as const)
+        : ('checking' as const);
   const fingerBannerState: FingerBannerState | null = fingerBusy
-    ? fingerPreparing && fingerProgress?.phase !== 'ready'
-      ? { kind: 'preparing' }
+    ? fingerInPrepare
+      ? { kind: 'preparing', stage: fingerPrepareStage }
       : { kind: 'restoring' }
     : fingerOutcome;
 
