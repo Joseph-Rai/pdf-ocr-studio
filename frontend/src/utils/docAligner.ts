@@ -16,9 +16,15 @@
  *   - 입력 `[1, 3, 256, 256]` float32 NCHW · **BGR 0..1** · cv2 `INTER_LINEAR`(하프픽셀 중심)
  *     로 256×256 **스트레치** 리사이즈(레터박스 · center crop 없음 — 공식 `preprocess` 와 동일)
  *   - 출력 `heatmap [1, 4, 128, 128]` — 채널 순서 **`[tl, tr, br, bl]`** (실측 확인)
- *   - 채널별 0.3 미만은 0 → 8비트 → **Otsu 이진화** → 최대 면적 8-연결 요소 무게중심 →
+ *   - 채널별 0.2 미만은 0 → 8비트 → **Otsu 이진화** → 최대 면적 8-연결 요소 무게중심 →
  *     정규화 좌표 `((cx + 0.5) / 128, (cy + 0.5) / 128)` (공식 `postprocess` 와 동일)
  *   - 모서리 신뢰도 = 해당 채널 heatmap peak(0~1), 전체 신뢰도 = 4모서리 peak 최솟값
+ *
+ * 저조도(어두운 방) 대응 — **추론 입력 버퍼에만** 적용하고 촬영 사진 · 원본 이미지에는 손대지 않는다:
+ *   - 256×256 BGR 버퍼의 휘도(Y) 평균을 재서 평균이 `DOCALIGNER_LOWLIGHT_MEAN_THRESHOLD`(110) 미만이면
+ *     휘도 2%·98% 퍼센타일 스트레치 + 평균에 따른 적응형 감마(0.5~0.7)로 종이/배경 경계를 살린 뒤 추론한다.
+ *   - 밝은 프레임(평균 ≥ 110)은 전처리하지 않는다(0회귀 · 추가 비용 0).
+ *   - 1차 추론이 null 이고 프레임이 다소 어둡기만 하면(110 ≤ 평균 < 150) 보정본으로 1회만 재시도한다.
  *
  * 모델 세션이 준비되지 않았거나 추론이 실패하면 호출부(`detectDocumentCornersSmart`)가
  * 기존 0KB `detectDocumentCorners()` 로 자동 폴백한다.
@@ -49,8 +55,29 @@ export const DOCALIGNER_ORT_WASM_PATH = `https://cdn.jsdelivr.net/npm/onnxruntim
 export const DOCALIGNER_INPUT_SIZE = 256;
 /** 출력 heatmap 한 변 (128×128 = 입력의 1/2 해상도) */
 export const DOCALIGNER_HEATMAP_SIZE = 128;
-/** heatmap peak 임계값 — DocAligner 공식 postprocess 기본값과 동일 */
-export const DOCALIGNER_HEATMAP_THRESHOLD = 0.3;
+/** heatmap peak 임계값 — 공식 기본값 0.3 보다 낮춰 저조도에서 약한 모서리 응답을 살린다(문서 없는 배경 실측 peak < 0.03) */
+export const DOCALIGNER_HEATMAP_THRESHOLD = 0.2;
+
+/** 이 평균 휘도(0~255) 미만이면 저조도로 보고 추론 입력에만 밝기 · 대비 보정을 적용한다 */
+export const DOCALIGNER_LOWLIGHT_MEAN_THRESHOLD = 110;
+/** 1차 추론 실패(null) 시 보정본으로 한 번 더 시도하는 상한 평균 휘도(이보다 밝으면 재시도하지 않는다) */
+export const DOCALIGNER_LOWLIGHT_FALLBACK_MEAN_THRESHOLD = 150;
+/** 적응형 감마 범위 — 어두울수록 낮은 값(밝게) */
+export const DOCALIGNER_LOWLIGHT_GAMMA_MIN = 0.5;
+export const DOCALIGNER_LOWLIGHT_GAMMA_MAX = 0.7;
+/** 퍼센타일 스트레치 하한 · 상한 (%) */
+export const DOCALIGNER_LOWLIGHT_STRETCH_LOW_PCT = 2;
+export const DOCALIGNER_LOWLIGHT_STRETCH_HIGH_PCT = 98;
+/** 스트레치 구간이 이보다 좁으면(단색에 가까운 프레임) 이 폭으로 벌려 노이즈 폭주를 막는다 */
+export const DOCALIGNER_LOWLIGHT_MIN_RANGE = 0.08;
+
+export interface DocAlignerLuminanceStats {
+  /** 평균 휘도 (0~255) */
+  mean: number;
+  /** 2% · 98% 휘도 퍼센타일 (0~255) */
+  p2: number;
+  p98: number;
+}
 
 const CORNER_KEYS: Array<keyof DocCorners> = ['tl', 'tr', 'br', 'bl'];
 
@@ -72,6 +99,10 @@ export interface DocAlignerDetectionResult extends CornerDetectionResult {
   provider: DocAlignerProvider;
   sourceWidth: number;
   sourceHeight: number;
+  /** 프레임 평균 휘도 (0~255, 256×256 추론 입력 기준) */
+  frameLuminance: number;
+  /** 저조도 보정본으로 추론했는지 (원본 이미지에는 적용하지 않음) */
+  lowLightBoosted: boolean;
 }
 
 type OrtModule = typeof import('onnxruntime-web/wasm');
@@ -423,6 +454,84 @@ export function preprocessDocAlignerInput(imageData: ImageData): Float32Array {
   return out;
 }
 
+/**
+ * `[1, 3, 256, 256]` BGR 0..1 버퍼에서 휘도(Y) 평균과 2% · 98% 퍼센타일을 256빈 히스토그램으로 빠르게 구한다.
+ * (65,536픽셀 순회 한 번 — 원본 ImageData 에는 아무것도 쓰지 않는다)
+ */
+export function analyzeDocAlignerLuminance(input: Float32Array): DocAlignerLuminanceStats {
+  const plane = DOCALIGNER_INPUT_SIZE * DOCALIGNER_INPUT_SIZE;
+  const hist = new Uint32Array(256);
+  let sum = 0;
+  for (let i = 0; i < plane; i += 1) {
+    const b = input[i];
+    const g = input[plane + i];
+    const r = input[2 * plane + i];
+    let y = Math.round((0.114 * b + 0.587 * g + 0.299 * r) * 255);
+    if (y < 0) y = 0;
+    else if (y > 255) y = 255;
+    hist[y] += 1;
+    sum += y;
+  }
+  const lowCount = Math.floor(plane * (DOCALIGNER_LOWLIGHT_STRETCH_LOW_PCT / 100));
+  const highCount = Math.ceil(plane * (DOCALIGNER_LOWLIGHT_STRETCH_HIGH_PCT / 100));
+  let acc = 0;
+  let p2 = 0;
+  let p98 = 255;
+  let gotLow = false;
+  let gotHigh = false;
+  for (let v = 0; v < 256; v += 1) {
+    acc += hist[v];
+    if (!gotLow && acc > lowCount) {
+      p2 = v;
+      gotLow = true;
+    }
+    if (!gotHigh && acc >= highCount) {
+      p98 = v;
+      gotHigh = true;
+    }
+    if (gotLow && gotHigh) break;
+  }
+  if (p98 < p2) p98 = p2;
+  return { mean: sum / plane, p2, p98 };
+}
+
+/** 평균 휘도에 따른 적응형 감마 (어두울수록 작아 밝게) */
+export function lowLightGammaForMean(mean: number): number {
+  const t = Math.max(0, Math.min(1, (mean - 20) / 90));
+  return DOCALIGNER_LOWLIGHT_GAMMA_MIN + (DOCALIGNER_LOWLIGHT_GAMMA_MAX - DOCALIGNER_LOWLIGHT_GAMMA_MIN) * t;
+}
+
+/**
+ * 저조도 보정 — 준비된 256×256 BGR 버퍼를 **제자리에서** 변환한다(원본 ImageData 아님).
+ * ① 휘도 2%~98% 퍼센타일 스트레치(채널 비율 유지) → ② 적응형 감마(mean 기반 0.5~0.7)로 밝게.
+ */
+export function boostDocAlignerLowLight(input: Float32Array, stats: DocAlignerLuminanceStats): void {
+  const plane = DOCALIGNER_INPUT_SIZE * DOCALIGNER_INPUT_SIZE;
+  let lo = stats.p2 / 255;
+  let hi = stats.p98 / 255;
+  if (hi - lo < DOCALIGNER_LOWLIGHT_MIN_RANGE) {
+    hi = Math.min(1, lo + DOCALIGNER_LOWLIGHT_MIN_RANGE);
+    if (hi - lo < DOCALIGNER_LOWLIGHT_MIN_RANGE) lo = Math.max(0, hi - DOCALIGNER_LOWLIGHT_MIN_RANGE);
+  }
+  const inv = 1 / (hi - lo);
+  const gamma = lowLightGammaForMean(stats.mean);
+  // 0~1 구간 1024단계 룩업 테이블 (BGR 3채널 × 65,536픽셀 pow 호출 제거)
+  const lut = new Float32Array(1025);
+  for (let i = 0; i <= 1024; i += 1) {
+    let v = (i / 1024 - lo) * inv;
+    if (v < 0) v = 0;
+    else if (v > 1) v = 1;
+    lut[i] = Math.pow(v, gamma);
+  }
+  const total = plane * 3;
+  for (let i = 0; i < total; i += 1) {
+    let idx = Math.round(input[i] * 1024);
+    if (idx < 0) idx = 0;
+    else if (idx > 1024) idx = 1024;
+    input[i] = lut[idx];
+  }
+}
+
 /** 0..255 히스토그램의 Otsu 임계값 (cv2.THRESH_OTSU 와 같은 between-class variance 최대화) */
 function otsuThresholdFromUint8Histogram(hist: Uint32Array, total: number): number {
   let sum = 0;
@@ -456,7 +565,7 @@ interface HeatCornerPoint {
 
 /**
  * heatmap 한 채널에서 모서리 하나를 뽑는다 (DocAligner 공식 postprocess 와 동일).
- * 0.3 미만은 0 → 8비트 → Otsu 이진화 → 최대 면적 8-연결 요소의 무게중심 → 정규화 좌표.
+ * 임계값 미만은 0 → 8비트 → Otsu 이진화 → 최대 면적 8-연결 요소의 무게중심 → 정규화 좌표.
  */
 function extractCornerFromHeatmapChannel(
   heatmap: Float32Array,
@@ -576,7 +685,7 @@ function isConvexQuad(corners: DocCorners): boolean {
 
 /**
  * heatmap `[1, 4, 128, 128]` → 정규화 4모서리 · 신뢰도.
- * 네 채널(tl, tr, br, bl) 중 하나라도 peak < 0.3 이거나 사각형 기하가 깨지면 null.
+ * 네 채널(tl, tr, br, bl) 중 하나라도 peak < `DOCALIGNER_HEATMAP_THRESHOLD`(0.2) 이거나 사각형 기하가 깨지면 null.
  */
 export function postprocessDocAlignerHeatmap(
   heatmap: Float32Array,
@@ -586,7 +695,7 @@ export function postprocessDocAlignerHeatmap(
   sourceHeight: number,
 ): Omit<
   DocAlignerDetectionResult,
-  'preprocessMs' | 'inferenceMs' | 'postprocessMs' | 'provider'
+  'preprocessMs' | 'inferenceMs' | 'postprocessMs' | 'provider' | 'frameLuminance' | 'lowLightBoosted'
 > | null {
   const channelSize = gh * gw;
   if (heatmap.length < 4 * channelSize) return null;
@@ -655,6 +764,13 @@ export async function detectCornersWithDocAligner(
 
   const startedAt = performance.now();
   const input = preprocessDocAlignerInput(imageData);
+  const frameStats = analyzeDocAlignerLuminance(input);
+  // 저조도 프레임만 추론 입력 버퍼를 보정한다(원본 ImageData · 촬영 사진은 그대로).
+  let lowLightBoosted = false;
+  if (frameStats.mean < DOCALIGNER_LOWLIGHT_MEAN_THRESHOLD) {
+    boostDocAlignerLowLight(input, frameStats);
+    lowLightBoosted = true;
+  }
   const preprocessMs = performance.now() - startedAt;
 
   let activeSession: InferenceSession = session;
@@ -675,33 +791,58 @@ export async function detectCornersWithDocAligner(
       throw error;
     }
   }
-  const inferenceMs = performance.now() - inferenceStart;
+  let inferenceMs = performance.now() - inferenceStart;
 
   const postStart = performance.now();
-  const outputName = activeSession.outputNames?.[0] ?? Object.keys(outputs)[0];
-  const tensor = outputs[outputName];
-  if (!tensor) throw new Error('테두리 인식 결과를 읽지 못했습니다.');
-  const dims = Array.from(tensor.dims ?? []);
-  const heatmap = tensor.data as Float32Array;
-  const gh = dims.length >= 4 ? Number(dims[2]) : 0;
-  const gw = dims.length >= 4 ? Number(dims[3]) : 0;
+  const parseOutputs = (currentSession: InferenceSession) => {
+    const outputName = currentSession.outputNames?.[0] ?? Object.keys(outputs)[0];
+    const tensor = outputs[outputName];
+    if (!tensor) throw new Error('테두리 인식 결과를 읽지 못했습니다.');
+    const dims = Array.from(tensor.dims ?? []);
+    const heatmap = tensor.data as Float32Array;
+    const gh = dims.length >= 4 ? Number(dims[2]) : 0;
+    const gw = dims.length >= 4 ? Number(dims[3]) : 0;
+    if (
+      dims.length < 4 ||
+      Number(dims[1]) !== 4 ||
+      gh < 8 ||
+      gw < 8 ||
+      !(heatmap instanceof Float32Array) ||
+      heatmap.length < 4 * gh * gw
+    ) {
+      throw new Error('테두리 인식 결과를 해석하지 못했습니다.');
+    }
+    return postprocessDocAlignerHeatmap(heatmap, gh, gw, imageData.width, imageData.height);
+  };
+  let parsed = parseOutputs(activeSession);
+
+  // 1차 추론이 실패(null)했고 프레임이 다소 어둡기만 하면(110~150) 보정본으로 1회만 재시도한다.
+  // (밝은 프레임의 실패는 재시도하지 않아 정상 환경 속도에 영향이 없다)
   if (
-    dims.length < 4 ||
-    Number(dims[1]) !== 4 ||
-    gh < 8 ||
-    gw < 8 ||
-    !(heatmap instanceof Float32Array) ||
-    heatmap.length < 4 * gh * gw
+    !parsed &&
+    !lowLightBoosted &&
+    frameStats.mean < DOCALIGNER_LOWLIGHT_FALLBACK_MEAN_THRESHOLD
   ) {
-    throw new Error('테두리 인식 결과를 해석하지 못했습니다.');
+    boostDocAlignerLowLight(input, frameStats);
+    lowLightBoosted = true;
+    const retryStart = performance.now();
+    try {
+      outputs = await runDocAlignerInference(activeSession, input, provider);
+      inferenceMs += performance.now() - retryStart;
+      parsed = parseOutputs(activeSession);
+    } catch (error) {
+      if (provider === 'webgpu') {
+        webgpuFailed = true;
+        console.warn('[docAligner] WebGPU 재시도 실패 → WASM으로 자동 폴백해 다시 실행합니다.', error);
+        activeSession = await rebuildWasmSession();
+        provider = 'wasm';
+        outputs = await runDocAlignerInference(activeSession, input, provider);
+        parsed = parseOutputs(activeSession);
+      } else {
+        throw error;
+      }
+    }
   }
-  const parsed = postprocessDocAlignerHeatmap(
-    heatmap,
-    gh,
-    gw,
-    imageData.width,
-    imageData.height,
-  );
   const postprocessMs = performance.now() - postStart;
   if (!parsed) return null;
   return {
@@ -710,6 +851,8 @@ export async function detectCornersWithDocAligner(
     inferenceMs,
     postprocessMs,
     provider,
+    frameLuminance: Math.round(frameStats.mean * 10) / 10,
+    lowLightBoosted,
   };
 }
 
