@@ -186,9 +186,9 @@ export default function OcrStep() {
     );
 
     const apiKey = ocrApiKey.trim();
-    // Google Drive에 연결돼 있고 저장된 키와 다르면, 인식을 시작할 때 조용히 최신 키로 반영한다.
+    // 저장 방식이 Google Drive이고 연동돼 있으며, 저장된 키와 다르면 인식을 시작할 때 조용히 최신 키로 반영한다.
     const google = useGoogleAuthStore.getState();
-    if (google.accessToken && google.lastSyncedKey !== apiKey) {
+    if (google.keyStorageMode === 'drive' && google.accessToken && google.lastSyncedKey !== apiKey) {
       void google.saveApiKey(apiKey);
     }
     // 모든 POST 요청을 `{ key, url, request, parseResponse }` 태스크 객체로 변수화한다.

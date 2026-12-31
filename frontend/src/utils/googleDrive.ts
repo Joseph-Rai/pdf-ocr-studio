@@ -387,9 +387,63 @@ export interface DriveUploadResult {
   webViewLink?: string;
 }
 
+// ---------------------------------------------------------------------------
+// 완성 파일 전용 저장 폴더(`PDF OCR Studio`)
+// ---------------------------------------------------------------------------
+
+export const DRIVE_APP_FOLDER_NAME = 'PDF OCR Studio';
+const FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
+
 /**
- * 완성 파일(PDF · ZIP)을 `drive.file` 스코프로 Google Drive에 업로드한다.
+ * 한 탭(메모리) 안에서만 재사용하는 폴더 ID 캐시.
+ * - 토큰이 재발급(401)되거나 폴더가 삭제(404)되면 비운 뒤 다음 업로드에서 다시 찾거나 만든다.
+ * - 어디에도 저장하지 않는다.
+ */
+let cachedAppFolderId: string | null = null;
+
+/** 폴더 캐시를 비운다(연결 해제 · 토큰 재발급 · 404 폴백 시). */
+export function clearDriveFolderCache(): void {
+  cachedAppFolderId = null;
+}
+
+/**
+ * `drive.file` 스코프로 `PDF OCR Studio` 폴더를 찾고, 없으면 만든다.
+ * 이 앱이 만든 폴더만 조회되므로 사용자의 다른 폴더는 건드리지 않는다.
+ */
+export async function findOrCreateAppFolder(token: string): Promise<string> {
+  if (cachedAppFolderId) return cachedAppFolderId;
+
+  const q = encodeURIComponent(
+    `name = '${DRIVE_APP_FOLDER_NAME}' and mimeType = '${FOLDER_MIME_TYPE}' and trashed = false`,
+  );
+  const fields = encodeURIComponent('files(id,name)');
+  const listUrl = `${DRIVE_API}/files?q=${q}&fields=${fields}&pageSize=10`;
+  const listResponse = await driveFetch(token, listUrl);
+  const listData = (await listResponse.json()) as { files?: Array<{ id?: string }> };
+  const existingId = listData.files?.find((file) => typeof file.id === 'string' && file.id)?.id;
+  if (existingId) {
+    cachedAppFolderId = existingId;
+    return existingId;
+  }
+
+  const createUrl = `${DRIVE_API}/files?fields=${encodeURIComponent('id,name')}`;
+  const createResponse = await driveFetch(token, createUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+    body: JSON.stringify({ name: DRIVE_APP_FOLDER_NAME, mimeType: FOLDER_MIME_TYPE }),
+  });
+  const created = (await createResponse.json()) as { id?: string };
+  if (!created.id) throw new GoogleDriveError('INVALID_RESPONSE');
+  cachedAppFolderId = created.id;
+  return created.id;
+}
+
+/**
+ * 완성 파일(PDF · ZIP)을 `drive.file` 스코프로 Google Drive의 `PDF OCR Studio` 폴더에 업로드한다.
  * (이 앱이 만든 파일만 접근하는 최소 권한 — 사용자의 다른 Drive 파일은 읽지 않는다.)
+ * - 폴더 ID는 메모리에 캐시해 두고, 두 번째 업로드부터는 폴더 조회 없이 재사용한다.
+ * - 토큰이 401이면 캐시를 비우고 그대로 올려보낸다(호출부가 새 토큰으로 1회 재시도).
+ * - 폴더가 삭제돼 404가 나면 캐시를 비우고 폴더를 1회 다시 만든 뒤 업로드한다.
  */
 export async function uploadBlobToDrive(
   token: string,
@@ -397,24 +451,43 @@ export async function uploadBlobToDrive(
   filename: string,
   mimeType: string,
 ): Promise<DriveUploadResult> {
-  const boundary = makeBoundary();
-  const body = buildMultipartBody(
-    boundary,
-    { name: filename, mimeType },
-    { contentType: mimeType, data: blob },
-  );
   const fields = encodeURIComponent('id,name,webViewLink');
   const url = `${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=${fields}`;
-  const response = await driveFetch(token, url, {
-    method: 'POST',
-    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
-    body,
-  });
-  const data = (await response.json()) as { id?: string; name?: string; webViewLink?: string };
-  if (!data.id) throw new GoogleDriveError('INVALID_RESPONSE');
-  return {
-    id: data.id,
-    name: data.name ?? filename,
-    webViewLink: typeof data.webViewLink === 'string' ? data.webViewLink : undefined,
-  };
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const folderId = await findOrCreateAppFolder(token);
+      const boundary = makeBoundary();
+      const body = buildMultipartBody(
+        boundary,
+        { name: filename, mimeType, parents: [folderId] },
+        { contentType: mimeType, data: blob },
+      );
+      const response = await driveFetch(token, url, {
+        method: 'POST',
+        headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+        body,
+      });
+      const data = (await response.json()) as { id?: string; name?: string; webViewLink?: string };
+      if (!data.id) throw new GoogleDriveError('INVALID_RESPONSE');
+      return {
+        id: data.id,
+        name: data.name ?? filename,
+        webViewLink: typeof data.webViewLink === 'string' ? data.webViewLink : undefined,
+      };
+    } catch (error) {
+      if (error instanceof GoogleDriveError && error.code === 'UNAUTHORIZED') {
+        // 토큰 재발급 뒤에는 다른 계정일 수도 있으므로 폴더 캐시를 믿지 않는다.
+        clearDriveFolderCache();
+        throw error;
+      }
+      if (error instanceof GoogleDriveError && error.status === 404 && attempt === 0) {
+        // 폴더가 삭제된 경우 — 캐시를 비우고 한 번만 다시 찾거나 만든다.
+        clearDriveFolderCache();
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new GoogleDriveError('HTTP_ERROR', 'Google Drive upload failed', 404);
 }

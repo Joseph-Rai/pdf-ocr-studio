@@ -15,6 +15,7 @@ import {
 import Button from '../../ui/Button';
 import { ko } from '../../../i18n/ko';
 import { OCR_MAX_CONCURRENCY } from '../../../utils/ocr';
+import { useGoogleAuthStore } from '../../../store/useGoogleAuthStore';
 import GoogleKeySync from './GoogleKeySync';
 
 export interface OcrRunBarProps {
@@ -90,6 +91,7 @@ export default function OcrSettingsBar({
   onToggleShowKey,
   previousPageCount,
 }: OcrSettingsBarProps) {
+  const driveSelected = useGoogleAuthStore((state) => state.keyStorageMode === 'drive');
   return (
     <>
       {/* 건너뛰기 안내 배너 */}
@@ -110,6 +112,9 @@ export default function OcrSettingsBar({
       </div>
 
       <section className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:mt-5 md:p-7">
+        {/* 저장 방식 라디오 (임시 미저장 · Google Drive) — API 키 입력창 위 */}
+        <GoogleKeySync />
+
         {/* API 키 */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label htmlFor="vision-api-key" className="text-sm font-semibold text-slate-800">
@@ -117,7 +122,7 @@ export default function OcrSettingsBar({
           </label>
           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600">
             <Lock className="h-3 w-3" aria-hidden />
-            세션 메모리 전용 · 서버 미저장
+            {driveSelected ? 'Google Drive 저장 · 서버 미저장' : '세션 메모리 전용 · 서버 미저장'}
           </span>
         </div>
         <div className="relative mt-2">
@@ -168,13 +173,10 @@ export default function OcrSettingsBar({
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden />
           <span className="min-w-0">
             입력한 키는 브라우저 메모리에만 보관되어 탭을 닫으면 사라지며, 이 브라우저에서 Google Vision
-            API로 직접 호출됩니다. 서버에는 저장되지 않습니다. ‘Google로 키 저장 · 동기화’를 누른 경우에만 내
-            Google Drive에 저장됩니다.
+            API로 직접 호출됩니다. 서버에는 저장되지 않습니다. ‘Google Drive’를 선택한 경우에만 내 Google
+            Drive에 저장됩니다.
           </span>
         </p>
-
-        {/* Google Drive 키 저장 · 동기화 (선택 — 연결하지 않아도 그대로 사용 가능) */}
-        <GoogleKeySync />
 
         {/* Searchable PDF 안내 */}
         <div className="mt-5 flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 md:mt-6 md:p-4">

@@ -1,120 +1,161 @@
-import { CheckCircle2, Cloud, CloudUpload, RefreshCw, Trash2, Unlink } from 'lucide-react';
-import Button from '../../ui/Button';
-import { usePdfWorkflowStore } from '../../../store/usePdfWorkflowStore';
+import { CheckCircle2, Loader2 } from 'lucide-react';
 import { useGoogleAuthStore } from '../../../store/useGoogleAuthStore';
 import { cn } from '../../../utils/cn';
 
 /**
- * 텍스트 인식 화면의 API 키 입력 영역 아래에 붙는 Google Drive 키 저장 · 동기화 패널.
+ * Google Drive 공식 삼색(파랑·초록·노랑·빨강) 삼각형 로고.
+ * 라디오 버튼 · 완료 화면 `Drive 저장` 버튼에서 함께 쓴다.
+ */
+export function GoogleDriveLogo({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 87.3 78"
+      className={className}
+      role="img"
+      aria-hidden
+      focusable="false"
+    >
+      <path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z" fill="#0066da" />
+      <path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z" fill="#00ac47" />
+      <path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z" fill="#ea4335" />
+      <path d="m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d" />
+      <path d="m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc" />
+      <path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00" />
+    </svg>
+  );
+}
+
+/**
+ * 텍스트 인식 화면의 API 키 입력창 **위**에 붙는 저장 방식 세그먼트 라디오.
  *
- * - 미연결: `Google로 키 저장 · 동기화` — Google 동의 창 → Drive 에 저장된 키가 있으면 입력란에 채우고,
- *   없으면 지금 입력된 키를 저장한다.
- * - 연결 후: `구글 Drive와 동기화됨` 배지 + `지금 저장` · `저장된 키 삭제` · `연결 해제`.
- * - Google 연동 설정이 없어도(환경변수 비어 있음) 버튼은 그대로 보이고, 누르면 설정 안내 문구만 보여 준다.
- *   → 로그인 없이 기존 기능은 100% 그대로 사용할 수 있다.
+ * - `임시 (미저장)` (기본): API 키를 탭 메모리에만 둔다.
+ * - `Google Drive`: Google 계정을 연동해 Drive 에 키를 저장하고 다른 기기에서 불러온다.
+ *   · 이미 받아 둔 유효한 토큰이 있으면 팝업 없이 바로 동기화한다.
+ *   · 미연결이면 동의 창을 띄우고, 닫거나 실패하면 `임시 (미저장)` 으로 되돌린다.
+ * - 연동 후에는 `✓ 계정 연동됨` 배지와 작은 보조 링크(`키 삭제` · `연결 해제`)만 둔다.
  */
 export default function GoogleKeySync() {
-  const ocrApiKey = usePdfWorkflowStore((state) => state.ocrApiKey);
   const accessToken = useGoogleAuthStore((state) => state.accessToken);
   const isConnecting = useGoogleAuthStore((state) => state.isConnecting);
   const isSyncing = useGoogleAuthStore((state) => state.isSyncing);
+  const keyStorageMode = useGoogleAuthStore((state) => state.keyStorageMode);
   const syncedKeyExists = useGoogleAuthStore((state) => state.syncedKeyExists);
   const error = useGoogleAuthStore((state) => state.error);
+  const setKeyStorageMode = useGoogleAuthStore((state) => state.setKeyStorageMode);
   const connectAndSyncApiKey = useGoogleAuthStore((state) => state.connectAndSyncApiKey);
-  const saveApiKey = useGoogleAuthStore((state) => state.saveApiKey);
   const deleteSyncedApiKey = useGoogleAuthStore((state) => state.deleteSyncedApiKey);
   const disconnect = useGoogleAuthStore((state) => state.disconnect);
 
   const connected = Boolean(accessToken);
+  const driveSelected = keyStorageMode === 'drive';
+  const showLinked = driveSelected && connected;
   const busy = isConnecting || isSyncing;
 
+  const handleSelectMemory = () => {
+    if (busy) return;
+    setKeyStorageMode('memory');
+  };
+
+  const handleSelectDrive = async () => {
+    if (busy) return;
+    setKeyStorageMode('drive');
+    await connectAndSyncApiKey();
+  };
+
+  const handleDisconnect = async () => {
+    if (busy) return;
+    await disconnect();
+  };
+
   return (
-    <div
-      data-testid="gdrive-key-panel"
-      className="mt-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3 md:p-3.5"
-    >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-        <p className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-700">
-          <Cloud className="h-4 w-4 shrink-0 text-blue-600" aria-hidden />
-          Google Drive 키 동기화
-        </p>
-        {connected && (
-          <span
-            data-testid="gdrive-key-status"
-            className={cn(
-              'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold',
-              syncedKeyExists
-                ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
-                : 'bg-blue-50 text-blue-700 ring-1 ring-blue-200',
-            )}
-          >
-            {syncedKeyExists ? (
-              <CheckCircle2 className="h-3 w-3" aria-hidden />
-            ) : (
-              <Cloud className="h-3 w-3" aria-hidden />
-            )}
-            {syncedKeyExists ? '구글 Drive와 동기화됨' : 'Google 연결됨'}
-          </span>
-        )}
+    <div data-testid="gdrive-key-panel" className="mb-3.5">
+      {/* 저장 방식 세그먼트 라디오 — API 키 입력창 위 */}
+      <div
+        role="radiogroup"
+        aria-label="API 키 저장 방식"
+        data-testid="gdrive-key-radio"
+        className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
+      >
+        <button
+          type="button"
+          role="radio"
+          aria-checked={!driveSelected}
+          data-testid="gdrive-key-radio-memory"
+          disabled={busy}
+          onClick={handleSelectMemory}
+          className={cn(
+            'inline-flex h-10 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-semibold transition-all duration-150',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+            !driveSelected
+              ? 'bg-white text-slate-800 shadow-sm ring-1 ring-slate-200'
+              : 'text-slate-500 hover:text-slate-700',
+          )}
+        >
+          임시 (미저장)
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={driveSelected}
+          data-testid="gdrive-key-radio-drive"
+          disabled={busy && !isConnecting}
+          onClick={() => void handleSelectDrive()}
+          className={cn(
+            'inline-flex h-10 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-semibold transition-all duration-150',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+            driveSelected
+              ? 'bg-white text-slate-800 shadow-sm ring-1 ring-blue-200'
+              : 'text-slate-500 hover:text-slate-700',
+          )}
+        >
+          {isConnecting ? (
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-blue-600" aria-hidden />
+          ) : (
+            <GoogleDriveLogo className="h-4 w-4 shrink-0" />
+          )}
+          Google Drive
+        </button>
       </div>
 
-      <p className="mt-1 break-keep text-[11px] leading-relaxed text-slate-500">
-        {connected
-          ? syncedKeyExists
-            ? '입력한 키를 Google Drive에 저장해 두었어요. 다른 기기에서도 연결하면 그대로 불러옵니다.'
-            : 'Google Drive에 저장된 키가 아직 없어요. 지금 저장을 누르면 입력한 키가 저장됩니다.'
-          : 'API 키를 Google Drive에 저장해 두면 다른 기기에서도 불러와 바로 쓸 수 있어요.'}
-      </p>
-
-      {!connected ? (
-        <Button
-          variant="secondary"
-          size="sm"
-          data-testid="gdrive-key-connect"
-          className="mt-2.5 max-w-full border-blue-200 text-blue-700 hover:border-blue-300 hover:bg-blue-50"
-          loading={isConnecting}
-          disabled={isSyncing}
-          onClick={() => void connectAndSyncApiKey()}
-          icon={<CloudUpload className="h-4 w-4 shrink-0" aria-hidden />}
-        >
-          <span className="truncate">Google로 키 저장 · 동기화</span>
-        </Button>
-      ) : (
-        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-          <Button
-            variant="secondary"
-            size="sm"
-            data-testid="gdrive-key-save"
-            loading={isSyncing}
-            disabled={!ocrApiKey.trim() || isConnecting}
-            onClick={() => void saveApiKey()}
-            icon={<RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+      {/* 연동 완료 — 눈에 띄는 배지 하나 + 작은 보조 링크 */}
+      {showLinked ? (
+        <div className="mt-2 flex items-center gap-2">
+          <span
+            data-testid="gdrive-key-status"
+            className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11.5px] font-semibold text-emerald-700 ring-1 ring-emerald-200"
           >
-            지금 저장
-          </Button>
-          {syncedKeyExists && (
-            <Button
-              variant="secondary"
-              size="sm"
-              data-testid="gdrive-key-delete"
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            계정 연동됨
+          </span>
+          <span className="ml-auto inline-flex items-center gap-2.5 text-[11px]">
+            {syncedKeyExists && (
+              <button
+                type="button"
+                data-testid="gdrive-key-delete"
+                disabled={busy}
+                onClick={() => void deleteSyncedApiKey()}
+                className="text-slate-400 underline-offset-2 transition-colors hover:text-slate-600 hover:underline disabled:opacity-50"
+              >
+                키 삭제
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="gdrive-key-disconnect"
               disabled={busy}
-              onClick={() => void deleteSyncedApiKey()}
-              icon={<Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+              onClick={() => void handleDisconnect()}
+              className="text-slate-400 underline-offset-2 transition-colors hover:text-slate-600 hover:underline disabled:opacity-50"
             >
-              저장된 키 삭제
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            data-testid="gdrive-key-disconnect"
-            disabled={busy}
-            onClick={() => void disconnect()}
-            icon={<Unlink className="h-3.5 w-3.5 shrink-0" aria-hidden />}
-          >
-            연결 해제
-          </Button>
+              연결 해제
+            </button>
+          </span>
         </div>
+      ) : (
+        <p className="mt-2 break-keep px-0.5 text-[11px] leading-relaxed text-slate-500">
+          {driveSelected
+            ? 'Google 계정을 연동하면 키를 내 Drive에 저장해 다른 기기에서도 불러옵니다.'
+            : 'Google Drive를 선택하면 키를 Drive에 저장해 다른 기기에서도 불러올 수 있어요.'}
+        </p>
       )}
 
       {error && (

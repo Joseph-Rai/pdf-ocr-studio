@@ -5,9 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
-  CloudUpload,
   Download,
-  ExternalLink,
   FileCheck2,
   FileText,
   HardDrive,
@@ -20,6 +18,7 @@ import IconButton from '../ui/IconButton';
 import MobileActionBar from '../ui/MobileActionBar';
 import PdfPreview from './PdfPreview';
 import FloatingSelectionBar from './FloatingSelectionBar';
+import { GoogleDriveLogo } from './ocr/GoogleKeySync';
 import { usePdfWorkflowStore, type GeneratedImage } from '../../store/usePdfWorkflowStore';
 import { useGoogleAuthStore } from '../../store/useGoogleAuthStore';
 import { ko } from '../../i18n/ko';
@@ -176,6 +175,58 @@ export default function CompleteStep() {
   const defaultPdfLabel = ko.actions.download;
   const selectionDownloadLabel =
     selectedCount <= 1 ? '다운로드' : `선택한 ${selectedCount}장 다운로드 (ZIP)`;
+
+  /**
+   * `Drive 저장` 버튼 — 다운로드 버튼 바로 옆에 둔다.
+   * 기본 → 업로드 중(스피너 + `저장 중…`, 비활성) → 완료 시 같은 버튼이 `✓ Drive 열기` 링크로 전환.
+   * (데스크톱과 모바일 하단 바가 같은 상태를 공유한다)
+   */
+  const renderDriveAction = (mobile: boolean) => {
+    const testId = mobile ? 'done-gdrive-save-mobile' : 'done-gdrive-save';
+    if (driveStatus === 'done') {
+      if (driveLink) {
+        return (
+          <a
+            data-testid={testId}
+            data-drive-state="done"
+            href={driveLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-12 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-[14px] font-semibold text-emerald-700 shadow-sm transition-colors hover:border-emerald-400 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+          >
+            <Check className="h-4 w-4 shrink-0" strokeWidth={2.6} aria-hidden />
+            Drive 열기
+          </a>
+        );
+      }
+      return (
+        <span
+          data-testid={testId}
+          data-drive-state="done"
+          role="status"
+          className="inline-flex h-12 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-[14px] font-semibold text-emerald-700"
+        >
+          <Check className="h-4 w-4 shrink-0" strokeWidth={2.6} aria-hidden />
+          Drive에 저장됨
+        </span>
+      );
+    }
+    return (
+      <Button
+        variant="secondary"
+        size="lg"
+        data-testid={testId}
+        data-drive-state={driveStatus}
+        className="h-12 shrink-0 border-slate-200 bg-white px-3 text-slate-700 shadow-sm hover:border-blue-200 hover:bg-blue-50/60"
+        loading={driveStatus === 'uploading'}
+        disabled={driveStatus === 'uploading'}
+        onClick={() => void handleSaveToDrive()}
+        icon={<GoogleDriveLogo className="h-4 w-4 shrink-0" />}
+      >
+        {driveStatus === 'uploading' ? '저장 중…' : 'Drive 저장'}
+      </Button>
+    );
+  };
 
   return (
     <>
@@ -356,87 +407,34 @@ export default function CompleteStep() {
                 )}
               </dl>
 
-              {/* 데스크톱: 다운로드 버튼 왼쪽에 존재감 있는 `새로 시작` 버튼 */}
+              {/* 데스크톱: `새로 시작` · `Drive 저장` · `다운로드` 한 줄 */}
               <div className="mt-4 hidden items-center gap-2 md:mt-5 md:flex">
                 <Button
                   variant="secondary"
                   size="lg"
                   data-testid="done-restart-button"
                   aria-label="새로 시작"
-                  className="shrink-0 border-slate-300 px-4"
+                  title="새로 시작"
+                  className="h-12 w-12 shrink-0 border-slate-300 px-0"
                   onClick={handleRestart}
                   icon={<RotateCcw className="h-5 w-5" aria-hidden />}
-                >
-                  새로 시작
-                </Button>
+                />
+                {renderDriveAction(false)}
                 <Button
                   size="lg"
                   data-testid="done-download-button"
-                  className="min-w-0 flex-1"
+                  className="min-w-0 flex-1 px-4"
                   onClick={handleDownloadDefault}
                   icon={<Download className="h-4 w-4" aria-hidden />}
                 >
-                  {isPdf ? defaultPdfLabel : '전체 다운로드 (ZIP)'}
+                  {defaultPdfLabel}
                 </Button>
               </div>
-            </div>
-
-            {/* Google Drive에 저장 — 다운로드 흐름과 별개로 선택해서 쓰는 저장 버튼 */}
-            <div
-              data-testid="done-gdrive-card"
-              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:p-5"
-            >
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <CloudUpload className="h-4 w-4 shrink-0 text-blue-600" aria-hidden />
-                Google Drive에 저장
-              </h2>
-              {driveStatus === 'done' ? (
-                <div
-                  data-testid="done-gdrive-success"
-                  role="status"
-                  className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3"
-                >
-                  <p className="flex items-center gap-1.5 text-[13px] font-semibold text-emerald-800">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
-                    Drive에 저장되었습니다
-                  </p>
-                  {driveLink && (
-                    <a
-                      data-testid="done-gdrive-open"
-                      href={driveLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-2 inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 text-[12.5px] font-semibold text-emerald-700 shadow-sm transition-colors hover:border-emerald-400 hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
-                    >
-                      Drive에서 열기
-                      <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                    </a>
-                  )}
-                </div>
-              ) : (
-                <>
-                  <p className="mt-1 break-keep text-[11.5px] leading-relaxed text-slate-500">
-                    완성된 {isPdf ? 'PDF 파일' : '이미지 ZIP 파일'}을 내 Google Drive에 바로 저장합니다.
-                  </p>
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    block
-                    data-testid="done-gdrive-save"
-                    loading={driveStatus === 'uploading'}
-                    onClick={() => void handleSaveToDrive()}
-                    icon={<CloudUpload className="h-4 w-4 shrink-0" aria-hidden />}
-                    className="mt-3 border-blue-200 text-blue-700 hover:border-blue-300 hover:bg-blue-50"
-                  >
-                    {driveStatus === 'uploading' ? 'Drive에 저장 중…' : 'Google Drive에 저장'}
-                  </Button>
-                </>
-              )}
               {driveStatus === 'error' && driveMessage && (
                 <p
-                  data-testid="done-gdrive-error"
+                  data-testid="done-gdrive-error-desktop"
                   role="alert"
-                  className="mt-2 break-keep text-[11.5px] leading-relaxed text-red-600"
+                  className="mt-2 hidden break-keep text-[11.5px] leading-relaxed text-red-600 md:block"
                 >
                   {driveMessage}
                 </p>
@@ -488,27 +486,38 @@ export default function CompleteStep() {
         </div>
       </div>
 
-      {/* 모바일 기본 하단 바 — 커진 `새로 시작` + 다운로드 (이미지 모드는 전체 다운로드 ZIP) */}
+      {/* 모바일: 오류 슬림 배너 — 하단 바 바로 위 */}
+      {driveStatus === 'error' && driveMessage && (
+        <div
+          data-testid="done-gdrive-error"
+          role="alert"
+          className="fixed inset-x-4 bottom-[calc(4.9rem+env(safe-area-inset-bottom))] z-40 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-[12px] font-medium leading-relaxed break-keep text-red-700 shadow-sm md:hidden"
+        >
+          {driveMessage}
+        </div>
+      )}
+
+      {/* 모바일 기본 하단 바 — `[↻]` + `[Drive 저장]` + `[↓ 다운로드]` */}
       <MobileActionBar testId="done-mobile-bar">
         <Button
           variant="secondary"
           size="lg"
           aria-label="새로 시작"
+          title="새로 시작"
           data-testid="done-restart-mobile"
-          className="shrink-0 border-slate-300 px-4"
+          className="h-12 w-12 shrink-0 border-slate-300 px-0"
           onClick={handleRestart}
           icon={<RotateCcw className="h-5 w-5" aria-hidden />}
-        >
-          새로 시작
-        </Button>
+        />
+        {renderDriveAction(true)}
         <Button
           size="lg"
           data-testid="done-download-mobile"
-          className="min-w-0 flex-1"
+          className="min-w-0 flex-1 px-3"
           onClick={handleDownloadDefault}
           icon={<Download className="h-4 w-4" aria-hidden />}
         >
-          {isPdf ? defaultPdfLabel : '전체 다운로드 (ZIP)'}
+          다운로드
         </Button>
       </MobileActionBar>
 

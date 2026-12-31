@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { usePdfWorkflowStore } from './usePdfWorkflowStore';
 import {
+  clearDriveFolderCache,
   deleteApiKeyFromAppData,
   GoogleDriveError,
   loadApiKeyFromAppData,
@@ -63,6 +64,11 @@ export interface GoogleAuthState {
   expiresAt: number | null;
   isConnecting: boolean;
   isSyncing: boolean;
+  /**
+   * API 키 저장 방식 — `'memory'` 임시(미저장, 기본값) / `'drive'` Google Drive.
+   * `'drive'` 일 때만 OCR 실행 시 입력한 키를 Drive 에 조용히 반영한다.
+   */
+  keyStorageMode: 'memory' | 'drive';
   /** Drive 앱 전용 폴더에 저장된 API 키가 있는지 */
   syncedKeyExists: boolean;
   /** 마지막으로 Drive 와 키를 맞춘 시각 (epoch ms) */
@@ -77,6 +83,8 @@ export interface GoogleAuthState {
 }
 
 export interface GoogleAuthActions {
+  /** 저장 방식(임시/Google Drive)을 바꾼다. `'memory'` 로 바꿔도 연결된 토큰은 유지한다. */
+  setKeyStorageMode: (mode: 'memory' | 'drive') => void;
   /** Google 연결 → Drive 에 저장된 키가 있으면 불러와 API 키 입력란에 채우고, 없으면 현재 키를 저장한다. */
   connectAndSyncApiKey: () => Promise<void>;
   /** 현재(또는 지정한) API 키를 Drive 앱 전용 폴더에 저장한다. */
@@ -117,6 +125,7 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
     expiresAt: null,
     isConnecting: false,
     isSyncing: false,
+    keyStorageMode: 'memory',
     syncedKeyExists: false,
     lastSyncedAt: null,
     lastSyncedKey: null,
@@ -142,7 +151,8 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
           set({ accessToken: token.accessToken, expiresAt: token.expiresAt });
           return token.accessToken;
         } catch (error) {
-          set({ accessToken: null, expiresAt: null });
+          // 토큰을 못 받으면 Drive 선택 상태를 풀고 임시(미저장)로 돌려놓는다.
+          set({ accessToken: null, expiresAt: null, keyStorageMode: 'memory' });
           throw error;
         } finally {
           inflightTokenRequest = null;
@@ -151,15 +161,21 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
       return inflightTokenRequest;
     },
 
+    setKeyStorageMode: (mode) => {
+      set({ keyStorageMode: mode, error: mode === 'memory' ? null : get().error });
+    },
+
     connectAndSyncApiKey: async () => {
       if (!CLIENT_ID) {
-        set({ error: NOT_CONFIGURED_MESSAGE });
+        set({ error: NOT_CONFIGURED_MESSAGE, keyStorageMode: 'memory' });
         return;
       }
       if (get().isConnecting || get().isSyncing) return;
-      set({ isConnecting: true, error: null });
+      set({ isConnecting: true, error: null, keyStorageMode: 'drive' });
       try {
         const loaded = await withToken((token) => loadApiKeyFromAppData(token));
+        // 유효한 토큰이 있으면 withToken 이 팝업 없이 그대로 재사용한다.
+        set({ keyStorageMode: 'drive' });
         if (loaded) {
           // Drive 에 저장돼 있던 키를 입력란에 채운다.
           usePdfWorkflowStore.getState().setApiKey(loaded.apiKey);
@@ -180,7 +196,8 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
           set({ syncedKeyExists: false, lastSyncedAt: null, lastSyncedKey: null });
         }
       } catch (error) {
-        set({ error: describeGoogleError(error) });
+        // 팝업을 닫았거나 실패하면 임시(미저장)로 부드럽게 되돌린다.
+        set({ error: describeGoogleError(error), keyStorageMode: 'memory' });
       } finally {
         set({ isConnecting: false });
       }
@@ -233,9 +250,11 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
       const token = get().accessToken;
       if (token) await revokeGoogleToken(token);
       inflightTokenRequest = null;
+      clearDriveFolderCache();
       set({
         accessToken: null,
         expiresAt: null,
+        keyStorageMode: 'memory',
         syncedKeyExists: false,
         lastSyncedAt: null,
         lastSyncedKey: null,
