@@ -2,8 +2,10 @@ import { Outlet, useLocation } from 'react-router-dom';
 import AppHeader from '../components/ui/AppHeader';
 import StepIndicator from '../components/ui/StepIndicator';
 import ScanQueueProgressBar from '../components/workflow/ScanQueueProgressBar';
+import PwaInstallModal from '../components/workflow/PwaInstallModal';
 import useUnsavedWorkGuard from '../hooks/useUnsavedWorkGuard';
 import { stepFromPath } from '../i18n/ko';
+import { usePwaInstallStore } from '../store/usePwaInstallStore';
 
 /**
  * PDF 변환 · 텍스트 인식 워크플로 공통 레이아웃 (Image → PDF 5단계 · PDF → Image 4단계).
@@ -17,6 +19,9 @@ import { stepFromPath } from '../i18n/ko';
 export default function WorkflowLayout() {
   const location = useLocation();
   const current = stepFromPath(location.pathname);
+  const isInstallGuideOpen = usePwaInstallStore((state) => state.isGuideOpen);
+  const isInstalled = usePwaInstallStore((state) => state.isInstalled);
+  const closeInstallGuide = usePwaInstallStore((state) => state.closeGuide);
   useUnsavedWorkGuard();
 
   return (
@@ -37,6 +42,8 @@ export default function WorkflowLayout() {
           <Outlet />
         </div>
       </main>
+      {/* "홈 화면에 추가" 안내 하단 시트 — 작업 선택 · 완료 화면의 조용한 버튼이 함께 연다 */}
+      {isInstallGuideOpen && !isInstalled && <PwaInstallModal onClose={closeInstallGuide} />}
     </div>
   );
 }

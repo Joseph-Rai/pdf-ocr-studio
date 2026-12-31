@@ -12,6 +12,7 @@ import {
   Loader2,
   RotateCcw,
   ScanLine,
+  Smartphone,
   Sparkles,
 } from 'lucide-react';
 import Button from '../ui/Button';
@@ -22,6 +23,7 @@ import FloatingSelectionBar from './FloatingSelectionBar';
 import { GoogleDriveLogo } from './ocr/GoogleKeySync';
 import { usePdfWorkflowStore, type GeneratedImage } from '../../store/usePdfWorkflowStore';
 import { useGoogleAuthStore } from '../../store/useGoogleAuthStore';
+import { usePwaInstallStore } from '../../store/usePwaInstallStore';
 import { ko } from '../../i18n/ko';
 import { cn } from '../../utils/cn';
 import { promptZipFileName } from '../../utils/alerts';
@@ -93,6 +95,8 @@ function ImageDownloadButton({ image }: { image: GeneratedImage }) {
 export default function CompleteStep() {
   const navigate = useNavigate();
   const { result, reset } = usePdfWorkflowStore();
+  const isInstalled = usePwaInstallStore((state) => state.isInstalled);
+  const openInstallGuide = usePwaInstallStore((state) => state.openGuide);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [ocrOpen, setOcrOpen] = useState(false);
   const [driveStatus, setDriveStatus] = useState<'idle' | 'uploading' | 'done' | 'error'>('idle');
@@ -557,6 +561,22 @@ export default function CompleteStep() {
             )}
           </aside>
         </div>
+
+        {/* "홈 화면에 추가" 조용한 한 줄 — 이미 앱처럼 열고 있으면 숨긴다 */}
+        {!isInstalled && (
+          <div className="mt-5 flex justify-center md:mt-8">
+            <button
+              type="button"
+              data-testid="pwa-install-trigger-complete"
+              onClick={openInstallGuide}
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium text-slate-500 transition-colors hover:bg-white hover:text-blue-700"
+            >
+              <Smartphone className="h-3.5 w-3.5 text-blue-600" aria-hidden />
+              다음에도 편하게 쓰려면{' '}
+              <span className="font-semibold text-blue-600">홈 화면에 추가</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 모바일: 오류 슬림 배너 — 하단 바 바로 위 */}

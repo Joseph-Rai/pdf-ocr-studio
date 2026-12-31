@@ -49,6 +49,7 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.ico', 'apple-touch-icon.png'],
       manifest: {
+        id: '/',
         name: 'PDF OCR Studio',
         short_name: 'PDF OCR',
         description:

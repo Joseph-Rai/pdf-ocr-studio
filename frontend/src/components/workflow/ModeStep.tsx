@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
-import { ArrowRight, FileImage, Images, ShieldCheck, Sparkles, WifiOff, Zap } from 'lucide-react';
+import { ArrowRight, FileImage, Images, ShieldCheck, Smartphone, Sparkles, WifiOff, Zap } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { usePdfWorkflowStore, type WorkflowMode } from '../../store/usePdfWorkflowStore';
+import { usePwaInstallStore } from '../../store/usePwaInstallStore';
 
 interface ModeCardProps {
   mode: WorkflowMode;
@@ -72,6 +73,8 @@ const TRUST_ITEMS = [
 export default function ModeStep() {
   const navigate = useNavigate();
   const { setMode } = usePdfWorkflowStore();
+  const isInstalled = usePwaInstallStore((state) => state.isInstalled);
+  const openInstallGuide = usePwaInstallStore((state) => state.openGuide);
 
   const handleSelect = (mode: WorkflowMode) => {
     setMode(mode);
@@ -112,6 +115,21 @@ export default function ModeStep() {
           onSelect={handleSelect}
         />
       </div>
+
+      {/* "홈 화면에 추가" 조용한 한 줄 — 이미 앱처럼 열고 있으면 숨긴다 */}
+      {!isInstalled && (
+        <div className="mt-4 flex justify-center md:mt-6">
+          <button
+            type="button"
+            data-testid="pwa-install-trigger-mode"
+            onClick={openInstallGuide}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/90 px-3.5 py-2 text-[12px] font-medium text-slate-600 shadow-sm shadow-slate-200/60 transition-colors hover:border-blue-300 hover:text-blue-700 md:text-[12.5px]"
+          >
+            <Smartphone className="h-3.5 w-3.5 text-blue-600" aria-hidden />
+            홈 화면에 추가해 바로 열기
+          </button>
+        </div>
+      )}
 
       <div className="mt-5 grid grid-cols-3 gap-2 md:mt-10 md:gap-4">
         {TRUST_ITEMS.map((item) => (
