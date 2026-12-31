@@ -15,6 +15,7 @@ import {
 import Button from '../../ui/Button';
 import { ko } from '../../../i18n/ko';
 import { OCR_MAX_CONCURRENCY } from '../../../utils/ocr';
+import GoogleKeySync from './GoogleKeySync';
 
 export interface OcrRunBarProps {
   filesCount: number;
@@ -165,9 +166,15 @@ export default function OcrSettingsBar({
         </p>
         <p className="mt-2 flex items-start gap-1.5 break-keep text-[11px] leading-relaxed text-slate-500 md:text-xs">
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden />
-          입력한 키는 브라우저 메모리에만 보관되어 탭을 닫으면 사라지며, 이 브라우저에서 Google Vision
-          API로 직접 호출됩니다. 서버에는 저장되지 않습니다.
+          <span className="min-w-0">
+            입력한 키는 브라우저 메모리에만 보관되어 탭을 닫으면 사라지며, 이 브라우저에서 Google Vision
+            API로 직접 호출됩니다. 서버에는 저장되지 않습니다. ‘Google로 키 저장 · 동기화’를 누른 경우에만 내
+            Google Drive에 저장됩니다.
+          </span>
         </p>
+
+        {/* Google Drive 키 저장 · 동기화 (선택 — 연결하지 않아도 그대로 사용 가능) */}
+        <GoogleKeySync />
 
         {/* Searchable PDF 안내 */}
         <div className="mt-5 flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 md:mt-6 md:p-4">

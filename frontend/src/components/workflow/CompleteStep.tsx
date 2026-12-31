@@ -5,7 +5,9 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  CloudUpload,
   Download,
+  ExternalLink,
   FileCheck2,
   FileText,
   HardDrive,
@@ -19,10 +21,12 @@ import MobileActionBar from '../ui/MobileActionBar';
 import PdfPreview from './PdfPreview';
 import FloatingSelectionBar from './FloatingSelectionBar';
 import { usePdfWorkflowStore, type GeneratedImage } from '../../store/usePdfWorkflowStore';
+import { useGoogleAuthStore } from '../../store/useGoogleAuthStore';
 import { ko } from '../../i18n/ko';
 import { cn } from '../../utils/cn';
 import { promptZipFileName } from '../../utils/alerts';
 import { downloadBlob } from '../../utils/download';
+import { GoogleDriveError } from '../../utils/googleDrive';
 import { baseName, formatBytes, formatDuration, middleTruncate } from '../../utils/format';
 
 function SummaryRow({
@@ -50,10 +54,16 @@ export default function CompleteStep() {
   const { result, reset } = usePdfWorkflowStore();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [ocrOpen, setOcrOpen] = useState(false);
+  const [driveStatus, setDriveStatus] = useState<'idle' | 'uploading' | 'done' | 'error'>('idle');
+  const [driveLink, setDriveLink] = useState<string | null>(null);
+  const [driveMessage, setDriveMessage] = useState<string | null>(null);
 
   useEffect(() => {
     setSelectedIds(new Set());
     setOcrOpen(false);
+    setDriveStatus('idle');
+    setDriveLink(null);
+    setDriveMessage(null);
   }, [result]);
 
   const imageList = useMemo(() => result?.images ?? [], [result]);
@@ -114,6 +124,53 @@ export default function CompleteStep() {
   const handleRestart = () => {
     reset();
     navigate('/');
+  };
+
+  /**
+   * 완성 파일을 Google Drive에 저장한다.
+   * - Image → PDF: 완성된 PDF Blob
+   * - PDF → Image: 전체 이미지를 순서대로 묶은 ZIP Blob
+   * - 아직 Google에 연결하지 않았어도 누르면 동의 창 → 업로드까지 한 번에 진행된다.
+   */
+  const handleSaveToDrive = async () => {
+    if (driveStatus === 'uploading') return;
+    setDriveMessage(null);
+    const google = useGoogleAuthStore.getState();
+    if (!google.isConfigured) {
+      setDriveStatus('error');
+      setDriveMessage('Google Drive 저장 기능이 아직 설정되지 않았어요.');
+      return;
+    }
+    setDriveStatus('uploading');
+    try {
+      let blob: Blob;
+      let filename: string;
+      let mimeType: string;
+      if (isPdf) {
+        if (!result.blob) throw new GoogleDriveError('INVALID_RESPONSE');
+        blob = result.blob;
+        filename = /\.pdf$/i.test(result.fileName) ? result.fileName : `${result.fileName}.pdf`;
+        mimeType = 'application/pdf';
+      } else {
+        if (imageList.length === 0) throw new GoogleDriveError('INVALID_RESPONSE');
+        const { createZip } = await import('../../utils/zip');
+        blob = await createZip(
+          imageList.map((image) => ({ name: image.name, data: image.blob })),
+        );
+        filename = `${defaultZipBase}.zip`;
+        mimeType = 'application/zip';
+      }
+      const uploaded = await google.uploadFile(blob, filename, mimeType);
+      setDriveLink(uploaded.webViewLink ?? null);
+      setDriveStatus('done');
+    } catch (error) {
+      setDriveStatus('error');
+      setDriveMessage(
+        error instanceof GoogleDriveError
+          ? error.message
+          : 'Google Drive에 저장하지 못했어요. 잠시 후 다시 시도해 주세요.',
+      );
+    }
   };
 
   const defaultPdfLabel = ko.actions.download;
@@ -322,6 +379,68 @@ export default function CompleteStep() {
                   {isPdf ? defaultPdfLabel : '전체 다운로드 (ZIP)'}
                 </Button>
               </div>
+            </div>
+
+            {/* Google Drive에 저장 — 다운로드 흐름과 별개로 선택해서 쓰는 저장 버튼 */}
+            <div
+              data-testid="done-gdrive-card"
+              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:p-5"
+            >
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                <CloudUpload className="h-4 w-4 shrink-0 text-blue-600" aria-hidden />
+                Google Drive에 저장
+              </h2>
+              {driveStatus === 'done' ? (
+                <div
+                  data-testid="done-gdrive-success"
+                  role="status"
+                  className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3"
+                >
+                  <p className="flex items-center gap-1.5 text-[13px] font-semibold text-emerald-800">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
+                    Drive에 저장되었습니다
+                  </p>
+                  {driveLink && (
+                    <a
+                      data-testid="done-gdrive-open"
+                      href={driveLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-2 inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 text-[12.5px] font-semibold text-emerald-700 shadow-sm transition-colors hover:border-emerald-400 hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+                    >
+                      Drive에서 열기
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                    </a>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <p className="mt-1 break-keep text-[11.5px] leading-relaxed text-slate-500">
+                    완성된 {isPdf ? 'PDF 파일' : '이미지 ZIP 파일'}을 내 Google Drive에 바로 저장합니다.
+                  </p>
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    block
+                    data-testid="done-gdrive-save"
+                    loading={driveStatus === 'uploading'}
+                    onClick={() => void handleSaveToDrive()}
+                    icon={<CloudUpload className="h-4 w-4 shrink-0" aria-hidden />}
+                    className="mt-3 border-blue-200 text-blue-700 hover:border-blue-300 hover:bg-blue-50"
+                  >
+                    {driveStatus === 'uploading' ? 'Drive에 저장 중…' : 'Google Drive에 저장'}
+                  </Button>
+                </>
+              )}
+              {driveStatus === 'error' && driveMessage && (
+                <p
+                  data-testid="done-gdrive-error"
+                  role="alert"
+                  className="mt-2 break-keep text-[11.5px] leading-relaxed text-red-600"
+                >
+                  {driveMessage}
+                </p>
+              )}
             </div>
 
             {result.ocrApplied && result.ocrPages.length > 0 && (

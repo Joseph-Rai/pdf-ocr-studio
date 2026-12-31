@@ -20,6 +20,7 @@ import OcrRetryPicker from './ocr/OcrRetryPicker';
 import OcrTextModal from './ocr/OcrTextModal';
 import OcrTaskGrid, { OcrFilterBar, type OcrFilter, type OcrTaskView } from './ocr/OcrTaskGrid';
 import { usePdfWorkflowStore, type OcrPageResult } from '../../store/usePdfWorkflowStore';
+import { useGoogleAuthStore } from '../../store/useGoogleAuthStore';
 import { ko } from '../../i18n/ko';
 import { cn } from '../../utils/cn';
 import { classifyOcrError } from '../../utils/ocrError';
@@ -185,6 +186,11 @@ export default function OcrStep() {
     );
 
     const apiKey = ocrApiKey.trim();
+    // Google Drive에 연결돼 있고 저장된 키와 다르면, 인식을 시작할 때 조용히 최신 키로 반영한다.
+    const google = useGoogleAuthStore.getState();
+    if (google.accessToken && google.lastSyncedKey !== apiKey) {
+      void google.saveApiKey(apiKey);
+    }
     // 모든 POST 요청을 `{ key, url, request, parseResponse }` 태스크 객체로 변수화한다.
     const prepared = await Promise.all(
       files.map(async (file, index) => {
