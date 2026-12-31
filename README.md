@@ -171,6 +171,7 @@ node node_modules/vite/bin/vite.js
 구조 · 아키텍처 · 설계 이유(ADR)는 개발 문서에 정리해 두었습니다.
 
 - [아키텍처 · 설계 결정 (`.docs/architecture.md`)](.docs/architecture.md) — 아키텍처 다이어그램, 레이어별 책임, 데이터 흐름, 설계 결정(ADR-001 ~ 017), 배포 구조
+- [스캔 엔진 & 런타임 아키텍처 매뉴얼 (`.docs/scan-engine-manual.md`)](.docs/scan-engine-manual.md) — 카메라 촬영 · 보정 파이프라인 · 저장소 수명 · Web Worker 실행 구조
 - [워크플로우 요구사항 (`.docs/requirements/WORKFLOW-001.md`)](.docs/requirements/WORKFLOW-001.md) — 5단계 화면과 동작 명세
 - [요구사항 목록 (`.docs/requirements/README.md`)](.docs/requirements/README.md) — 기능(FR) · 비기능(NFR)
 - [데이터베이스 ERD](.docs/spec/database/erd.md) · [API 명세](.docs/spec/api/README.md) · [인증 명세](.docs/spec/auth/README.md)

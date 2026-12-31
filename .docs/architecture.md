@@ -2,13 +2,18 @@
 
 `pdf-ocr-studio`의 프로젝트 구조 · 아키텍처 · 제품 설계 결정(ADR)을 모두 담는다. `README.md`에는 사용자 가이드(사용 방법 · FAQ · 스크린샷)만 두고, 구조 · 설정 · 설계 설명은 전부 이 문서에 모은다.
 
+> 📘 **문서 지도**
+> - **이 문서** — 전체 프로젝트 구조 · 레이어 · 제품 설계 결정(ADR-001 ~ 017) · 요청 흐름 · 배포 · 설정
+> - [**온디바이스 스캔 엔진 & 런타임 아키텍처 매뉴얼 (`.docs/scan-engine-manual.md`)](scan-engine-manual.md)** — 카메라 촬영 · 보정 파이프라인 실행 순서 · 이미지 3층/저장소 수명 매트릭스 · 전용 Web Worker 통신 · 트레이드오프 FAQ를 실제 코드 기준으로 깊게 다룬 공식 매뉴얼. 아래 스캔 엔진 관련 요약(1장 "현재 한눈에" · ADR-013 ~ 017)의 상세는 이 매뉴얼을 기준으로 한다.
+> - [워크플로우 요구사항 (`.docs/requirements/WORKFLOW-001.md`)](requirements/WORKFLOW-001.md) · [요구사항 목록 (`.docs/requirements/README.md`)](requirements/README.md)
+>
 > 출발점: `springboot-react-starter`(Spring Boot 4.2.1 · React 19.3 · Vite `outDir → static` 직결) 골격을 그대로 복사해 시작했다. 패키지(`com.example.starter`)와 Gradle 아티팩트명(`springboot-react-starter-backend`)은 아직 스타터 이름을 쓰고 있다 — 도메인 구현을 시작할 때 `com.example.pdfocrstudio` 등으로 일괄 변경한다(로드맵 참고).
 
 ---
 
 ## 현재 한눈에 (2026-12-31 · `03caf44`)
 
-> 이 문서 전체의 기준은 `origin/main` **`03caf44`** 다. 아래는 지금 코드에 있는 구조를 한 장으로 줄인 요약이다.
+> 이 문서 전체의 기준은 `origin/main` **`e58d585`** 다(스캔 엔진 코드는 `03caf44`에서 바뀌지 않았다). 아래는 지금 코드에 있는 구조를 한 장으로 줄인 요약이다. 스캔 파이프라인 · 저장소 · Worker 런타임의 상세는 [스캔 엔진 & 런타임 아키텍처 매뉴얼](scan-engine-manual.md) 1~5장을 본다.
 
 ### 아키텍처 다이어그램
 
@@ -95,7 +100,7 @@ MergeStep: pdf-lib(+fontkit · NotoSansKR 서브셋) → CompleteStep 다운로�
 
 ### 2층 데이터 모델 (`WorkflowFile`)
 
-이미지 한 장을 세 겹으로 들고 있어, 옵션을 바꿔도 필요한 만큼만 다시 계산한다.
+이미지 한 장을 세 겹으로 들고 있어, 옵션을 바꿔도 필요한 만큼만 다시 계산한다. (매뉴얼에서는 같은 구조를 "이미지 3층 데이터 모델 — 최초 원본 / 1층 캐시 / 최종본"으로 부른다 → [매뉴얼 3.1](scan-engine-manual.md#31-이미지-3층-데이터-모델-workflowfile))
 
 | 층 | 필드 | 내용 |
 | --- | --- | --- |
@@ -166,7 +171,7 @@ MergeStep: pdf-lib(+fontkit · NotoSansKR 서브셋) → CompleteStep 다운로�
 - **요청 경로**: 브라우저 → Caddy(443, TLS 종료) → 앱 컨테이너(8080) → `/api/v1/**` API · 정적 자산 · 그 외 GET 은 `forward:/index.html`. 상세는 3-3.
 - **서버를 거치지 않는 호출**: Google Vision(글자 인식) · Google Drive(동기화 예정)는 브라우저에서 직접 나간다.
 
-> 검증 상태: 위 구조는 `03caf44` 기준 코드와 대조했고, 수치 근거는 핵심만 각 ADR 의 "검증 요약"에 한 줄로 남겼다.
+> 검증 상태: 위 구조는 `e58d585` 기준 코드와 대조했고, 수치 근거는 핵심만 각 ADR 의 "검증 요약"에 한 줄로 남겼다. 스캔 엔진(카메라 · 보정 순서 · 저장소 · Worker)의 파일 · 함수 · 상수 단위 상세 근거는 [스캔 엔진 & 런타임 아키텍처 매뉴얼](scan-engine-manual.md)에 정리했다.
 
 ---
 
@@ -646,6 +651,8 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 ---
 
 ### 1-17. ADR-017 · 온디바이스 AI 실행을 전용 Web Worker 로 분리 — "페이지 응답 없음" 제거
+
+> 이 ADR(1-13 ~ 1-17)의 실행 순서 · 상수 · 저장소 수명 · 프로토콜 상세는 [스캔 엔진 & 런타임 아키텍처 매뉴얼](scan-engine-manual.md) 2~5장에 코드 기준으로 정리되어 있다.
 
 **문제**: 보정을 처음 시작할 때 Chrome이 **"페이지 응답 없음(Page Unresponsive)"** 팝업을 띄웠다. 온디바이스 AI의 무거운 작업이 모두 **메인 스레드**에서 동기로 돌았기 때문이다 — `InferenceSession.create()` 가 30MB+ 모델(LaMa 36.9MB · UVDoc 31.7MB)을 RAM 세션으로 컴파일하고, WASM 단일 스레드 `session.run()` 이 LaMa 기준 1장당 수 초~수십 초 동안 메인 스레드를 붙잡았다.
 
