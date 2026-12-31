@@ -11,7 +11,7 @@ interface StepIndicatorProps {
 export default function StepIndicator({ current }: StepIndicatorProps) {
   const navigate = useNavigate();
   const { mode, files, result } = usePdfWorkflowStore();
-  // PDF → Image 는 텍스트 인식 단계 없는 4단계, Image → PDF 는 5단계로 표시한다.
+  // PDF → Image 는 `작업 선택 → 파일 첨부 → 완료` 3단계, Image → PDF 는 5단계로 표시한다.
   const steps = stepsForMode(mode);
   const foundIndex = steps.findIndex((step) => step.key === current);
   const currentIndex = foundIndex >= 0 ? foundIndex : 0;

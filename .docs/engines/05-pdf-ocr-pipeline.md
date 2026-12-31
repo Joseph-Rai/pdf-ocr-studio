@@ -38,10 +38,10 @@ flowchart TB
     A4["CompleteStep — PDF 다운로드<br/>downloadBlob(result.blob, fileName)"]
     A1 --> A2 --> A3 --> A4
   end
-  subgraph P2I["PDF → Image (4단계, /ocr 없음)"]
+  subgraph P2I["PDF → Image (3단계, /ocr · /merge 없음)"]
     B1["UploadStep — pdfjs-dist 페이지 썸네일<br/>480px · JPG 0.82"]
     B2["ImageZoomModal — 열 때만 1800px 고해상도 렌더"]
-    B3["MergeStep — renderPdfPageRefsToImages<br/>1x 1.5배 / 2x 3배 · PNG · JPG"]
+    B3["UploadStep — exportPdfPagesAsImages<br/>renderPdfPageRefsToImages · 1x/2x · 진행률"]
     B4["CompleteStep — 전체/선택 다운로드<br/>zip.ts STORE ZIP · SweetAlert2 파일명"]
     B1 --> B2
     B1 --> B3 --> B4
@@ -50,9 +50,9 @@ flowchart TB
   A2 -->|"브라우저에서 직접 POST (서버 미경유)"| VISION
 ```
 
-- Image → PDF 는 `/` → `/upload` → `/ocr` → `/merge` → `/complete` 5단계, PDF → Image 는 `/ocr` 없이 4단계다. `OcrStep` 은 `mode === 'pdf-to-image'` 면 `/merge` 로 보내고, `/merge` 의 이전 버튼도 모드에 따라 `/ocr` 또는 `/upload` 로 간다.
+- Image → PDF 는 `/` → `/upload` → `/ocr` → `/merge` → `/complete` 5단계, PDF → Image 는 `/` → `/upload` → `/complete` 3단계다. PDF → Image 모드에서 `OcrStep` · `MergeStep` 에 직접 진입하면 `/upload` 로 리다이렉트한다.
 - Image → PDF 의 `MergeStep` 은 `files[i].file`(스캔 보정 최종본)을 그대로 PDF 에 넣는다. 보정 전 원본이 아니라 타일 · 미리보기와 같은 파일이다.
-- PDF → Image 의 `MergeStep` 은 `file.sourceFile ?? file.file` + `file.pageNumber ?? 1` 로 원본 PDF 페이지를 다시 렌더링한다.
+- PDF → Image 의 `UploadStep`(`utils/pdfToImageExport.ts` 의 `exportPdfPagesAsImages`)은 `file.sourceFile ?? file.file` + `file.pageNumber ?? 1` 로 원본 PDF 페이지를 다시 렌더링하며, 페이지마다 `onProgress(done, total)` 로 진행률을 갱신한다.
 
 ---
 
@@ -343,7 +343,7 @@ sequenceDiagram
 - **실패 항목 재시도**: `실패 항목 재시도 (N)` 버튼(실행 중에도 열 수 있음) → `OcrRetryPicker` 바둑판(기본 전체 선택, 체크 토글, `전체 선택`/해제, `선택한 N개 다시 시작`, `취소`). 피커가 열려 있는 동안 **새로 실패한 항목은 자동으로 선택에 추가**하고, 사용자가 체크/해제한 기존 항목은 건드리지 않는다(`knownFailedRef`). `handleRetrySelected` 는 선택한 key 만 `queue.retryFailed(keys)` 로 같은 큐에 즉시 재투입한다 — 다른 항목이 진행 중이어도 멈추지 않으며 빈 슬롯으로 바로 들어간다(최대 5개 병렬 유지). 큐가 취소된 상태면 `다시 시도할 수 없습니다. 텍스트 인식을 새로 실행해 주세요.`.
 - **전체 성공 배너** `ocr-complete-banner` — `전체 N장 텍스트 인식을 완료했습니다. 이미지를 확인한 뒤 ‘다음 단계’로 진행하세요.`
 - **후속 동작**: 스크롤 `> 600px` 이면 `↑ 맨 위로` 플로팅 버튼. 모바일 하단 고정 바(`ocr-mobile-bar`)는 왼쪽 `←` 이전(작게, `w-12`) + 오른쪽 주 액션(크게, `flex-1 h-12`).
-- PDF → Image 모드에서는 `OcrStep` 이 아예 `/merge` 로 리다이렉트되고, `MergeStep` 의 텍스트 인식 배지 · `CompleteStep` 의 텍스트 인식 행은 `mode === 'image-to-pdf'` 일 때만 보인다.
+- PDF → Image 모드에서는 `OcrStep` · `MergeStep` 이 아예 `/upload` 로 리다이렉트되고, 텍스트 인식 배지 · `CompleteStep` 의 텍스트 인식 행은 `mode === 'image-to-pdf'` 일 때만 보인다.
 
 ---
 

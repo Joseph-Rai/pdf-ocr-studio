@@ -8,7 +8,7 @@ import { stepFromPath } from '../i18n/ko';
 import { usePwaInstallStore } from '../store/usePwaInstallStore';
 
 /**
- * PDF 변환 · 텍스트 인식 워크플로 공통 레이아웃 (Image → PDF 5단계 · PDF → Image 4단계).
+ * PDF 변환 · 텍스트 인식 워크플로 공통 레이아웃 (Image → PDF 5단계 · PDF → Image 3단계).
  * 레이아웃 라우트라서 스텝 사이를 이동해도 상태가 유지된다.
  * 상태는 React Context 래퍼 없이 Zustand store(`store/usePdfWorkflowStore`)가
  * 여러 라우트에 걸쳐 전역으로 보관한다.

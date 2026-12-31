@@ -269,7 +269,7 @@ function releaseResultUrls(result: WorkflowResult | null): void {
  *
  * - React Context 대신 Zustand 로 두어, `/` → `/upload` → (`/ocr`) → `/merge` → `/complete`
  *   라우트를 옮겨 다녀도 상태(작업 유형 · 첨부 파일 · 텍스트 인식 설정 · 변환 옵션 · 결과)가 유지된다.
- * - `/ocr`(텍스트 인식)은 Image → PDF 경로에서만 쓴다. PDF → Image 는 `/upload` → `/merge` → `/complete` 4단계다.
+ * - `/ocr`(텍스트 인식)은 Image → PDF 경로에서만 쓴다. PDF → Image 는 `/upload` 에서 바로 변환하는 3단계(`/` → `/upload` → `/complete`)다.
  * - **메모리 전용**: Vision API 키와 파일은 저장소 · 서버에 남기지 않는다. persist 미들웨어 금지.
  * - 새로고침 또는 페이지 이탈 시 초기화된다.
  */

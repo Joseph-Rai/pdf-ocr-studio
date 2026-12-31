@@ -22,8 +22,10 @@ export const STEPS: StepMeta[] = [
   { key: 'complete', path: '/complete', label: '완료', shortLabel: '완료' },
 ];
 
-/** PDF → Image: 텍스트 인식 단계 없이 4단계 */
-export const PDF_TO_IMAGE_STEPS: StepMeta[] = STEPS.filter((step) => step.key !== 'ocr');
+/** PDF → Image: 파일 첨부 화면에서 바로 변환 · 완료 — 텍스트 인식 · 변환 설정 단계 없이 3단계 */
+export const PDF_TO_IMAGE_STEPS: StepMeta[] = STEPS.filter(
+  (step) => step.key !== 'ocr' && step.key !== 'merge',
+);
 
 /** 작업 유형에 맞는 스텝 목록을 돌려준다. 작업 유형을 고르기 전에는 기본 5단계를 보여 준다. */
 export function stepsForMode(mode: StepMode): StepMeta[] {

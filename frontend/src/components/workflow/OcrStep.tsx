@@ -134,8 +134,8 @@ export default function OcrStep() {
 
   if (!mode) return <Navigate to="/" replace />;
   if (files.length === 0) return <Navigate to="/upload" replace />;
-  // PDF → Image 는 텍스트 인식 단계를 쓰지 않는다. 직접 진입하면 변환 설정으로 보낸다.
-  if (mode === 'pdf-to-image') return <Navigate to="/merge" replace />;
+  // PDF → Image 는 텍스트 인식 단계를 쓰지 않는다. 직접 진입하면 파일 첨부 화면으로 보낸다.
+  if (mode === 'pdf-to-image') return <Navigate to="/upload" replace />;
 
   /** 지금까지 성공한 페이지를 파일 순서대로 모아 store(`ocrPages`)에 반영한다. */
   const syncSuccessPages = () => {

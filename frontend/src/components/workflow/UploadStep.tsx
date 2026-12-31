@@ -7,6 +7,7 @@ import {
   Camera,
   FileText,
   FolderOpen,
+  ImageDown,
   Images,
   Loader2,
   Settings,
@@ -19,6 +20,7 @@ import ScanEnhanceModal, { type EnhanceSource } from './ScanEnhanceModal';
 import ImageGrid, { ImageDropZone } from './upload/ImageGrid';
 import SortControls from './upload/SortControls';
 import FloatingSelectionBar from './FloatingSelectionBar';
+import PdfToImageSettings, { defaultPdfImageBaseName } from './PdfToImageSettings';
 import MobileActionBar from '../ui/MobileActionBar';
 import { useGridMultiDrag } from './upload/useGridMultiDrag';
 import { useFileSort } from './upload/useFileSort';
@@ -31,12 +33,24 @@ import { useScanQueueStore } from '../../store/useScanQueueStore';
 import { ko } from '../../i18n/ko';
 import { confirmBatchEnhance, confirmRestoreOriginals, openScanDefaultsModal } from '../../utils/alerts';
 import { cropCameraCaptureToA4 } from '../../utils/cameraScan';
+import { finalizeFileNamePart, sanitizeFileNamePart } from '../../utils/format';
+import { exportPdfPagesAsImages } from '../../utils/pdfToImageExport';
 import { IMAGE_ACCEPT, PDF_ACCEPT } from '../../utils/imageFiles';
 
 export default function UploadStep() {
   const navigate = useNavigate();
-  const { mode, files, attachFiles, removeFile, replaceFile, restoreOriginalFiles, moveFilesTo } =
-    usePdfWorkflowStore();
+  const {
+    mode,
+    files,
+    imageOptions,
+    setImageOptions,
+    setResult,
+    attachFiles,
+    removeFile,
+    replaceFile,
+    restoreOriginalFiles,
+    moveFilesTo,
+  } = usePdfWorkflowStore();
   const enqueueBatch = useScanQueueStore((state) => state.enqueueBatch);
   const scanQueueItems = useScanQueueStore((state) => state.itemsById);
   const scanQueueRunning = useScanQueueStore((state) => state.isRunning);
@@ -47,6 +61,11 @@ export default function UploadStep() {
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
+  // PDF → Image: 이미지 변환 진행 상황(페이지별 렌더 완료 수) · 오류 · 저장 파일명 입력값
+  const [convertRunning, setConvertRunning] = useState(false);
+  const [convertProgress, setConvertProgress] = useState<{ done: number; total: number } | null>(null);
+  const [convertError, setConvertError] = useState<string | null>(null);
+  const [zipNameInput, setZipNameInput] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
   const [enhanceSource, setEnhanceSource] = useState<EnhanceSource | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -118,7 +137,21 @@ export default function UploadStep() {
   if (!mode) return <Navigate to="/" replace />;
 
   const isImageMode = mode === 'image-to-pdf';
+  const isPdfToImageMode = mode === 'pdf-to-image';
   const accept = isImageMode ? IMAGE_ACCEPT : PDF_ACCEPT;
+  // PDF → Image: 기본 저장 파일명 `{첫 PDF 이름}_images` — 입력칸이 비어 있으면 이 값을 쓴다.
+  const defaultZipBase = defaultPdfImageBaseName(files);
+  const finalZipBase = finalizeFileNamePart(zipNameInput, defaultZipBase, '.zip');
+  const outputZipName = `${finalZipBase}.zip`;
+  const convertTotal = convertProgress?.total ?? files.length;
+  const convertPercent =
+    convertRunning && convertTotal > 0
+      ? Math.min(100, Math.round(((convertProgress?.done ?? 0) / convertTotal) * 100))
+      : 0;
+  const convertButtonLabel =
+    convertRunning && convertProgress
+      ? `${convertProgress.done} / ${convertProgress.total}장 변환 중…`
+      : '이미지로 변환';
   const imageFiles = isImageMode ? files.filter((file) => file.kind === 'image') : [];
   const selectedImageCount = imageFiles.filter((file) => selectedSet.has(file.id)).length;
   // 선택한 이미지 중 보정본이 있는 장 — `원본 되돌리기` 가능 여부와 안내 문구에 쓴다.
@@ -192,7 +225,7 @@ export default function UploadStep() {
   };
 
   const handleIncoming = async (list: FileList | File[] | null) => {
-    if (!list) return;
+    if (!list || convertRunning) return;
     const incoming = Array.from(list);
     if (incoming.length === 0) return;
     setBusy(true);
@@ -210,8 +243,34 @@ export default function UploadStep() {
     }
   };
 
-  // PDF → Image 는 텍스트 인식 단계 없이 변환 설정으로 바로 넘어간다.
-  const goNext = () => navigate(mode === 'pdf-to-image' ? '/merge' : '/ocr');
+  // Image → PDF 는 텍스트 인식 단계로 넘어간다. PDF → Image 는 이 화면에서 바로 변환한다(handleConvertNow).
+  const goNext = () => navigate('/ocr');
+
+  /** PDF → Image: 파일 첨부 화면에서 곧바로 페이지별 이미지로 변환하고 완료 화면으로 이동한다. */
+  const handleConvertNow = async () => {
+    if (convertRunning || files.length === 0) return;
+    setConvertRunning(true);
+    setConvertError(null);
+    setConvertProgress({ done: 0, total: files.length });
+    try {
+      const result = await exportPdfPagesAsImages({
+        files,
+        format: imageOptions.format,
+        scale: imageOptions.scale,
+        fileName: outputZipName,
+        onProgress: (done, total) => setConvertProgress({ done, total }),
+      });
+      setResult(result);
+      navigate('/complete');
+    } catch (caught) {
+      setConvertError(
+        caught instanceof Error ? caught.message : '이미지 변환 중 오류가 발생했습니다.',
+      );
+    } finally {
+      setConvertRunning(false);
+      setConvertProgress(null);
+    }
+  };
 
   // 카메라 촬영 → 바둑판에 바로 추가하고, `⚙ 스캔 설정`의 기본값으로 자동 순차 보정을 시작한다.
   // (파일 첨부(`handleIncoming`)는 보정 없이 원본 그대로 추가된다.)
@@ -319,8 +378,9 @@ export default function UploadStep() {
           </div>
           <button
             type="button"
+            disabled={convertRunning}
             onClick={() => navigate('/')}
-            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition-colors hover:border-blue-200 hover:text-blue-600"
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition-colors hover:border-blue-200 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isImageMode ? (
               <Images className="h-3.5 w-3.5 text-blue-600" aria-hidden />
@@ -345,6 +405,7 @@ export default function UploadStep() {
                 aria-label="이전 단계"
                 data-testid="upload-prev-button"
                 className="w-9 shrink-0 p-0"
+                disabled={convertRunning}
                 onClick={() => navigate('/')}
               >
                 <ArrowLeft className="h-5 w-5 shrink-0 text-slate-700" strokeWidth={2.2} aria-hidden />
@@ -369,6 +430,7 @@ export default function UploadStep() {
                   title="파일 추가"
                   data-testid="upload-add-files"
                   loading={busy}
+                  disabled={convertRunning}
                   onClick={() => inputRef.current?.click()}
                   icon={<FolderOpen className="h-3.5 w-3.5" aria-hidden />}
                   className="flex-1 md:flex-none"
@@ -405,16 +467,30 @@ export default function UploadStep() {
               </div>
             )}
             <span className="hidden shrink-0 md:contents">
-              <Button
-                size="sm"
-                data-testid="upload-next-button"
-                disabled={files.length === 0}
-                onClick={goNext}
-                className="shrink-0"
-              >
-                다음 단계
-                <ArrowRight className="h-4 w-4" aria-hidden />
-              </Button>
+              {isPdfToImageMode ? (
+                <Button
+                  size="sm"
+                  data-testid="upload-convert-button"
+                  loading={convertRunning}
+                  disabled={files.length === 0}
+                  onClick={() => void handleConvertNow()}
+                  icon={<ImageDown className="h-4 w-4 shrink-0" aria-hidden />}
+                  className="shrink-0 tabular-nums"
+                >
+                  {convertButtonLabel}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  data-testid="upload-next-button"
+                  disabled={files.length === 0}
+                  onClick={goNext}
+                  className="shrink-0"
+                >
+                  다음 단계
+                  <ArrowRight className="h-4 w-4" aria-hidden />
+                </Button>
+              )}
             </span>
           </div>
         </StickyActionBar>
@@ -425,7 +501,7 @@ export default function UploadStep() {
             isImageMode={isImageMode}
             hasFiles={files.length > 0}
             accept={accept}
-            busy={busy}
+            busy={busy || convertRunning}
             inputRef={inputRef}
             onPick={(list) => void handleIncoming(list)}
             onOpenCamera={openCamera}
@@ -447,6 +523,39 @@ export default function UploadStep() {
             </div>
           )}
 
+          {/* PDF → Image: 페이지별 이미지 변환 진행 상태 — 카운터 + 진행 바 */}
+          {isPdfToImageMode && convertRunning && convertProgress && (
+            <div
+              role="status"
+              data-testid="convert-progress"
+              data-done={convertProgress.done}
+              data-total={convertProgress.total}
+              data-percent={convertPercent}
+              className="mt-4 overflow-hidden rounded-xl border border-blue-200 bg-blue-50 text-[13px] font-medium text-blue-700"
+            >
+              <div className="flex items-center gap-2.5 px-3.5 py-2.5">
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
+                <span data-testid="convert-progress-label" className="min-w-0 flex-1 truncate tabular-nums">
+                  변환 중… {convertProgress.done} / {convertProgress.total}장 ({convertPercent}%)
+                </span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="이미지 변환 진행률"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={convertPercent}
+                className="h-1.5 w-full bg-blue-100"
+              >
+                <div
+                  data-testid="convert-progress-fill"
+                  className="h-full rounded-r-full bg-blue-600 transition-[width] duration-200"
+                  style={{ width: `${convertPercent}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           {/* 오류 안내 */}
           {errors.length > 0 && (
             <div
@@ -465,6 +574,43 @@ export default function UploadStep() {
                 type="button"
                 aria-label="오류 닫기"
                 onClick={() => setErrors([])}
+                className="rounded-md p-0.5 text-red-400 hover:bg-red-100 hover:text-red-600"
+              >
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+          )}
+
+          {/* PDF → Image 변환 설정 — 페이지 바둑판 바로 위에 붙는 컴팩트 설정 바 */}
+          {isPdfToImageMode && files.length > 0 && (
+            <PdfToImageSettings
+              format={imageOptions.format}
+              scale={imageOptions.scale}
+              onFormatChange={(format) => setImageOptions({ format })}
+              onScaleChange={(scale) => setImageOptions({ scale })}
+              fileName={zipNameInput}
+              defaultBase={defaultZipBase}
+              onFileNameChange={(value) => setZipNameInput(sanitizeFileNamePart(value))}
+              onFileNameBlur={() =>
+                setZipNameInput((value) => finalizeFileNamePart(value, defaultZipBase, '.zip'))
+              }
+              disabled={convertRunning}
+            />
+          )}
+
+          {/* PDF → Image 변환 오류 */}
+          {convertError && (
+            <div
+              role="alert"
+              data-testid="convert-error"
+              className="mt-4 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-[13px] text-red-700"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <p className="min-w-0 flex-1 break-words">{convertError}</p>
+              <button
+                type="button"
+                aria-label="오류 닫기"
+                onClick={() => setConvertError(null)}
                 className="rounded-md p-0.5 text-red-400 hover:bg-red-100 hover:text-red-600"
               >
                 <X className="h-4 w-4" aria-hidden />
@@ -567,6 +713,8 @@ export default function UploadStep() {
               label: '삭제',
               testId: 'selection-delete',
               tone: 'danger',
+              disabled: convertRunning,
+              title: convertRunning ? '변환이 진행 중입니다' : undefined,
               onClick: removeSelected,
             },
           ]}
@@ -579,20 +727,35 @@ export default function UploadStep() {
             aria-label="이전 단계"
             data-testid="upload-prev-button-mobile"
             className="w-12 shrink-0 p-0"
+            disabled={convertRunning}
             onClick={() => navigate('/')}
           >
             <ArrowLeft className="h-[22px] w-[22px] shrink-0 text-slate-700" strokeWidth={2.2} aria-hidden />
           </Button>
-          <Button
-            size="lg"
-            data-testid="upload-next-button-mobile"
-            disabled={files.length === 0}
-            onClick={goNext}
-            className="flex-1"
-          >
-            다음 단계
-            <ArrowRight className="h-5 w-5" aria-hidden />
-          </Button>
+          {isPdfToImageMode ? (
+            <Button
+              size="lg"
+              data-testid="upload-convert-button-mobile"
+              loading={convertRunning}
+              disabled={files.length === 0}
+              onClick={() => void handleConvertNow()}
+              icon={<ImageDown className="h-5 w-5 shrink-0" aria-hidden />}
+              className="min-w-0 flex-1 tabular-nums"
+            >
+              {convertButtonLabel}
+            </Button>
+          ) : (
+            <Button
+              size="lg"
+              data-testid="upload-next-button-mobile"
+              disabled={files.length === 0}
+              onClick={goNext}
+              className="flex-1"
+            >
+              다음 단계
+              <ArrowRight className="h-5 w-5" aria-hidden />
+            </Button>
+          )}
         </MobileActionBar>
       )}
     </>
