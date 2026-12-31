@@ -101,6 +101,8 @@ export interface OcrTaskGridProps {
   fileById: Map<string, WorkflowFile>;
   onErrorTileClick: (fileId: string) => void;
   onShowAll: () => void;
+  /** 인식 완료 타일의 우하단 `T` 버튼을 눌렀을 때 — 인식된 텍스트 모달을 연다 */
+  onOpenText?: (fileId: string) => void;
 }
 
 /** 라이브 바둑판 그리드 (상태 필터 적용) + 필터 결과 없음 안내 */
@@ -110,6 +112,7 @@ export default function OcrTaskGrid({
   fileById,
   onErrorTileClick,
   onShowAll,
+  onOpenText,
 }: OcrTaskGridProps) {
   return (
     <>
@@ -125,7 +128,7 @@ export default function OcrTaskGrid({
           return (
             <li
               key={task.fileId}
-              className="tile-cv"
+              className="tile-cv relative"
               data-testid="ocr-live-tile"
               data-status={task.status}
               data-file-id={task.fileId}
@@ -228,14 +231,14 @@ export default function OcrTaskGrid({
                     </span>
                   )}
 
-                  {/* 재시도 회차 (2회 이상 시도한 경우) */}
+                  {/* 재시도 회차 (2회 이상 시도한 경우) — 우하단 T 버튼과 겹치지 않게 왼쪽에 둔다 */}
                   {task.attempt > 1 && task.status !== 'queued' && (
-                    <span className="absolute bottom-1.5 right-1.5 rounded bg-slate-900/75 px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
+                    <span className="absolute bottom-1.5 left-1.5 rounded bg-slate-900/75 px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
                       {task.attempt}회차
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-1 px-1.5 py-1">
+                <div className="flex h-6 items-center gap-1 px-1.5">
                   <span className="shrink-0 text-[10px] font-bold text-slate-400">{task.order}</span>
                   <span
                     className="min-w-0 truncate text-[10.5px] font-medium text-slate-600"
@@ -245,6 +248,26 @@ export default function OcrTaskGrid({
                   </span>
                 </div>
               </button>
+
+              {/* 성공: 우하단 `T` 버튼 — 누르면 인식된 텍스트 모달을 연다.
+                  타일 버튼 안에 중첩하지 않고 형제로 두어 클릭·키보드 동작이 섞이지 않게 한다. */}
+              {task.status === 'success' && onOpenText && (
+                <button
+                  type="button"
+                  data-testid="ocr-text-button"
+                  aria-label={`${task.order}번 ${task.fileName} 인식된 텍스트 보기`}
+                  title="인식된 텍스트 보기"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onOpenText(task.fileId);
+                  }}
+                  className="absolute bottom-[calc(1.5rem+0.375rem)] right-1.5 z-10 inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900/85 text-white shadow-md ring-2 ring-white/90 backdrop-blur-sm transition-all hover:bg-slate-900 active:scale-95 focus-visible:outline-none focus-visible:ring-blue-500/70"
+                >
+                  <span className="text-[15px] font-black leading-none" aria-hidden>
+                    T
+                  </span>
+                </button>
+              )}
             </li>
           );
         })}

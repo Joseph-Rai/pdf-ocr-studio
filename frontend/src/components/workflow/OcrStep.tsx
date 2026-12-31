@@ -17,6 +17,7 @@ import MobileActionBar from '../ui/MobileActionBar';
 import StickyActionBar from './StickyActionBar';
 import OcrSettingsBar, { OcrRunBar } from './ocr/OcrSettingsBar';
 import OcrRetryPicker from './ocr/OcrRetryPicker';
+import OcrTextModal from './ocr/OcrTextModal';
 import OcrTaskGrid, { OcrFilterBar, type OcrFilter, type OcrTaskView } from './ocr/OcrTaskGrid';
 import { usePdfWorkflowStore, type OcrPageResult } from '../../store/usePdfWorkflowStore';
 import { ko } from '../../i18n/ko';
@@ -45,6 +46,8 @@ export default function OcrStep() {
   const [retryPickerOpen, setRetryPickerOpen] = useState(false);
   const [retrySelected, setRetrySelected] = useState<Set<string>>(() => new Set());
   const [showBackToTop, setShowBackToTop] = useState(false);
+  /** `T` 버튼으로 인식된 텍스트 모달을 열어 둔 파일 ID */
+  const [textModalFileId, setTextModalFileId] = useState<string | null>(null);
 
   const keyInputRef = useRef<HTMLInputElement>(null);
   const queueRef = useRef<TaskQueue<OcrPageResult, OcrQueuedTask> | null>(null);
@@ -86,6 +89,10 @@ export default function OcrStep() {
   };
 
   const fileById = useMemo(() => new Map(files.map((file) => [file.id, file])), [files]);
+  const ocrPageByFile = useMemo(
+    () => new Map(ocrPages.map((page) => [page.fileId, page])),
+    [ocrPages],
+  );
   const failedTasks = useMemo(() => tasks.filter((task) => task.status === 'error'), [tasks]);
   const visibleTasks = useMemo(
     () => (filter === 'all' ? tasks : tasks.filter((task) => task.status === filter)),
@@ -298,9 +305,20 @@ export default function OcrStep() {
 
   const handleResetTasks = () => {
     resetTaskState();
+    setTextModalFileId(null);
     skipOcr();
     setError(null);
   };
+
+  /** `T` 버튼으로 연 모달에 보여 줄 성공 타일과 그 인식 텍스트 */
+  const textModalTask = textModalFileId
+    ? tasks.find((item) => item.fileId === textModalFileId && item.status === 'success')
+    : undefined;
+  const textModalText = textModalTask
+    ? (ocrPageByFile.get(textModalTask.fileId)?.text ??
+      resultsRef.current.get(textModalTask.fileId)?.text ??
+      '')
+    : '';
 
   return (
     <>
@@ -425,6 +443,7 @@ export default function OcrStep() {
                     data-testid="ocr-next-button"
                     onClick={handleProceed}
                     icon={<ArrowRight className="h-3.5 w-3.5" aria-hidden />}
+                    className="hidden md:inline-flex"
                   >
                     다음 단계
                   </Button>
@@ -532,6 +551,7 @@ export default function OcrStep() {
                 else openRetryPicker();
               }}
               onShowAll={() => setFilter('all')}
+              onOpenText={(fileId) => setTextModalFileId(fileId)}
             />
 
             {/* 전체 성공 안내 */}
@@ -610,6 +630,16 @@ export default function OcrStep() {
           </Button>
         )}
       </MobileActionBar>
+
+      {/* 인식 완료 타일의 `T` 버튼 → 인식된 텍스트 미리보기 모달 */}
+      {textModalTask && (
+        <OcrTextModal
+          order={textModalTask.order}
+          fileName={textModalTask.fileName}
+          text={textModalText}
+          onClose={() => setTextModalFileId(null)}
+        />
+      )}
     </>
   );
 }
