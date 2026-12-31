@@ -9,7 +9,7 @@ export interface FloatingSelectionAction {
   onClick: () => void;
   disabled?: boolean;
   title?: string;
-  tone?: 'default' | 'primary' | 'danger';
+  tone?: 'default' | 'primary' | 'danger' | 'success';
   testId?: string;
 }
 
@@ -90,9 +90,11 @@ export default function FloatingSelectionBar({
                 'inline-flex h-9 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[12px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40',
                 action.tone === 'primary'
                   ? 'bg-blue-500 text-white hover:bg-blue-400'
-                  : action.tone === 'danger'
-                    ? 'bg-red-500/15 text-red-300 hover:bg-red-500/25'
-                    : 'bg-white/10 text-white hover:bg-white/20',
+                  : action.tone === 'success'
+                    ? 'bg-emerald-500 text-white hover:bg-emerald-400'
+                    : action.tone === 'danger'
+                      ? 'bg-red-500/15 text-red-300 hover:bg-red-500/25'
+                      : 'bg-white/10 text-white hover:bg-white/20',
               )}
             >
               {action.icon}

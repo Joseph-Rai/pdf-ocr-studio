@@ -9,6 +9,7 @@ import {
   FileCheck2,
   FileText,
   HardDrive,
+  Loader2,
   RotateCcw,
   ScanLine,
   Sparkles,
@@ -27,6 +28,7 @@ import { promptZipFileName } from '../../utils/alerts';
 import { downloadBlob } from '../../utils/download';
 import { GoogleDriveError } from '../../utils/googleDrive';
 import { baseName, formatBytes, formatDuration, middleTruncate } from '../../utils/format';
+import { useDownloadFeedback, type DownloadFeedbackState } from '../../hooks/useDownloadFeedback';
 
 function SummaryRow({
   icon,
@@ -48,6 +50,47 @@ function SummaryRow({
   );
 }
 
+/** 다운로드 버튼 라벨 — `downloading` 이면 `준비 중…`, `done` 이면 `완료` */
+function downloadLabel(state: DownloadFeedbackState, idleLabel: string): string {
+  if (state === 'downloading') return '준비 중…';
+  if (state === 'done') return '완료';
+  return idleLabel;
+}
+
+/** `완료` 상태 공통 스타일 — `Drive 저장` 완료 버튼과 같은 에메랄드 톤 */
+const DOWNLOAD_DONE_CLASS =
+  'border border-emerald-300 bg-emerald-50 text-emerald-700 shadow-sm shadow-emerald-200/60 hover:bg-emerald-50 active:bg-emerald-50';
+
+/** 이미지 타일 1장 아래의 개별 다운로드 버튼 — 클릭 시 스피너 → 체크(✓) → 2초 뒤 원래 아이콘으로 돌아간다. */
+function ImageDownloadButton({ image }: { image: GeneratedImage }) {
+  const { state, run } = useDownloadFeedback();
+  return (
+    <IconButton
+      label={state === 'done' ? `${image.name} 다운로드 완료` : `${image.name} 다운로드`}
+      size="sm"
+      tone="primary"
+      data-testid="done-image-download"
+      data-download-state={state}
+      aria-busy={state === 'downloading'}
+      disabled={state === 'downloading'}
+      className={cn(state === 'done' && DOWNLOAD_DONE_CLASS)}
+      onClick={() =>
+        void run(() => {
+          downloadBlob(image.blob, image.name);
+        })
+      }
+    >
+      {state === 'downloading' ? (
+        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+      ) : state === 'done' ? (
+        <Check className="h-3.5 w-3.5" strokeWidth={2.6} aria-hidden />
+      ) : (
+        <Download className="h-3.5 w-3.5" aria-hidden />
+      )}
+    </IconButton>
+  );
+}
+
 export default function CompleteStep() {
   const navigate = useNavigate();
   const { result, reset } = usePdfWorkflowStore();
@@ -56,6 +99,10 @@ export default function CompleteStep() {
   const [driveStatus, setDriveStatus] = useState<'idle' | 'uploading' | 'done' | 'error'>('idle');
   const [driveLink, setDriveLink] = useState<string | null>(null);
   const [driveMessage, setDriveMessage] = useState<string | null>(null);
+  /** PDF → Image 결과 화면의 다운로드 피드백 — 데스크톱/모바일 기본 다운로드 버튼이 같은 상태를 공유한다. */
+  const mainDownload = useDownloadFeedback();
+  /** 선택 플로팅 바의 `선택한 N장 다운로드 (ZIP)` 버튼 피드백 */
+  const selectionDownload = useDownloadFeedback();
 
   useEffect(() => {
     setSelectedIds(new Set());
@@ -63,6 +110,8 @@ export default function CompleteStep() {
     setDriveStatus('idle');
     setDriveLink(null);
     setDriveMessage(null);
+    mainDownload.reset();
+    selectionDownload.reset();
   }, [result]);
 
   const imageList = useMemo(() => result?.images ?? [], [result]);
@@ -90,16 +139,20 @@ export default function CompleteStep() {
   const selectAll = () => setSelectedIds(new Set(imageList.map((image) => image.id)));
   const clearSelection = () => setSelectedIds(new Set());
 
-  /** ZIP 다운로드 — 이때만 SweetAlert2 모달로 ZIP 파일명(기본값 자동 채움)을 입력받는다. */
-  const downloadZip = async (images: GeneratedImage[]) => {
-    if (images.length === 0) return;
-    const entered = await promptZipFileName(defaultZipBase);
-    if (!entered) return;
+  /**
+   * ZIP 파일명 입력 모달 (SweetAlert2) — ZIP 다운로드 때만 연다. 취소하면 null.
+   * 모달이 닫힌 뒤부터 버튼이 `준비 중…` 스피너 상태가 된다(파일명을 고르는 동안은 버튼이 그대로).
+   */
+  const askZipFileName = () => promptZipFileName(defaultZipBase);
+
+  /** ZIP 생성 · 저장 구간 — 버튼 스피너(준비 중…)가 보이는 동안 실행된다. */
+  const saveZip = async (images: GeneratedImage[], entered: string): Promise<boolean> => {
     const { createZip } = await import('../../utils/zip');
     const zipBlob = await createZip(
       images.map((image) => ({ name: image.name, data: image.blob })),
     );
     downloadBlob(zipBlob, `${entered}.zip`);
+    return true;
   };
 
   const handleDownloadDefault = () => {
@@ -107,17 +160,32 @@ export default function CompleteStep() {
       if (result.blob) downloadBlob(result.blob, result.fileName);
       return;
     }
-    // 이미지 모드: 선택 0장 → 전체 다운로드 (ZIP)
-    void downloadZip(imageList);
+    // 이미지 모드: 선택 0장 → 전체 다운로드 (ZIP).
+    // 파일명 모달에서 확인하면 버튼이 스피너(준비 중…) → 완료(✓) → 2초 뒤 원래대로 돌아간다.
+    void (async () => {
+      const entered = await askZipFileName();
+      if (!entered) return;
+      await mainDownload.run(() => saveZip(imageList, entered));
+    })();
   };
 
   const handleSelectionDownload = () => {
     if (selectedCount === 1) {
       // 1장은 모달 없이 즉시 다운로드
-      downloadBlob(selectedImages[0].blob, selectedImages[0].name);
+      const image = selectedImages[0];
+      void selectionDownload.run(() => {
+        downloadBlob(image.blob, image.name);
+      });
       return;
     }
-    if (selectedCount >= 2) void downloadZip(selectedImages);
+    if (selectedCount >= 2) {
+      const images = selectedImages;
+      void (async () => {
+        const entered = await askZipFileName();
+        if (!entered) return;
+        await selectionDownload.run(() => saveZip(images, entered));
+      })();
+    }
   };
 
   const handleRestart = () => {
@@ -345,14 +413,7 @@ export default function CompleteStep() {
                             >
                               {image.name}
                             </span>
-                            <IconButton
-                              label={`${image.name} 다운로드`}
-                              size="sm"
-                              tone="primary"
-                              onClick={() => downloadBlob(image.blob, image.name)}
-                            >
-                              <Download className="h-3.5 w-3.5" aria-hidden />
-                            </IconButton>
+                            <ImageDownloadButton image={image} />
                           </figcaption>
                         </figure>
                       </li>
@@ -423,11 +484,24 @@ export default function CompleteStep() {
                 <Button
                   size="lg"
                   data-testid="done-download-button"
-                  className="min-w-0 flex-1 px-4"
+                  data-download-state={isPdf ? undefined : mainDownload.state}
+                  aria-busy={!isPdf && mainDownload.state === 'downloading'}
+                  className={cn(
+                    'min-w-0 flex-1 px-4',
+                    !isPdf && mainDownload.state === 'done' && DOWNLOAD_DONE_CLASS,
+                  )}
+                  loading={!isPdf && mainDownload.state === 'downloading'}
+                  disabled={!isPdf && mainDownload.state === 'downloading'}
                   onClick={handleDownloadDefault}
-                  icon={<Download className="h-4 w-4" aria-hidden />}
+                  icon={
+                    !isPdf && mainDownload.state === 'done' ? (
+                      <Check className="h-4 w-4 shrink-0" strokeWidth={2.6} aria-hidden />
+                    ) : (
+                      <Download className="h-4 w-4" aria-hidden />
+                    )
+                  }
                 >
-                  {defaultPdfLabel}
+                  {isPdf ? defaultPdfLabel : downloadLabel(mainDownload.state, defaultPdfLabel)}
                 </Button>
               </div>
               {driveStatus === 'error' && driveMessage && (
@@ -513,11 +587,24 @@ export default function CompleteStep() {
         <Button
           size="lg"
           data-testid="done-download-mobile"
-          className="min-w-0 flex-1 px-3"
+          data-download-state={isPdf ? undefined : mainDownload.state}
+          aria-busy={!isPdf && mainDownload.state === 'downloading'}
+          className={cn(
+            'min-w-0 flex-1 px-3',
+            !isPdf && mainDownload.state === 'done' && DOWNLOAD_DONE_CLASS,
+          )}
+          loading={!isPdf && mainDownload.state === 'downloading'}
+          disabled={!isPdf && mainDownload.state === 'downloading'}
           onClick={handleDownloadDefault}
-          icon={<Download className="h-4 w-4" aria-hidden />}
+          icon={
+            !isPdf && mainDownload.state === 'done' ? (
+              <Check className="h-4 w-4 shrink-0" strokeWidth={2.6} aria-hidden />
+            ) : (
+              <Download className="h-4 w-4" aria-hidden />
+            )
+          }
         >
-          다운로드
+          {isPdf ? '다운로드' : downloadLabel(mainDownload.state, '다운로드')}
         </Button>
       </MobileActionBar>
 
@@ -531,9 +618,16 @@ export default function CompleteStep() {
           actions={[
             {
               key: 'download',
-              label: selectionDownloadLabel,
+              label: downloadLabel(selectionDownload.state, selectionDownloadLabel),
               testId: 'done-selection-download',
-              tone: 'primary',
+              tone: selectionDownload.state === 'done' ? 'success' : 'primary',
+              disabled: selectionDownload.state === 'downloading',
+              icon:
+                selectionDownload.state === 'downloading' ? (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+                ) : selectionDownload.state === 'done' ? (
+                  <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.6} aria-hidden />
+                ) : undefined,
               onClick: handleSelectionDownload,
             },
           ]}
