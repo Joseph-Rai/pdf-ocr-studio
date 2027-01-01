@@ -1,7 +1,96 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://pdf.oxstone.net/</loc>
+    <lastmod>2027-01-01</lastmod>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://pdf.oxstone.net/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://pdf.oxstone.net/en/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://pdf.oxstone.net/es/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://pdf.oxstone.net/ja/"/>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://pdf.oxstone.net/zh-cn/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://pdf.oxstone.net/ru/"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://pdf.oxstone.net/vi/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://pdf.oxstone.net/"/>
+  </url>
+  <url>
+    <loc>https://pdf.oxstone.net/en/</loc>
+    <lastmod>2027-01-01</lastmod>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://pdf.oxstone.net/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://pdf.oxstone.net/en/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://pdf.oxstone.net/es/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://pdf.oxstone.net/ja/"/>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://pdf.oxstone.net/zh-cn/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://pdf.oxstone.net/ru/"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://pdf.oxstone.net/vi/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://pdf.oxstone.net/"/>
+  </url>
+  <url>
+    <loc>https://pdf.oxstone.net/es/</loc>
+    <lastmod>2027-01-01</lastmod>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://pdf.oxstone.net/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://pdf.oxstone.net/en/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://pdf.oxstone.net/es/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://pdf.oxstone.net/ja/"/>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://pdf.oxstone.net/zh-cn/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://pdf.oxstone.net/ru/"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://pdf.oxstone.net/vi/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://pdf.oxstone.net/"/>
+  </url>
+  <url>
+    <loc>https://pdf.oxstone.net/ja/</loc>
+    <lastmod>2027-01-01</lastmod>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://pdf.oxstone.net/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://pdf.oxstone.net/en/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://pdf.oxstone.net/es/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://pdf.oxstone.net/ja/"/>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://pdf.oxstone.net/zh-cn/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://pdf.oxstone.net/ru/"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://pdf.oxstone.net/vi/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://pdf.oxstone.net/"/>
+  </url>
+  <url>
+    <loc>https://pdf.oxstone.net/zh-cn/</loc>
+    <lastmod>2027-01-01</lastmod>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://pdf.oxstone.net/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://pdf.oxstone.net/en/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://pdf.oxstone.net/es/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://pdf.oxstone.net/ja/"/>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://pdf.oxstone.net/zh-cn/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://pdf.oxstone.net/ru/"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://pdf.oxstone.net/vi/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://pdf.oxstone.net/"/>
+  </url>
+  <url>
+    <loc>https://pdf.oxstone.net/ru/</loc>
+    <lastmod>2027-01-01</lastmod>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://pdf.oxstone.net/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://pdf.oxstone.net/en/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://pdf.oxstone.net/es/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://pdf.oxstone.net/ja/"/>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://pdf.oxstone.net/zh-cn/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://pdf.oxstone.net/ru/"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://pdf.oxstone.net/vi/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://pdf.oxstone.net/"/>
+  </url>
+  <url>
+    <loc>https://pdf.oxstone.net/vi/</loc>
+    <lastmod>2027-01-01</lastmod>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://pdf.oxstone.net/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://pdf.oxstone.net/en/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://pdf.oxstone.net/es/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://pdf.oxstone.net/ja/"/>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://pdf.oxstone.net/zh-cn/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://pdf.oxstone.net/ru/"/>
+    <xhtml:link rel="alternate" hreflang="vi" href="https://pdf.oxstone.net/vi/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://pdf.oxstone.net/"/>
+  </url>
+  <url>
+    <loc>https://pdf.oxstone.net/privacy</loc>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://pdf.oxstone.net/terms</loc>
     <lastmod>2027-01-01</lastmod>
   </url>
   <url>

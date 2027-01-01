@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { springPropertiesI18n } from './vite-plugins/springPropertiesPlugin';
+import { localePagesPlugin } from './vite-plugins/localePagesPlugin';
 
 // onnxruntime-web 번들(ort.wasm.bundle.min.mjs · ort.webgpu.bundle.min.mjs) 안의
 // `new URL("ort-wasm-simd-threaded*.wasm", import.meta.url)` 은 Vite 가 정적 에셋으로 판단해
@@ -85,6 +86,9 @@ export default defineConfig({
         skipWaiting: true,
       },
     }),
+    // 빌드 후 언어별 정적 HTML(/en/ · /ja/ …)과 /privacy · /terms 정적 head 생성 — PWA 플러그인 뒤에 돌아야
+    // 최종 index.html(해시 자산 · SW 등록 스크립트 포함)을 복제한다.
+    localePagesPlugin(),
   ],
   optimizeDeps: {
     // onnxruntime-web 은 동적 import 로 지연 로딩되는 별도 청크 — 사전 번들(esbuild)에서 제외해

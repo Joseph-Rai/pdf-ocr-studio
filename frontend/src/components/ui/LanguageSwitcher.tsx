@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Globe } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   SUPPORTED_LANGUAGES,
   currentLanguage,
+  isLocaleLandingPath,
   languageShort,
+  localeLandingPath,
   type LanguageCode,
 } from '../../i18n';
 import { cn } from '../../utils/cn';
@@ -15,6 +18,8 @@ import { cn } from '../../utils/cn';
  */
 export default function LanguageSwitcher() {
   const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const active = currentLanguage();
@@ -40,6 +45,13 @@ export default function LanguageSwitcher() {
   const selectLanguage = (code: LanguageCode) => {
     void i18n.changeLanguage(code);
     setOpen(false);
+    // 랜딩 화면에서는 URL 접두사도 함께 바꾼다 (`/` ↔ `/en/` · `/ja/` …). 다른 단계는 URL 그대로 · 쿠키만.
+    if (isLocaleLandingPath(location.pathname)) {
+      const target = localeLandingPath(code);
+      const currentClean = location.pathname.replace(/\/+$/, '') || '/';
+      const targetClean = target.replace(/\/+$/, '') || '/';
+      if (currentClean !== targetClean) navigate(target);
+    }
   };
 
   return (

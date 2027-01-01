@@ -1,0 +1,270 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Plugin, ResolvedConfig } from 'vite';
+import { I18N_LANGUAGES, parseSpringProperties, resolveMessagesDir } from './springPropertiesPlugin';
+
+/**
+ * 빌드 산출물에 언어별 정적 HTML 엔트리(`/en/index.html` · `/ja/index.html` …)와
+ * `/privacy` · `/terms` 용 정적 head 를 만드는 Vite 플러그인.
+ *
+ * - SPA 라우팅은 그대로 두고, **크롤러가 JS 를 실행하지 않아도** 언어별 `<html lang>` · `<title>` ·
+ *   `<meta name="description">` · `<link rel="canonical">` · `og:*` · `twitter:*` · JSON-LD 와
+ *   `<link rel="alternate" hreflang="...">` 를 올바르게 받도록 빌드된 `index.html` 을 복제 · 치환한다.
+ * - Cloudflare Pages: 빌드 명령 `npm run build -- --outDir dist` 의 `--outDir` 를 그대로 존중한다
+ *   (`config.build.outDir` 기준 — 기본 `../backend/src/main/resources/static` 도 동일 동작).
+ * - 문구는 `messages_*.properties` 에서 읽는다(별도 JSON 없음).
+ */
+
+export const SITE_ORIGIN = 'https://pdf.oxstone.net';
+
+export interface LocalePageDef {
+  code: string;
+  /** 랜딩 URL 경로 (`/` 또는 `/en/`) */
+  prefix: string;
+  /** 산출물 폴더 이름 (한국어는 루트) */
+  segment: string;
+  htmlLang: string;
+  hreflang: string;
+  ogLocale: string;
+}
+
+export const LOCALE_PAGES: LocalePageDef[] = [
+  { code: 'ko', prefix: '/', segment: '', htmlLang: 'ko', hreflang: 'ko', ogLocale: 'ko_KR' },
+  { code: 'en', prefix: '/en/', segment: 'en', htmlLang: 'en', hreflang: 'en', ogLocale: 'en_US' },
+  { code: 'es', prefix: '/es/', segment: 'es', htmlLang: 'es', hreflang: 'es', ogLocale: 'es_ES' },
+  { code: 'ja', prefix: '/ja/', segment: 'ja', htmlLang: 'ja', hreflang: 'ja', ogLocale: 'ja_JP' },
+  { code: 'zh-CN', prefix: '/zh-cn/', segment: 'zh-cn', htmlLang: 'zh-CN', hreflang: 'zh-CN', ogLocale: 'zh_CN' },
+  { code: 'ru', prefix: '/ru/', segment: 'ru', htmlLang: 'ru', hreflang: 'ru', ogLocale: 'ru_RU' },
+  { code: 'vi', prefix: '/vi/', segment: 'vi', htmlLang: 'vi', hreflang: 'vi', ogLocale: 'vi_VN' },
+];
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function escapeAttribute(value: string): string {
+  return escapeHtml(value);
+}
+
+/** `<script type="application/ld+json">` 안에 안전하게 넣기 위해 `<` 를 이스케이프한다. */
+function safeJson(value: unknown): string {
+  return JSON.stringify(value, null, 2).replace(/</g, '\\u003c');
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function alternateLinksHtml(): string {
+  const links = LOCALE_PAGES.map(
+    (page) => `    <link rel="alternate" hreflang="${page.hreflang}" href="${SITE_ORIGIN}${page.prefix}" />`,
+  );
+  links.push(`    <link rel="alternate" hreflang="x-default" href="${SITE_ORIGIN}/" />`);
+  return links.join('\n');
+}
+
+function buildJsonLd(page: LocalePageDef, messages: Record<string, string>): string[] {
+  const tr = (key: string) => messages[key] ?? '';
+  const webApp = {
+    '@context': 'https://schema.org',
+    '@type': 'WebApplication',
+    name: 'PDF OCR Studio',
+    url: `${SITE_ORIGIN}${page.prefix}`,
+    description: tr('meta.description'),
+    applicationCategory: 'UtilitiesApplication',
+    operatingSystem: 'Any',
+    inLanguage: page.htmlLang,
+    offers: { '@type': 'Offer', price: '0', priceCurrency: 'KRW' },
+  };
+  const faq = {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: [1, 2, 3, 4, 5, 6].map((index) => ({
+      '@type': 'Question',
+      name: tr(`mode.faq.q${index}`),
+      acceptedAnswer: { '@type': 'Answer', text: tr(`mode.faq.a${index}`) },
+    })),
+  };
+  const howTo = {
+    '@context': 'https://schema.org',
+    '@type': 'HowTo',
+    name: tr('mode.guide.heading'),
+    description: tr('mode.guide.intro'),
+    inLanguage: page.htmlLang,
+    totalTime: 'PT1M',
+    step: [1, 2, 3].map((index) => ({
+      '@type': 'HowToStep',
+      position: index,
+      name: tr(`mode.steps.${index}.title`),
+      text: tr(`mode.steps.${index}.desc`),
+    })),
+  };
+  return [webApp, faq, howTo].map(
+    (item) => `    <script type="application/ld+json">\n${safeJson(item)}\n    </script>`,
+  );
+}
+
+interface RenderOptions {
+  htmlLang: string;
+  title: string;
+  description: string;
+  canonicalUrl: string;
+  ogLocale: string;
+  /** null 이면 JSON-LD 구조화 데이터를 모두 제거한다(약관 · 개인정보 페이지). */
+  jsonLd: string[] | null;
+  noscriptNotice: string;
+}
+
+function renderPageHtml(baseHtml: string, options: RenderOptions): string {
+  let html = baseHtml;
+  const title = escapeHtml(options.title);
+  const description = escapeAttribute(options.description);
+  const canonical = escapeAttribute(options.canonicalUrl);
+
+  html = html.replace(/<html\s+lang="[^"]*"/i, `<html lang="${options.htmlLang}"`);
+  html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${title}</title>`);
+
+  const setMeta = (attribute: 'name' | 'property', key: string, content: string) => {
+    const pattern = new RegExp(
+      `(<meta\\s+${attribute}="${escapeRegExp(key)}"\\s+content=")[^"]*("\\s*/?>)`,
+      'i',
+    );
+    if (pattern.test(html)) {
+      html = html.replace(pattern, (_match, prefix: string, suffix: string) => `${prefix}${escapeAttribute(content)}${suffix}`);
+    }
+  };
+
+  html = html.replace(
+    /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
+    `<meta name="description" content="${description}" />`,
+  );
+  // index.html 에 정적으로 넣어 둔 hreflang 링크는 지우고 아래에서 한 세트만 다시 넣는다(중복 방지).
+  html = html.replace(/[ \t]*<link rel="alternate" hreflang="[^"]*" href="[^"]*" \/>\r?\n?/g, '');
+  html = html.replace(
+    /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
+    `<link rel="canonical" href="${canonical}" />\n${alternateLinksHtml()}`,
+  );
+  setMeta('property', 'og:locale', options.ogLocale);
+  setMeta('property', 'og:title', options.title);
+  setMeta('property', 'og:description', options.description);
+  setMeta('property', 'og:url', options.canonicalUrl);
+  setMeta('property', 'og:image:alt', options.title);
+  setMeta('name', 'twitter:title', options.title);
+  setMeta('name', 'twitter:description', options.description);
+  setMeta('name', 'twitter:image:alt', options.title);
+
+  // JSON-LD: 기존 3개 블록을 순서대로 교체(또는 모두 제거)
+  let jsonLdIndex = 0;
+  html = html.replace(/[ \t]*<script type="application\/ld\+json">[\s\S]*?<\/script>/g, () => {
+    if (!options.jsonLd) return '';
+    const next = options.jsonLd[jsonLdIndex] ?? '';
+    jsonLdIndex += 1;
+    return next;
+  });
+  if (options.jsonLd && jsonLdIndex < options.jsonLd.length) {
+    // 기존 블록이 3개보다 적게 있던 경우 — 남은 블록은 헤드 끝(</head>)에 넣는다.
+    const remaining = options.jsonLd.slice(jsonLdIndex).join('\n');
+    html = html.replace(/<\/head>/i, `${remaining}\n  </head>`);
+  }
+
+  // noscript 안내도 해당 언어로
+  html = html.replace(
+    /<noscript>[\s\S]*?<\/noscript>/i,
+    `<noscript>
+      <div
+        style="
+          max-width: 40rem;
+          margin: 3rem auto;
+          padding: 0 1.25rem;
+          font-family: 'Pretendard Variable', Pretendard, 'Noto Sans', system-ui, -apple-system, 'Segoe UI', Roboto,
+            'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+          line-height: 1.6;
+          color: #0f172a;
+        "
+      >
+        <h1 style="font-size: 1.5rem; font-weight: 700; margin: 0 0 0.75rem">PDF OCR Studio</h1>
+        <p style="margin: 0 0 0.5rem">${escapeHtml(options.description)}</p>
+        <p style="margin: 0; color: #475569">${escapeHtml(options.noscriptNotice)}</p>
+      </div>
+    </noscript>`,
+  );
+
+  return html;
+}
+
+export function localePagesPlugin(): Plugin {
+  let config: ResolvedConfig;
+
+  return {
+    name: 'locale-pages-prerender',
+    apply: 'build',
+    configResolved(resolved) {
+      config = resolved;
+    },
+    closeBundle() {
+      const outDir = path.resolve(config.root, config.build.outDir);
+      const indexPath = path.join(outDir, 'index.html');
+      if (!fs.existsSync(indexPath)) return;
+
+      const messagesDir = resolveMessagesDir(config.root);
+      if (!messagesDir) {
+        console.warn('[locale-pages-prerender] messages directory not found — skipped');
+        return;
+      }
+      const messages: Record<string, Record<string, string>> = {};
+      for (const { code, file } of I18N_LANGUAGES) {
+        const filePath = path.join(messagesDir, file);
+        if (!fs.existsSync(filePath)) continue;
+        messages[code] = parseSpringProperties(fs.readFileSync(filePath, 'utf8'));
+      }
+
+      const baseHtml = fs.readFileSync(indexPath, 'utf8');
+      const written: string[] = [];
+
+      for (const page of LOCALE_PAGES) {
+        const pageMessages = messages[page.code] ?? messages.ko ?? {};
+        const html = renderPageHtml(baseHtml, {
+          htmlLang: page.htmlLang,
+          title: pageMessages['meta.title'] ?? 'PDF OCR Studio',
+          description: pageMessages['meta.description'] ?? '',
+          canonicalUrl: `${SITE_ORIGIN}${page.prefix}`,
+          ogLocale: page.ogLocale,
+          jsonLd: buildJsonLd(page, pageMessages),
+          noscriptNotice: pageMessages['meta.noscript'] ?? '',
+        });
+        const targetPath = page.segment
+          ? path.join(outDir, page.segment, 'index.html')
+          : indexPath;
+        if (page.segment) fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        fs.writeFileSync(targetPath, html, 'utf8');
+        written.push(path.relative(outDir, targetPath));
+      }
+
+      // `/privacy` · `/terms` — 기본(한국어) head 로 정적 HTML 을 만들고 구조화 데이터는 뺀다.
+      const koMessages = messages.ko ?? {};
+      for (const kind of ['privacy', 'terms'] as const) {
+        const html = renderPageHtml(baseHtml, {
+          htmlLang: 'ko',
+          title: koMessages[`meta.${kind}Title`] ?? 'PDF OCR Studio',
+          description: koMessages[`meta.${kind}Description`] ?? '',
+          canonicalUrl: `${SITE_ORIGIN}/${kind}`,
+          ogLocale: 'ko_KR',
+          jsonLd: null,
+          noscriptNotice: koMessages['meta.noscript'] ?? '',
+        });
+        const targetPath = path.join(outDir, kind, 'index.html');
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        fs.writeFileSync(targetPath, html, 'utf8');
+        written.push(path.relative(outDir, targetPath));
+      }
+
+      console.info(`[locale-pages-prerender] wrote ${written.join(', ')}`);
+    },
+  };
+}
+
+export default localePagesPlugin;
