@@ -3,6 +3,7 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
@@ -779,6 +780,21 @@ export default function OcrStep() {
             />
           ) : (
             <div data-testid="ocr-progress" className="space-y-1.5">
+              {/* 무료(기기 안) 인식 중에만 보이는 화면 이탈 주의 배너 — 인식이 끝나거나 취소되면(busy=false) 저절로 사라진다.
+                  Google API 실행 중에는 브라우저를 벗어나도 서버에서 계속 처리되므로 표시하지 않는다. */}
+              {busy && ocrEngine === 'free' && (
+                <div
+                  data-testid="ocr-local-stay-notice"
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-start gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-2 text-amber-900"
+                >
+                  <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
+                  <p className="min-w-0 break-keep text-[11.5px] font-semibold leading-relaxed md:text-[12px]">
+                    {t('ocr.local.stayOnScreenNotice')}
+                  </p>
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <p
                   data-testid="ocr-progress-summary"
