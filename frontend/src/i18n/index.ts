@@ -113,6 +113,20 @@ export function isLocaleLandingPath(pathname: string): boolean {
   return /^\/[^/]+$/.test(clean) && localeFromPathname(clean) !== null;
 }
 
+/**
+ * 정적 폴더(`…/index.html`)로 서빙되어 URL 끝에 슬래시가 붙는 경로인지 판별한다.
+ * Cloudflare Pages 는 `dist/privacy/index.html` 처럼 폴더가 있는 경로를 `/privacy/` 로 서빙하며,
+ * 슬래시 없는 요청은 308 로 넘긴다. canonical · OG URL 도 최종 200 주소에 맞춘다.
+ */
+function hasDirectoryIndex(pathname: string): boolean {
+  return (
+    pathname === '/privacy' ||
+    pathname === '/terms' ||
+    pathname === '/guide' ||
+    pathname.startsWith('/guide/')
+  );
+}
+
 /** 현재 경로의 정규(canonical) URL — 언어 접두사 랜딩은 접두사를 유지하고, 내부 경로는 경로 그대로. */
 export function canonicalUrlForPath(pathname: string): string {
   const clean = (pathname.split(/[?#]/, 1)[0] || '/').replace(/\/{2,}/g, '/');
@@ -125,7 +139,8 @@ export function canonicalUrlForPath(pathname: string): string {
     const rest = clean.slice(first.length + 1).replace(/\/+$/, '');
     return rest ? `${SITE_ORIGIN}/${prefix}${rest}` : `${SITE_ORIGIN}/${prefix}/`;
   }
-  return `${SITE_ORIGIN}${clean.replace(/\/+$/, '')}`;
+  const noTrailing = clean.replace(/\/+$/, '');
+  return `${SITE_ORIGIN}${noTrailing}${hasDirectoryIndex(noTrailing) ? '/' : ''}`;
 }
 
 /** 선택한 언어를 쿠키(`pdf_ocr_lang`)에 1년간 저장한다. */
@@ -184,6 +199,16 @@ export function currentLanguage(): LanguageCode {
 export type DocumentTitleKey = 'meta.title' | 'meta.guideTitle' | 'meta.privacyTitle' | 'meta.termsTitle';
 let activeTitleKey: DocumentTitleKey = 'meta.title';
 
+/**
+ * 화면이 직접 정하는 문서 메타(활용 가이드 허브 · 개별 글) — 키가 아니라 실제 문구를 넣는다.
+ * `null` 로 되돌리면 다시 `activeTitleKey` 의 메시지 키를 쓴다.
+ */
+interface DocumentMetaOverride {
+  title: string;
+  description: string;
+}
+let activeMetaOverride: DocumentMetaOverride | null = null;
+
 /** 문서 제목 키에 짝지어 메타 설명(`<meta name="description">` · OG · Twitter)에 쓰는 메시지 키 */
 const DOCUMENT_DESCRIPTION_KEYS: Record<DocumentTitleKey, string> = {
   'meta.title': 'meta.description',
@@ -207,9 +232,11 @@ export function applyDocumentMeta(): void {
   if (typeof document === 'undefined') return;
   const lng = currentLanguage();
   document.documentElement.lang = lng;
-  const title = i18n.t(activeTitleKey);
+  const title = activeMetaOverride?.title ?? i18n.t(activeTitleKey);
   document.title = title;
-  const description = i18n.t(DOCUMENT_DESCRIPTION_KEYS[activeTitleKey] ?? 'meta.description');
+  const description =
+    activeMetaOverride?.description ??
+    i18n.t(DOCUMENT_DESCRIPTION_KEYS[activeTitleKey] ?? 'meta.description');
   setMetaContent('name', 'description', description);
   setMetaContent('property', 'og:title', title);
   setMetaContent('property', 'og:description', description);
@@ -231,6 +258,15 @@ export function applyDocumentMeta(): void {
 /** 화면이 문서 제목 키를 바꿀 때 부른다(가이드 · 약관 화면 진입 · 이탈). 언어가 바뀌어도 이 키로 다시 맞춘다. */
 export function setDocumentTitleKey(key: DocumentTitleKey): void {
   activeTitleKey = key;
+  applyDocumentMeta();
+}
+
+/**
+ * 활용 가이드처럼 화면이 직접 제목 · 설명을 정할 때 부른다. `null` 이면 기본(`meta.title`)으로 돌아간다.
+ * 언어가 바뀌거나 경로가 이동해도 이 값이 우선한다(화면이 떠날 때 반드시 `null` 로 되돌린다).
+ */
+export function setDocumentMetaOverride(meta: DocumentMetaOverride | null): void {
+  activeMetaOverride = meta;
   applyDocumentMeta();
 }
 

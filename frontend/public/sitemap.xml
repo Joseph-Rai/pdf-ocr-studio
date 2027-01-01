@@ -86,15 +86,35 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://pdf.oxstone.net/"/>
   </url>
   <url>
-    <loc>https://pdf.oxstone.net/privacy</loc>
+    <loc>https://pdf.oxstone.net/privacy/</loc>
     <lastmod>2027-01-01</lastmod>
   </url>
   <url>
-    <loc>https://pdf.oxstone.net/terms</loc>
+    <loc>https://pdf.oxstone.net/terms/</loc>
     <lastmod>2027-01-01</lastmod>
   </url>
   <url>
-    <loc>https://pdf.oxstone.net/guide/api-key</loc>
+    <loc>https://pdf.oxstone.net/guide/api-key/</loc>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://pdf.oxstone.net/guide/</loc>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://pdf.oxstone.net/guide/scanned-pdf-to-searchable-pdf/</loc>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://pdf.oxstone.net/guide/handwriting-ocr-tips/</loc>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://pdf.oxstone.net/guide/book-scan-mobile-guide/</loc>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://pdf.oxstone.net/guide/free-vs-google-ocr/</loc>
     <lastmod>2027-01-01</lastmod>
   </url>
 </urlset>

@@ -13,6 +13,15 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Trans, useTranslation } from 'react-i18next';
+import AppFooter from '../ui/AppFooter';
+import {
+  findGuideById,
+  guideCardSummaryKey,
+  guideCardTitleKey,
+  GUIDE_HUB_PATH,
+  MAIN_GUIDE_IDS,
+  type GuideEntry,
+} from '../../guide/guideCatalog';
 import { usePdfWorkflowStore, type WorkflowMode } from '../../store/usePdfWorkflowStore';
 import { usePwaInstallStore } from '../../store/usePwaInstallStore';
 import { trackEvent } from '../../utils/analytics';
@@ -103,6 +112,11 @@ const LANDING_FAQ = [
   { questionKey: 'mode.faq.q5', answerKey: 'mode.faq.a5' },
   { questionKey: 'mode.faq.q6', answerKey: 'mode.faq.a6' },
 ];
+
+/** 메인 하단 ‘자주 찾는 활용 가이드’ — 4편의 실전 가이드(API 키 발급 가이드는 허브에서). */
+const MAIN_GUIDE_ENTRIES = MAIN_GUIDE_IDS.map((id) => findGuideById(id)).filter(
+  (entry): entry is GuideEntry => Boolean(entry),
+);
 
 export default function ModeStep() {
   const navigate = useNavigate();
@@ -287,31 +301,59 @@ export default function ModeStep() {
             ))}
           </div>
         </div>
+
+        {/* FAQ 아래 컴팩트한 활용 가이드 4장 — 1줄 제목 + 1줄 요약 + ‘읽어보기 →’ */}
+        <div data-testid="mode-guides-section" className="mt-9 md:mt-14">
+          <div className="mx-auto max-w-2xl text-center">
+            <h2 className="text-[20px] font-bold leading-tight tracking-tight text-slate-900 md:text-[28px]">
+              {t('mode.guides.heading')}
+            </h2>
+            <p className="mt-2 break-keep text-[12.5px] leading-relaxed text-slate-500 md:mt-2.5 md:text-[14.5px]">
+              {t('mode.guides.intro')}
+            </p>
+          </div>
+          <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:mt-6 md:gap-4">
+            {MAIN_GUIDE_ENTRIES.map((entry) => (
+              <Link
+                key={entry.id}
+                to={entry.path}
+                data-testid={`mode-guide-card-${entry.id}`}
+                className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm shadow-slate-200/60 transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg hover:shadow-blue-600/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 md:p-4"
+              >
+                <h3 className="break-keep text-[13.5px] font-bold leading-snug tracking-tight text-slate-900 md:text-[15px]">
+                  {t(guideCardTitleKey(entry.id))}
+                </h3>
+                <p className="mt-1 break-keep text-[11.5px] leading-snug text-slate-500 md:text-[12.5px]">
+                  {t(guideCardSummaryKey(entry.id))}
+                </p>
+                <span className="mt-2 inline-flex items-center gap-1 text-[12px] font-bold text-blue-600 md:text-[13px]">
+                  {t('guide.card.read')}
+                  <ArrowRight
+                    className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
+                    aria-hidden
+                  />
+                </span>
+              </Link>
+            ))}
+          </div>
+          <div className="mt-4 flex justify-center md:mt-5">
+            <Link
+              to={GUIDE_HUB_PATH}
+              data-testid="mode-guides-all-link"
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-[12.5px] font-semibold text-slate-600 shadow-sm shadow-slate-200/60 transition-colors hover:border-blue-200 hover:text-blue-700"
+            >
+              {t('mode.guides.all')}
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+            </Link>
+          </div>
+        </div>
       </section>
 
-      {/* 하단 약관 링크 — 개인정보처리방침 · 이용약관 (Google OAuth 검수 · 이용자 신뢰용) */}
-      <footer
-        data-testid="footer-legal-links"
-        className="mt-8 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-t border-slate-200/70 pt-5 text-[12px] text-slate-400 md:mt-12 md:pt-6"
-      >
-        <span className="font-semibold text-slate-400">PDF OCR Studio</span>
-        <span aria-hidden>·</span>
-        <Link
-          to="/privacy"
-          data-testid="footer-privacy-link"
-          className="font-medium text-slate-500 underline-offset-2 transition-colors hover:text-blue-600 hover:underline"
-        >
-          {t('legal.privacy.title')}
-        </Link>
-        <span aria-hidden>·</span>
-        <Link
-          to="/terms"
-          data-testid="footer-terms-link"
-          className="font-medium text-slate-500 underline-offset-2 transition-colors hover:text-blue-600 hover:underline"
-        >
-          {t('legal.terms.title')}
-        </Link>
-      </footer>
+      {/* 하단 링크 — 가이드 · 개인정보처리방침 · 이용약관 (Google OAuth 검수 · 이용자 신뢰용) */}
+      <AppFooter
+        variant="brand"
+        className="mt-8 border-t border-slate-200/70 pt-5 md:mt-12 md:pt-6"
+      />
     </div>
   );
 }

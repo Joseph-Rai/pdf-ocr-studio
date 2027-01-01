@@ -8,6 +8,8 @@ import UploadStep from '../components/workflow/UploadStep';
 import i18n, { currentLanguage, localeCodeFromSegment } from '../i18n';
 import AuthLayout from '../layouts/AuthLayout';
 import ApiKeyGuidePage from '../pages/ApiKeyGuidePage';
+import GuideArticlePage from '../pages/GuideArticlePage';
+import GuideHubPage from '../pages/GuideHubPage';
 import LegalPage from '../pages/LegalPage';
 import LoginPage from '../pages/LoginPage';
 import SamplePage from '../pages/SamplePage';
@@ -69,8 +71,10 @@ export default function AppRoutes() {
       {/* `/en/upload` 처럼 언어 접두사가 붙은 내부 경로는 언어를 적용한 뒤 이동한다 */}
       <Route path="/:locale/*" element={<LocaleDeepRedirect />} />
 
-      {/* Cloud Vision API 키 발급 가이드 — /ocr 키 입력란에서 새 탭으로 연다(첨부 이미지 보존) */}
+      {/* 활용 가이드 허브(`/guide/`) · 개별 글(`/guide/<slug>/`) · Cloud Vision API 키 발급 가이드 */}
+      <Route path="/guide" element={<GuideHubPage />} />
       <Route path="/guide/api-key" element={<ApiKeyGuidePage />} />
+      <Route path="/guide/:slug" element={<GuideArticlePage />} />
 
       {/* 개인정보처리방침 · 이용약관 — Google OAuth 프로덕션 검증 · 이용자 신뢰용 */}
       <Route path="/privacy" element={<LegalPage kind="privacy" />} />

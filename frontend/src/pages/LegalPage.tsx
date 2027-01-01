@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, FileText, ShieldCheck } from 'lucide-react';
+import AppFooter from '../components/ui/AppFooter';
 import AppHeader from '../components/ui/AppHeader';
 import { setDocumentTitleKey } from '../i18n';
-import { cn } from '../utils/cn';
 
 export type LegalKind = 'privacy' | 'terms';
 
@@ -136,35 +136,7 @@ export default function LegalPage({ kind }: { kind: LegalKind }) {
             </div>
           </article>
 
-          <footer className="mt-6 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-[12px] text-slate-400 md:mt-8">
-            <Link
-              to="/privacy"
-              data-testid="legal-footer-privacy"
-              aria-current={kind === 'privacy' ? 'page' : undefined}
-              className={cn(
-                'font-medium underline-offset-2 transition-colors hover:text-blue-600 hover:underline',
-                kind === 'privacy' ? 'text-slate-700' : 'text-slate-500',
-              )}
-            >
-              {t('legal.privacy.title')}
-            </Link>
-            <span aria-hidden>·</span>
-            <Link
-              to="/terms"
-              data-testid="legal-footer-terms"
-              aria-current={kind === 'terms' ? 'page' : undefined}
-              className={cn(
-                'font-medium underline-offset-2 transition-colors hover:text-blue-600 hover:underline',
-                kind === 'terms' ? 'text-slate-700' : 'text-slate-500',
-              )}
-            >
-              {t('legal.terms.title')}
-            </Link>
-            <span aria-hidden>·</span>
-            <Link to="/" className="font-medium text-slate-500 underline-offset-2 hover:text-blue-600 hover:underline">
-              {t('legal.home')}
-            </Link>
-          </footer>
+          <AppFooter variant="plain" current={kind} showHome className="mt-6 md:mt-8" />
         </div>
       </main>
     </div>

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Plugin, ResolvedConfig } from 'vite';
 import { I18N_LANGUAGES, parseSpringProperties, resolveMessagesDir } from './springPropertiesPlugin';
+import { GUIDE_ENTRIES, GUIDE_HUB_PATH, type GuideEntry } from '../src/guide/guideCatalog';
 
 /**
  * 빌드 산출물에 언어별 정적 HTML 엔트리(`/en/index.html` · `/ja/index.html` …)와
@@ -108,12 +109,106 @@ function buildJsonLd(page: LocalePageDef, messages: Record<string, string>): str
   );
 }
 
+function jsonLdScript(item: unknown): string {
+  return `    <script type="application/ld+json">\n${safeJson(item)}\n    </script>`;
+}
+
+/**
+ * 활용 가이드 개별 글의 구조화 데이터 — `Article` + `BreadcrumbList`.
+ * - `entry.path` 는 끝 슬래시를 포함한 최종 URL(Cloudflare Pages 정적 폴더 200 주소)다.
+ * - 제목 · 설명은 메시지(`guide.card.<id>.title` · `summary`)가 단일 원본이며, 화면의 제목 · 메타와 같다.
+ */
+function buildGuideArticleJsonLd(
+  entry: GuideEntry,
+  title: string,
+  description: string,
+  hubUrl: string,
+  guideLabel: string,
+): string[] {
+  const url = `${SITE_ORIGIN}${entry.path}`;
+  const article = {
+    '@context': 'https://schema.org',
+    '@type': 'Article',
+    headline: title,
+    description,
+    inLanguage: 'ko',
+    datePublished: entry.publishedAt,
+    dateModified: entry.updatedAt,
+    url,
+    mainEntityOfPage: { '@type': 'WebPage', '@id': url },
+    image: `${SITE_ORIGIN}/og-image.png`,
+    author: { '@type': 'Organization', name: 'PDF OCR Studio', url: `${SITE_ORIGIN}/` },
+    publisher: {
+      '@type': 'Organization',
+      name: 'PDF OCR Studio',
+      url: `${SITE_ORIGIN}/`,
+      logo: {
+        '@type': 'ImageObject',
+        url: `${SITE_ORIGIN}/pwa-512x512.png`,
+        width: 512,
+        height: 512,
+      },
+    },
+    isPartOf: { '@type': 'CollectionPage', name: guideLabel, url: hubUrl },
+  };
+  const breadcrumb = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'PDF OCR Studio', item: `${SITE_ORIGIN}/` },
+      { '@type': 'ListItem', position: 2, name: guideLabel, item: hubUrl },
+      { '@type': 'ListItem', position: 3, name: title, item: url },
+    ],
+  };
+  return [jsonLdScript(article), jsonLdScript(breadcrumb)];
+}
+
+/** `/guide/` 허브의 구조화 데이터 — `CollectionPage`(가이드 목록) + `BreadcrumbList`. */
+function buildGuideHubJsonLd(
+  name: string,
+  description: string,
+  hubUrl: string,
+  guideLabel: string,
+  messages: Record<string, string>,
+): string[] {
+  const collection = {
+    '@context': 'https://schema.org',
+    '@type': 'CollectionPage',
+    name,
+    description,
+    inLanguage: 'ko',
+    url: hubUrl,
+    mainEntity: {
+      '@type': 'ItemList',
+      itemListElement: GUIDE_ENTRIES.map((entry, index) => ({
+        '@type': 'ListItem',
+        position: index + 1,
+        name: messages[`guide.card.${entry.id}.title`] ?? entry.id,
+        url: `${SITE_ORIGIN}${entry.path}`,
+      })),
+    },
+  };
+  const breadcrumb = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'PDF OCR Studio', item: `${SITE_ORIGIN}/` },
+      { '@type': 'ListItem', position: 2, name: guideLabel, item: hubUrl },
+    ],
+  };
+  return [jsonLdScript(collection), jsonLdScript(breadcrumb)];
+}
+
 interface RenderOptions {
   htmlLang: string;
   title: string;
   description: string;
   canonicalUrl: string;
   ogLocale: string;
+  /** Open Graph `og:type` — 기본 website, 가이드 글은 article */
+  ogType?: string;
+  /** 로케일 랜딩용 hreflang 대체 링크를 넣을지 — 가이드 · 약관처럼 한국어 단일 페이지는 false */
+  localeAlternates?: boolean;
   /** null 이면 JSON-LD 구조화 데이터를 모두 제거한다(약관 · 개인정보 페이지). */
   jsonLd: string[] | null;
   noscriptNotice: string;
@@ -144,11 +239,13 @@ function renderPageHtml(baseHtml: string, options: RenderOptions): string {
   );
   // index.html 에 정적으로 넣어 둔 hreflang 링크는 지우고 아래에서 한 세트만 다시 넣는다(중복 방지).
   html = html.replace(/[ \t]*<link rel="alternate" hreflang="[^"]*" href="[^"]*" \/>\r?\n?/g, '');
+  const alternates = options.localeAlternates === false ? '' : `\n${alternateLinksHtml()}`;
   html = html.replace(
     /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
-    `<link rel="canonical" href="${canonical}" />\n${alternateLinksHtml()}`,
+    () => `<link rel="canonical" href="${canonical}" />${alternates}`,
   );
   setMeta('property', 'og:locale', options.ogLocale);
+  if (options.ogType) setMeta('property', 'og:type', options.ogType);
   setMeta('property', 'og:title', options.title);
   setMeta('property', 'og:description', options.description);
   setMeta('property', 'og:url', options.canonicalUrl);
@@ -245,20 +342,74 @@ export function localePagesPlugin(): Plugin {
       }
 
       // `/privacy` · `/terms` — 기본(한국어) head 로 정적 HTML 을 만들고 구조화 데이터는 뺀다.
+      // Cloudflare Pages 가 `dist/privacy/index.html` 을 `/privacy/` 로 서빙하므로 canonical 도 끝 슬래시에 맞춘다.
       const koMessages = messages.ko ?? {};
       for (const kind of ['privacy', 'terms'] as const) {
         const html = renderPageHtml(baseHtml, {
           htmlLang: 'ko',
           title: koMessages[`meta.${kind}Title`] ?? 'PDF OCR Studio',
           description: koMessages[`meta.${kind}Description`] ?? '',
-          canonicalUrl: `${SITE_ORIGIN}/${kind}`,
+          canonicalUrl: `${SITE_ORIGIN}/${kind}/`,
           ogLocale: 'ko_KR',
+          localeAlternates: false,
           jsonLd: null,
           noscriptNotice: koMessages['meta.noscript'] ?? '',
         });
         const targetPath = path.join(outDir, kind, 'index.html');
         fs.mkdirSync(path.dirname(targetPath), { recursive: true });
         fs.writeFileSync(targetPath, html, 'utf8');
+        written.push(path.relative(outDir, targetPath));
+      }
+
+      // `/guide/` 허브 + 개별 가이드 5편(`/guide/<slug>/`) — 정적 HTML 로크롤러에게
+      // 고유한 <title> · <meta description> · canonical · OG · Article/BreadcrumbList JSON-LD 를 준다.
+      const guideLabel = koMessages['guide.label'] ?? '가이드';
+      const hubUrl = `${SITE_ORIGIN}${GUIDE_HUB_PATH}`;
+      const guidePages: Array<{ relPath: string[]; html: string }> = [];
+
+      guidePages.push({
+        relPath: [...GUIDE_HUB_PATH.split('/').filter(Boolean), 'index.html'],
+        html: renderPageHtml(baseHtml, {
+          htmlLang: 'ko',
+          title: koMessages['guide.hub.metaTitle'] ?? '활용 가이드 | PDF OCR Studio',
+          description: koMessages['guide.hub.metaDescription'] ?? '',
+          canonicalUrl: hubUrl,
+          ogLocale: 'ko_KR',
+          localeAlternates: false,
+          jsonLd: buildGuideHubJsonLd(
+            koMessages['guide.hub.title'] ?? '활용 가이드',
+            koMessages['guide.hub.metaDescription'] ?? '',
+            hubUrl,
+            guideLabel,
+            koMessages,
+          ),
+          noscriptNotice: koMessages['meta.noscript'] ?? '',
+        }),
+      });
+
+      for (const entry of GUIDE_ENTRIES) {
+        const cardTitle = koMessages[`guide.card.${entry.id}.title`] ?? entry.id;
+        const cardSummary = koMessages[`guide.card.${entry.id}.summary`] ?? '';
+        guidePages.push({
+          relPath: [...entry.path.split('/').filter(Boolean), 'index.html'],
+          html: renderPageHtml(baseHtml, {
+            htmlLang: 'ko',
+            title: `${cardTitle} | PDF OCR Studio`,
+            description: cardSummary,
+            canonicalUrl: `${SITE_ORIGIN}${entry.path}`,
+            ogLocale: 'ko_KR',
+            ogType: 'article',
+            localeAlternates: false,
+            jsonLd: buildGuideArticleJsonLd(entry, cardTitle, cardSummary, hubUrl, guideLabel),
+            noscriptNotice: koMessages['meta.noscript'] ?? '',
+          }),
+        });
+      }
+
+      for (const page of guidePages) {
+        const targetPath = path.join(outDir, ...page.relPath);
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        fs.writeFileSync(targetPath, page.html, 'utf8');
         written.push(path.relative(outDir, targetPath));
       }
 

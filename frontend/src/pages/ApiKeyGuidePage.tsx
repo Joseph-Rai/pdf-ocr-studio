@@ -17,9 +17,10 @@ import {
   XCircle,
   ZoomIn,
 } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { setDocumentTitleKey } from '../i18n';
+import AppFooter from '../components/ui/AppFooter';
 import AppHeader from '../components/ui/AppHeader';
 import { useModalHistoryBack } from '../hooks/useModalHistoryBack';
 import { usePdfWorkflowStore } from '../store/usePdfWorkflowStore';
@@ -441,28 +442,10 @@ export function ApiKeyGuideContent({
             </div>
           </section>
 
-          <footer className="mt-6 text-center text-[11px] leading-relaxed text-slate-400">
+          <div className="mt-6 text-center text-[11px] leading-relaxed text-slate-400">
             <p>{t('guide.ui.footer')}</p>
-            {!isModal && (
-              <p className="mt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
-                <Link
-                  to="/privacy"
-                  data-testid="guide-footer-privacy"
-                  className="font-medium text-slate-500 underline-offset-2 transition-colors hover:text-blue-600 hover:underline"
-                >
-                  {t('legal.privacy.title')}
-                </Link>
-                <span aria-hidden>·</span>
-                <Link
-                  to="/terms"
-                  data-testid="guide-footer-terms"
-                  className="font-medium text-slate-500 underline-offset-2 transition-colors hover:text-blue-600 hover:underline"
-                >
-                  {t('legal.terms.title')}
-                </Link>
-              </p>
-            )}
-          </footer>
+            {!isModal && <AppFooter variant="plain" current="guide" showHome className="mt-2" />}
+          </div>
         </div>
       </main>
 
