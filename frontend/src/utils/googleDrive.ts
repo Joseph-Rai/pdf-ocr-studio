@@ -376,7 +376,9 @@ async function driveFetch(token: string, url: string, init: RequestInit = {}): P
 export async function findAppDataFileId(token: string): Promise<string | null> {
   const q = encodeURIComponent(`name = '${APP_DATA_CONFIG_NAME}' and trashed = false`);
   const fields = encodeURIComponent('files(id,name)');
-  const url = `${DRIVE_API}/files?spaces=appdata&q=${q}&fields=${fields}&pageSize=10`;
+  // Drive API v3 의 스페이스 이름은 `appDataFolder` (camelCase) — v2 별칭 `appdata` 는 HTTP 400 이다.
+  // (OAuth 스코프 `drive.appdata` 는 소문자 그대로 둔다.)
+  const url = `${DRIVE_API}/files?spaces=appDataFolder&q=${q}&fields=${fields}&pageSize=10`;
   const response = await driveFetch(token, url);
   const data = (await response.json()) as { files?: Array<{ id?: string }> };
   return data.files?.find((file) => typeof file.id === 'string' && file.id)?.id ?? null;
