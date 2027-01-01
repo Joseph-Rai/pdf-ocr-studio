@@ -129,7 +129,7 @@ export default function OcrStep() {
   const disposedRef = useRef(false);
   /** 재시도 선택 바둑판이 열린 뒤 이미 목록에 반영된 실패 항목 ID (새로 실패한 항목만 자동 선택하기 위함) */
   const knownFailedRef = useRef<Set<string>>(new Set());
-  /** 무료 인식 — 진행 중인 태스크별 최신 진행률 (병렬 워커들의 진행률을 한 줄 진행 표시로 합친다) */
+  /** 무료 인식 — 진행 중인 태스크별 최신 진행률 (진행 중인 태스크의 진행률을 한 줄 진행 표시로 합친다) */
   const localTaskProgressRef = useRef<Map<string, LocalOcrProgress>>(new Map());
   /** 무료 인식 — 이번 배치의 대상 수와 이미 끝난(성공 · 실패) 항목 수 */
   const localBatchRef = useRef<{ total: number; done: number }>({ total: 0, done: 0 });
@@ -435,7 +435,7 @@ export default function OcrStep() {
           ocrLang,
           (progress) => {
             if (disposedRef.current) return;
-            // 진행률을 이 태스크 항목에만 기록한다 — 병렬 워커가 서로의 진행률을 덮어쓰지 않는다.
+            // 진행률을 이 태스크 항목에만 기록한다 — 다른 태스크의 진행률을 덮어쓰지 않는다.
             localTaskProgressRef.current.set(file.id, progress);
             publishLocalProgress();
           },

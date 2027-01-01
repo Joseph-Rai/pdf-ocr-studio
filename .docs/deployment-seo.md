@@ -206,8 +206,9 @@ Sitemap: https://pdf.oxstone.net/sitemap.xml
 
 ## 8. 변경 이력과 운영 메모
 
-- 앱 식별자 중 **바꾸지 않는 것**: GitHub 저장소 `Joseph-Rai/pdf-ocr-studio`, 주소 `https://pdf.oxstone.net` · `https://pdf-ocr-studio.pages.dev`, `ads.txt` 게시자 ID, `naver-site-verification` 값, GA4 측정 ID, 서비스 워커 캐시 이름 `pdf-ocr-lang-v1` · `pdf-ocr-models-v1`, Drive `drive.appdata` 설정 파일 `pdf-ocr-studio-config.json`, 로그인 쿠키 `pdf_ocr_lang`.
+- 앱 식별자 중 **바꾸지 않는 것**: GitHub 저장소 `Joseph-Rai/pdf-ocr-studio`, 주소 `https://pdf.oxstone.net` · `https://pdf-ocr-studio.pages.dev`, `ads.txt` 게시자 ID, `naver-site-verification` 값, GA4 측정 ID, 캐시 API 이름 `pdf-ocr-models-v1` · `pdf-ocr-paddle-v1`, Drive `drive.appdata` 설정 파일 `pdf-ocr-studio-config.json`, 로그인 쿠키 `pdf_ocr_lang`.
 - 브랜드 이름 변경(2027-01-02, `65c1bf7`): 사용자에게 보이는 이름을 `PDF OCR Studio` → **`Oxstone PDF OCR`**(짧은 이름 `Oxstone OCR`)로 통일했다. 메타 · JSON-LD · `hreflang` 은 위 이름을 쓰고, `sitemap.xml` · `canonical` 주소는 그대로다.
+- 무료 텍스트 인식 교체(2027-01-02, `9be4960`): 무료 OCR 을 `PaddleOCR PP-OCRv5 ONNX`(AI 로컬 · 검색 가능한 단일 언어 콤보 · 한 장씩 순서대로)로 바꿨다. `index.html` 의 `FAQPage` 답변(지원 파일 · 언어)과 `HowTo`(처음 준비 문구)를 새 방식에 맞게 고쳤고, 7개 언어 `mode.faq.*` · `guide.*` 메시지와 인앱 가이드 본문(무료 OCR 설명 · 이미지 위 편집기 사용법)도 함께 갱신했다. 새 정적 가이드 HTML 은 `vite build` 의 `localePagesPlugin` 이 다시 생성한다. 무료 OCR 모델 캐시는 Cache API `pdf-ocr-paddle-v1`(앱 셸 precache · Workbox 런타임 캐시 아님 · 쿠키 · URL 영향 없음)이며, 기존 서비스 워커 언어 데이터 캐시는 `runtimeCaching` 제거와 함께 쓰지 않는다(캐시 정리는 `cleanupOutdatedCaches: true`).
 - 배포 확인 순서: `main` push → Cloudflare Pages 배포 완료(약 30초~1분) → `curl -sI https://pdf.oxstone.net/` 로 `cache-control` · `200`, `curl -sI https://oxstone.net/` 로 `302` → `https://pdf.oxstone.net/sitemap.xml` `<loc>` 수, `https://pdf.oxstone.net/ads.txt` 200.
 
 ### 관련 문서

@@ -1,6 +1,6 @@
 # PWA · 로딩 성능 — `Oxstone PDF OCR`
 
-> **기준**: `origin/main` 커밋 **`65c1bf7`**(2027-01-02)의 `frontend/src` · `frontend/index.html` · `frontend/vite.config.ts`. 번들 수치는 `1e85105` 빌드 산출물(`frontend/dist/assets`)을 직접 재어 확인했다(크기 = 바이트, gzip = `gzip -9`).
+> **기준**: `origin/main` 커밋 **`9be4960`**(2027-01-02)의 `frontend/src` · `frontend/index.html` · `frontend/vite.config.ts`. 번들 수치는 `1e85105` 빌드 산출물(`frontend/dist/assets`)을 직접 재어 확인했다(크기 = 바이트, gzip = `gzip -9`). `9be4960` 의 무료 OCR 교체(`PaddleOCR PP-OCRv5 ONNX` · Cache API `pdf-ocr-paddle-v1` · 단일 언어 콤보 · 순차 큐 `concurrency = 1`)는 새 Workbox 런타임 캐시를 쓰지 않고, 전용 Worker 청크와 사전을 쓸 때만 지연 로드한다.
 > 이 문서는 **PWA 등록 · 업데이트 · 인라인 로딩 스플래시 · 코드 스플리팅 · 실측 번들 변화**를 정리한다. 배포 · 캐시 헤더 · SEO 는 [`.docs/deployment-seo.md`](deployment-seo.md), 스캔 엔진 · OCR 상세는 [`.docs/scan-engine-manual.md`](scan-engine-manual.md) 와 [엔진별 5편](engines/05-pdf-ocr-pipeline.md)을 본다.
 
 - **다루는 파일**: `frontend/vite.config.ts`, `frontend/index.html`, `frontend/src/main.tsx`, `frontend/src/App.tsx`, `frontend/src/routes/AppRoutes.tsx`, `frontend/src/routes/WorkflowLayout.tsx`, `frontend/src/components/ui/RouteFallback.tsx`, `frontend/src/store/usePwaUpdateStore.ts`, `frontend/src/components/ui/PwaUpdateToast.tsx`, `frontend/src/i18n/index.ts`, `frontend/vite-plugins/springPropertiesPlugin.ts`, `frontend/src/utils/alerts.ts`, `frontend/public/_headers`.
@@ -39,8 +39,8 @@
 | SPA 폴백 | `navigateFallback: '/index.html'` · `navigateFallbackDenylist: [/^\/api\//]` |
 | 정리 | `cleanupOutdatedCaches: true` |
 | `skipWaiting` · `clientsClaim` | **넣지 않는다** — 새 워커는 대기 상태에 머물고 `SKIP_WAITING` 메시지를 받을 때만 활성화된다 |
-| 런타임 캐시 | 무료 텍스트 인식 언어 데이터(`https://cdn.jsdelivr.net/npm/@<scope>/<pkg>/4.0.0_best_int/…`)만 `CacheFirst` · 캐시 이름 **`pdf-ocr-lang-v1`** · `CacheableResponse statuses:[200]` · `expiration.maxEntries: 64` |
-| precache 하지 않는 것 | `.onnx` AI 모델(별도 Cache API `pdf-ocr-models-v1`), `.wasm` 런타임 번들, 외부 CDN 스크립트/폰트, Tesseract 언어 데이터(런타임 캐시가 대신 처리) |
+| 런타임 캐시(Workbox) | **없음** — `runtimeCaching` 을 두지 않는다. 무료 OCR 모델(PP-OCRv5 ONNX)은 `utils/localOcr.ts` 의 `fetchModelWithProgress` 가 Cache API **`pdf-ocr-paddle-v1`** 에 직접 보관한다(스캔 보정 모델 `pdf-ocr-models-v1` 과 같은 방식 · 이중 캐싱 방지) |
+| precache 하지 않는 것 | `.onnx` AI 모델(별도 Cache API `pdf-ocr-models-v1` · `pdf-ocr-paddle-v1`), `.wasm` 런타임 번들, 외부 CDN 스크립트/폰트, 무료 OCR 모델(PP-OCRv5 · 그룹당 약 12~20 MiB · Cache API 가 단독 관리) |
 
 - 앱 셸 PWA precache 에는 앱 아이콘 · 해시 JS/CSS · 로케일 랜딩 · 가이드 외 정적 HTML 등이 들어간다. `og-image.png` 와 `/guide/**` 는 제외하므로 가이드 안내 이미지(16장 등)가 precache 용량을 부풀리지 않는다.
 - **개발 서버(`import.meta.env.PROD === false`)에는 서비스 워커를 등록하지 않는다** — HMR · 디버깅을 방해하지 않게 `initPwaUpdate()` 가 `&& !('serviceWorker' in navigator)` 조건으로 조용히 빠진다.
@@ -109,7 +109,7 @@ Cloudflare Pages 기본 캐시(4시간)는 `/sw.js` · 진입 HTML 에 그대로
 
 - `sweetalert2` JS 와 `sweetalert2/dist/sweetalert2.min.css` 를 **첫 확인 · 경고 모달이 열릴 때** `Promise.all([import('sweetalert2'), import('sweetalert2/dist/sweetalert2.min.css')])` 로 한 번만 불러오고(`swalLoader` 캐시) 이후 재사용한다.
 - 그래서 SweetAlert2 JS 가 엔트리 청크에서 빠지고, CSS 도 따로 떨어져 메인 CSS 가 136,437 → 105,570 B 로 줄었다.
-- 기존부터 지연 로딩이던 것: `tesseract.js`(무료 OCR), `pdfEngine` · `pdfToImages` · `zip`, `onnxruntime-web`(Worker 안), `NotoSansKR` 서브셋 폰트, 각 가이드 본문 등.
+- 기존부터 지연 로딩이던 것: `pdfEngine` · `pdfToImages` · `zip`, `onnxruntime-web`(Worker 안), `NotoSansKR` 서브셋 폰트, 각 가이드 본문 등. `9be4960` 부터는 무료 OCR 의 `workers/paddleOcrWorker.ts` 청크 · 문자 사전(`paddleDicts/*.ts`) · 검출/인식 모델 바이트가 모두 무료 인식을 실제로 쓸 때만 내려온다(모델은 Cache API `pdf-ocr-paddle-v1` · 앱 번들 0KB).
 
 ---
 
@@ -151,6 +151,7 @@ Cloudflare Pages 기본 캐시(4시간)는 `/sw.js` · 진입 HTML 에 그대로
 | `50c658c` | `index.html` 제로-JS 인라인 로딩 스플래시 · 외부 폰트 CSS non-blocking preload · `main.tsx` 스플래시 스타일 정리 |
 | `1e85105` | 라우트 `React.lazy` + `Suspense` · `virtual:i18n-messages:<code>` 언어별 청크 · `swal2` 지연 로드 · 메인 JS −68.5% |
 | `65c1bf7` | 브랜드명 `Oxstone PDF OCR` — 스플래시 워드마크 · 매니페스트 `name`/`short_name` · `apple-mobile-web-app-title` |
+| `9be4960` | 무료 OCR 을 `PaddleOCR PP-OCRv5 ONNX` 로 교체 — Workbox `runtimeCaching`(언어 데이터) 제거 · 모델은 Cache API `pdf-ocr-paddle-v1` 단일 비행 · 전용 Worker `paddleOcrWorker.ts` 지연 로드 · 단일 언어 콤보 · 순차 큐 `concurrency = 1` |
 
 ### 관련 문서
 
