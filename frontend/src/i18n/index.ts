@@ -1,13 +1,14 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import messages from 'virtual:i18n-messages';
 
 /**
  * 다국어(i18next) 설정 · 언어별 URL.
  *
  * - 문자열 원본은 Spring `MessageSource` 호환 `messages_*.properties` 이고,
  *   Vite 플러그인(`vite-plugins/springPropertiesPlugin.ts`)이 빌드 · 개발 시점에
- *   `virtual:i18n-messages` 로 파싱해 준다(커밋되는 JSON 없음).
+ *   `virtual:i18n-messages:<code>` 로 파싱해 준다(커밋되는 JSON 없음).
+ * - **언어 청크 분리**: 첫 번들에는 현재 언어(URL 접두사 → 쿠키 → `ko`) 1개만 들어가고,
+ *   나머지 6개 언어는 `setLanguage(code)` 로 언어를 바꿀 때 그 언어만 동적으로 내려받는다.
  * - 언어: ko · en · es · ja · zh-CN · ru · vi (7개). 기본 언어는 `ko` 이며 루트 `/` 가 한국어다.
  * - URL 접두사: `/` → ko, `/en/` · `/es/` · `/ja/` · `/zh-cn/` · `/ru/` · `/vi/` → 각 언어 랜딩.
  *   경로에 접두사가 있으면 쿠키보다 URL 을 우선한다(크롤러가 받는 정적 HTML 의 언어와 화면을 일치).
@@ -161,10 +162,16 @@ function readLanguageCookie(): LanguageCode | null {
   }
 }
 
-const resources: Record<string, { translation: Record<string, string> }> = {};
-for (const code of SUPPORTED_CODES) {
-  resources[code] = { translation: (messages as Record<string, Record<string, string>>)[code] ?? {} };
-}
+/** 언어별 메시지 청크 — 각각 별도 JS 청크로 코드 스플리팅된다(현재 언어 1개만 로드). */
+const LOCALE_LOADERS: Record<LanguageCode, () => Promise<{ default: Record<string, string> }>> = {
+  ko: () => import('virtual:i18n-messages:ko'),
+  en: () => import('virtual:i18n-messages:en'),
+  es: () => import('virtual:i18n-messages:es'),
+  ja: () => import('virtual:i18n-messages:ja'),
+  'zh-CN': () => import('virtual:i18n-messages:zh-CN'),
+  ru: () => import('virtual:i18n-messages:ru'),
+  vi: () => import('virtual:i18n-messages:vi'),
+};
 
 function resolveInitialLanguage(): LanguageCode {
   if (typeof window !== 'undefined') {
@@ -174,18 +181,69 @@ function resolveInitialLanguage(): LanguageCode {
   return readLanguageCookie() ?? DEFAULT_LANGUAGE;
 }
 
-void i18n.use(initReactI18next).init({
-  resources,
-  lng: resolveInitialLanguage(),
-  fallbackLng: FALLBACK_LANGUAGE,
-  supportedLngs: [...SUPPORTED_CODES],
-  nonExplicitSupportedLngs: false,
-  keySeparator: false,
-  nsSeparator: false,
-  defaultNS: 'translation',
-  interpolation: { escapeValue: false },
-  react: { useSuspense: false },
-});
+const loadedLanguages = new Set<LanguageCode>();
+const pendingLanguageLoads = new Map<LanguageCode, Promise<void>>();
+let initPromise: Promise<void> | null = null;
+
+/** 해당 언어 메시지가 아직 없으면 청크를 한 번만 내려받아 i18next 리소스에 넣는다. */
+function loadLanguageResources(code: LanguageCode): Promise<void> {
+  if (loadedLanguages.has(code)) return Promise.resolve();
+  const pending = pendingLanguageLoads.get(code);
+  if (pending) return pending;
+  const load = LOCALE_LOADERS[code]()
+    .then((mod) => {
+      i18n.addResourceBundle(code, 'translation', mod.default, true, true);
+      loadedLanguages.add(code);
+    })
+    .finally(() => {
+      pendingLanguageLoads.delete(code);
+    });
+  pendingLanguageLoads.set(code, load);
+  return load;
+}
+
+/**
+ * 앱 시작 시 한 번 호출한다(main.tsx) — 현재 언어(URL 경로 → 쿠키 → `ko`) 청크 1개만
+ * 내려받아 i18next 를 초기화한 뒤 React 를 마운트한다. 그동안 index.html 인라인 스플래시가 화면을 지킨다.
+ */
+export function initI18n(): Promise<void> {
+  if (!initPromise) {
+    initPromise = (async () => {
+      const initial = resolveInitialLanguage();
+      const mod = await LOCALE_LOADERS[initial]();
+      loadedLanguages.add(initial);
+      await i18n.use(initReactI18next).init({
+        resources: { [initial]: { translation: mod.default } },
+        lng: initial,
+        // 7개 언어 키 집합이 같아 평소에는 폴백이 필요 없다 — 폴백(영어) 청크도 미리 받지 않는다.
+        fallbackLng: FALLBACK_LANGUAGE,
+        supportedLngs: [...SUPPORTED_CODES],
+        nonExplicitSupportedLngs: false,
+        keySeparator: false,
+        nsSeparator: false,
+        defaultNS: 'translation',
+        interpolation: { escapeValue: false },
+        react: { useSuspense: false },
+      });
+      applyDocumentMeta();
+    })();
+  }
+  return initPromise;
+}
+
+/**
+ * 언어를 바꾼다 — 그 언어의 메시지 청크를 처음 한 번만 내려받은 뒤 i18next 에 반영한다.
+ * (경로 접두사 · 언어 전환기 · 쿠키 동기화가 모두 이 함수를 거친다)
+ */
+export async function setLanguage(code: LanguageCode): Promise<void> {
+  await initI18n();
+  if (currentLanguage() === code) {
+    persistLanguageCookie(code);
+    return;
+  }
+  await loadLanguageResources(code);
+  await i18n.changeLanguage(code);
+}
 
 /** i18next 의 현재 언어(정규화된 7개 코드 중 하나) */
 export function currentLanguage(): LanguageCode {
@@ -275,7 +333,5 @@ i18n.on('languageChanged', (lng) => {
   persistLanguageCookie(code);
   applyDocumentMeta();
 });
-
-applyDocumentMeta();
 
 export default i18n;

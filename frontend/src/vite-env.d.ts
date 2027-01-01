@@ -17,3 +17,9 @@ declare module 'virtual:i18n-messages' {
   const messages: Record<string, Record<string, string>>;
   export default messages;
 }
+
+/** 언어 1개(예: `virtual:i18n-messages:ko`)의 평면 메시지 — 현재 언어 청크만 지연 로드한다 */
+declare module 'virtual:i18n-messages:*' {
+  const messages: Record<string, string>;
+  export default messages;
+}

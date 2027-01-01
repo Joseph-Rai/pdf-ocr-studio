@@ -6,8 +6,7 @@
  *   오류 알림을 제공한다.
  * - 화면에 보이는 문구에는 내부 구현 용어(모델명·엔진명·용량·단위 등)를 쓰지 않고 쉬운 한국어만 쓴다.
  */
-import Swal, { type SweetAlertOptions } from 'sweetalert2';
-import 'sweetalert2/dist/sweetalert2.min.css';
+import type { SweetAlertOptions } from 'sweetalert2';
 import i18n from '../i18n';
 import type { ScanFilterMode } from './docScan';
 import { finalizeFileNamePart } from './format';
@@ -105,11 +104,37 @@ const BASE_OPTIONS: SweetAlertOptions = {
 };
 
 /**
+ * SweetAlert2(JS + CSS)는 확인 · 경고 모달을 실제로 열 때만 지연 로드한다 —
+ * 첫 화면(작업 선택 · 파일 첨부)의 초기 번들에서 빠지고, 한 번 불러오면 캐시된 모듈을 재사용한다.
+ */
+let swalLoader: Promise<typeof import('sweetalert2')['default']> | null = null;
+function loadSwal() {
+  if (!swalLoader) {
+    swalLoader = Promise.all([
+      import('sweetalert2'),
+      import('sweetalert2/dist/sweetalert2.min.css'),
+    ]).then(([mod]) => mod.default);
+  }
+  return swalLoader;
+}
+
+interface SwalResult<T> {
+  isConfirmed: boolean;
+  value?: T;
+}
+
+async function fireSwal<T = unknown>(options: SweetAlertOptions): Promise<SwalResult<T>> {
+  const Swal = await loadSwal();
+  const result = await Swal.fire(options);
+  return { isConfirmed: result.isConfirmed, value: result.value as T | undefined };
+}
+
+/**
  * 새로고침 경고 (F5 · Ctrl+R · Cmd+R 가로채기).
  * 확인(`새로고침`)을 누른 경우에만 true 를 돌려준다.
  */
 export async function confirmReloadWarning(): Promise<boolean> {
-  const result = await Swal.fire({
+  const result = await fireSwal({
     ...BASE_OPTIONS,
     icon: 'warning',
     iconColor: '#f59e0b',
@@ -129,7 +154,7 @@ export async function confirmReloadWarning(): Promise<boolean> {
  */
 export async function confirmCancelBatch(remainingCount: number): Promise<boolean> {
   const safeCount = Math.max(0, Math.round(remainingCount));
-  const result = await Swal.fire({
+  const result = await fireSwal({
     ...BASE_OPTIONS,
     icon: 'warning',
     iconColor: '#f59e0b',
@@ -149,7 +174,7 @@ export async function confirmCancelBatch(remainingCount: number): Promise<boolea
  */
 export async function confirmRestoreOriginals(count: number): Promise<boolean> {
   const safeCount = Math.max(0, Math.round(count));
-  const result = await Swal.fire({
+  const result = await fireSwal({
     ...BASE_OPTIONS,
     icon: 'question',
     iconColor: '#4f46e5',
@@ -242,7 +267,7 @@ export async function openScanDefaultsModal(
   currentDefaults: BatchEnhanceChoice = DEFAULT_BATCH_ENHANCE_CHOICE,
 ): Promise<BatchEnhanceChoice | null> {
   const initial: BatchEnhanceChoice = { ...DEFAULT_BATCH_ENHANCE_CHOICE, ...currentDefaults };
-  const result = await Swal.fire<BatchEnhanceChoice>({
+  const result = await fireSwal<BatchEnhanceChoice>({
     ...BASE_OPTIONS,
     title: i18n.t('alert.scanDefaults.title'),
     html: i18n.t('alert.scanDefaults.html', { 0: buildEnhanceFieldsHtml('scan-default', initial) }),
@@ -273,7 +298,7 @@ export async function confirmBatchEnhance(
 ): Promise<BatchEnhanceChoice | null> {
   const safeCount = Math.max(0, Math.round(targetCount));
   const initial: BatchEnhanceChoice = { ...DEFAULT_BATCH_ENHANCE_CHOICE, ...initialOptions };
-  const result = await Swal.fire<BatchEnhanceChoice>({
+  const result = await fireSwal<BatchEnhanceChoice>({
     ...BASE_OPTIONS,
     icon: 'question',
     iconColor: '#4f46e5',
@@ -308,7 +333,7 @@ export async function confirmResetInpaintForOriginal(
   reason: OriginalRecomputeReason = 'perspective',
 ): Promise<boolean> {
   const lead = i18n.t(`alert.recompute.${reason}`);
-  const result = await Swal.fire({
+  const result = await fireSwal({
     ...BASE_OPTIONS,
     icon: 'warning',
     iconColor: '#f59e0b',
@@ -328,7 +353,7 @@ export async function confirmResetInpaintForOriginal(
  */
 export async function promptZipFileName(defaultBase: string): Promise<string | null> {
   const fallback = finalizeFileNamePart(defaultBase, 'images', '.zip');
-  const result = await Swal.fire<string>({
+  const result = await fireSwal<string>({
     ...BASE_OPTIONS,
     title: i18n.t('alert.zip.title'),
     html: i18n.t('alert.zip.html'),
@@ -362,7 +387,7 @@ export function isAlertOpen(): boolean {
 
 /** 오류 알림 (확인 버튼 하나) */
 export async function showErrorAlert(title: string, text: string): Promise<void> {
-  await Swal.fire({
+  await fireSwal({
     ...BASE_OPTIONS,
     icon: 'error',
     iconColor: '#dc2626',

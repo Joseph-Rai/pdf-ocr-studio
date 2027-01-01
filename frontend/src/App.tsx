@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import AppRoutes from './routes/AppRoutes';
-import i18n, { applyDocumentMeta, currentLanguage, localeFromPathname, persistLanguageCookie } from './i18n';
+import { applyDocumentMeta, currentLanguage, localeFromPathname, persistLanguageCookie, setLanguage } from './i18n';
 import { initPwaInstall } from './store/usePwaInstallStore';
 import { initPwaUpdate } from './store/usePwaUpdateStore';
 import PwaUpdateToast from './components/ui/PwaUpdateToast';
@@ -30,7 +30,7 @@ export default function App() {
   useEffect(() => {
     const pathLocale = localeFromPathname(location.pathname);
     if (pathLocale) {
-      if (currentLanguage() !== pathLocale) void i18n.changeLanguage(pathLocale);
+      if (currentLanguage() !== pathLocale) void setLanguage(pathLocale);
       else persistLanguageCookie(pathLocale);
     }
     applyDocumentMeta();

@@ -1,5 +1,7 @@
+import { Suspense } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import AppHeader from '../components/ui/AppHeader';
+import RouteFallback from '../components/ui/RouteFallback';
 import StepIndicator from '../components/ui/StepIndicator';
 import ScanQueueProgressBar from '../components/workflow/ScanQueueProgressBar';
 import PwaInstallModal from '../components/workflow/PwaInstallModal';
@@ -39,7 +41,10 @@ export default function WorkflowLayout() {
           className="pointer-events-none absolute inset-x-0 top-0 -z-0 h-56 bg-gradient-to-b from-blue-50/70 via-white/40 to-transparent"
         />
         <div className="relative">
-          <Outlet />
+          {/* 단계 화면(upload · ocr · merge · complete)은 지연 청크 — 내려받는 동안 헤더 · 단계 표시는 그대로 두고 내용만 로더를 보여 준다 */}
+          <Suspense fallback={<RouteFallback />}>
+            <Outlet />
+          </Suspense>
         </div>
       </main>
       {/* "홈 화면에 추가" 안내 하단 시트 — 작업 선택 · 완료 화면의 조용한 버튼이 함께 연다 */}

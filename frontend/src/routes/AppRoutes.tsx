@@ -1,26 +1,36 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
-import CompleteStep from '../components/workflow/CompleteStep';
-import MergeStep from '../components/workflow/MergeStep';
 import ModeStep from '../components/workflow/ModeStep';
-import OcrStep from '../components/workflow/OcrStep';
-import UploadStep from '../components/workflow/UploadStep';
-import i18n, { currentLanguage, localeCodeFromSegment } from '../i18n';
-import AuthLayout from '../layouts/AuthLayout';
-import ApiKeyGuidePage from '../pages/ApiKeyGuidePage';
-import GuideArticlePage from '../pages/GuideArticlePage';
-import GuideHubPage from '../pages/GuideHubPage';
-import LegalPage from '../pages/LegalPage';
-import LoginPage from '../pages/LoginPage';
-import SamplePage from '../pages/SamplePage';
+import RouteFallback from '../components/ui/RouteFallback';
+import { currentLanguage, localeCodeFromSegment, setLanguage } from '../i18n';
 import WorkflowLayout from './WorkflowLayout';
+
+// 첫 화면(ModeStep)과 워크플로 레이아웃만 즉시 로드한다 — 나머지 화면은 라우트별 지연 청크로 분리한다.
+// (업로드 · OCR · 병합 · 완료 화면의 카메라/보정/인식 도구와 가이드 · 약관 콘텐츠, 스타터 로그인 화면)
+const UploadStep = lazy(() => import('../components/workflow/UploadStep'));
+const OcrStep = lazy(() => import('../components/workflow/OcrStep'));
+const MergeStep = lazy(() => import('../components/workflow/MergeStep'));
+const CompleteStep = lazy(() => import('../components/workflow/CompleteStep'));
+const GuideHubPage = lazy(() => import('../pages/GuideHubPage'));
+const ApiKeyGuidePage = lazy(() => import('../pages/ApiKeyGuidePage'));
+const GuideArticlePage = lazy(() => import('../pages/GuideArticlePage'));
+const LegalPage = lazy(() => import('../pages/LegalPage'));
+const QueryProvider = lazy(() => import('../layouts/QueryProvider'));
+const LoginPage = lazy(() => import('../pages/LoginPage'));
+const AuthLayout = lazy(() => import('../layouts/AuthLayout'));
+const SamplePage = lazy(() => import('../pages/SamplePage'));
+
+/** 워크플로 밖(가이드 · 약관 · 로그인)의 지연 라우트 — 전체 화면 폴백으로 감싼다. */
+function lazyPage(node: ReactNode) {
+  return <Suspense fallback={<RouteFallback fullPage />}>{node}</Suspense>;
+}
 
 /** `/:locale` — 지원 언어(한국어 제외)의 랜딩(`/en/` · `/ja/` …). 모르는 세그먼트면 `/` 로 보낸다. */
 function LocaleGate() {
   const { locale } = useParams();
   const code = localeCodeFromSegment(locale);
   useEffect(() => {
-    if (code && code !== 'ko' && currentLanguage() !== code) void i18n.changeLanguage(code);
+    if (code && code !== 'ko' && currentLanguage() !== code) void setLanguage(code);
   }, [code]);
   if (!code || code === 'ko') return <Navigate to="/" replace />;
   return <Outlet />;
@@ -39,7 +49,7 @@ function LocaleDeepRedirect() {
       return;
     }
     let cancelled = false;
-    void i18n.changeLanguage(code).finally(() => {
+    void setLanguage(code).finally(() => {
       if (!cancelled) setLanguageReady(true);
     });
     return () => {
@@ -72,18 +82,26 @@ export default function AppRoutes() {
       <Route path="/:locale/*" element={<LocaleDeepRedirect />} />
 
       {/* 활용 가이드 허브(`/guide/`) · 개별 글(`/guide/<slug>/`) · Cloud Vision API 키 발급 가이드 */}
-      <Route path="/guide" element={<GuideHubPage />} />
-      <Route path="/guide/api-key" element={<ApiKeyGuidePage />} />
-      <Route path="/guide/:slug" element={<GuideArticlePage />} />
+      <Route path="/guide" element={lazyPage(<GuideHubPage />)} />
+      <Route path="/guide/api-key" element={lazyPage(<ApiKeyGuidePage />)} />
+      <Route path="/guide/:slug" element={lazyPage(<GuideArticlePage />)} />
 
       {/* 개인정보처리방침 · 이용약관 — Google OAuth 프로덕션 검증 · 이용자 신뢰용 */}
-      <Route path="/privacy" element={<LegalPage kind="privacy" />} />
-      <Route path="/terms" element={<LegalPage kind="terms" />} />
+      <Route path="/privacy" element={lazyPage(<LegalPage kind="privacy" />)} />
+      <Route path="/terms" element={lazyPage(<LegalPage kind="terms" />)} />
 
-      {/* 스타터에서 이어받은 로그인 · 샘플(CRUD) 화면 */}
-      <Route path="/login" element={<LoginPage />} />
-      <Route element={<AuthLayout />}>
-        <Route path="/samples" element={<SamplePage />} />
+      {/* 스타터에서 이어받은 로그인 · 샘플(CRUD) 화면 — React Query · axios 가 이 지연 청크에만 들어간다 */}
+      <Route
+        element={lazyPage(
+          <QueryProvider>
+            <Outlet />
+          </QueryProvider>,
+        )}
+      >
+        <Route path="/login" element={lazyPage(<LoginPage />)} />
+        <Route element={lazyPage(<AuthLayout />)}>
+          <Route path="/samples" element={lazyPage(<SamplePage />)} />
+        </Route>
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />

@@ -8,16 +8,17 @@ import {
   isLocaleLandingPath,
   languageShort,
   localeLandingPath,
+  setLanguage,
   type LanguageCode,
 } from '../../i18n';
 import { cn } from '../../utils/cn';
 
 /**
  * 헤더의 언어 전환기 — 지구본 + 현재 언어 코드 버튼을 누르면 7개 언어 메뉴가 열린다.
- * 고른 언어는 i18next(`changeLanguage`)로 즉시 반영되고 쿠키 `pdf_ocr_lang` 에 저장된다.
+ * 고른 언어는 `setLanguage` 로 그 언어 메시지 청크를 내려받아 반영되고 쿠키 `pdf_ocr_lang` 에 저장된다.
  */
 export default function LanguageSwitcher() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
@@ -43,7 +44,7 @@ export default function LanguageSwitcher() {
   }, [open]);
 
   const selectLanguage = (code: LanguageCode) => {
-    void i18n.changeLanguage(code);
+    void setLanguage(code);
     setOpen(false);
     // 랜딩 화면에서는 URL 접두사도 함께 바꾼다 (`/` ↔ `/en/` · `/ja/` …). 다른 단계는 URL 그대로 · 쿠키만.
     if (isLocaleLandingPath(location.pathname)) {

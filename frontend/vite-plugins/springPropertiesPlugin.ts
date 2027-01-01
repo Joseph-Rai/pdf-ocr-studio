@@ -4,8 +4,12 @@ import type { Plugin, ViteDevServer } from 'vite';
 
 /**
  * Spring `MessageSource` 와 같은 형식의 `messages_*.properties` 를 빌드 · 개발 시점에 파싱해
- * i18next 리소스(`virtual:i18n-messages`)로 공급하는 Vite 플러그인.
+ * i18next 리소스로 공급하는 Vite 플러그인.
  *
+ * - `virtual:i18n-messages:<code>` — 언어 1개(예: `virtual:i18n-messages:ko`)의 평면 메시지.
+ *   앱은 현재 언어 청크 1개만 동적으로 불러오고, 나머지 6개 언어는 언어를 바꿀 때 지연 로드한다
+ *   (코드 스플리팅 — 첫 번들에서 다른 언어 메시지가 빠진다).
+ * - `virtual:i18n-messages` — 7개 언어 전체(디버깅 · 호환용, 앱 번들에서는 쓰지 않는다).
  * - 원본은 `.properties` 하나뿐 — 파싱된 JSON 을 커밋하지 않는다(중복 없음, dev 는 HMR 지원).
  * - 위치: 먼저 `backend/src/main/resources/messages/`(Spring 표준 경로)를 보고,
  *   없으면 `src/i18n/messages/`(프론트 전용 배포용)를 본다.
@@ -28,7 +32,18 @@ export const I18N_LANGUAGES = [
 export type I18nLanguageCode = (typeof I18N_LANGUAGES)[number]['code'];
 
 export const VIRTUAL_MODULE_ID = 'virtual:i18n-messages';
+/** 언어별 가상 모듈 접두사 — `virtual:i18n-messages:ko` 처럼 쓴다. */
+export const VIRTUAL_LOCALE_MODULE_PREFIX = 'virtual:i18n-messages:';
 const RESOLVED_VIRTUAL_MODULE_ID = '\0' + VIRTUAL_MODULE_ID;
+const RESOLVED_LOCALE_MODULE_PREFIX = '\0' + VIRTUAL_LOCALE_MODULE_PREFIX;
+
+/** 한 언어의 메시지를 평면 `{ key: value }` 로 읽는다(파일이 없으면 빈 객체). */
+function readLocaleMessages(dir: string | null, file: string): Record<string, string> {
+  if (!dir) return {};
+  const filePath = path.join(dir, file);
+  if (!fs.existsSync(filePath)) return {};
+  return parseSpringProperties(fs.readFileSync(filePath, 'utf8'));
+}
 
 /** Spring properties 값의 이스케이프(`\n` · `\t` · `\uXXXX` …)를 실제 문자로 되돌린다. */
 function unescapeProperties(raw: string): string {
@@ -181,13 +196,27 @@ export function springPropertiesI18n(options: SpringPropertiesI18nOptions = {}):
     },
     resolveId(id) {
       if (id === VIRTUAL_MODULE_ID) return RESOLVED_VIRTUAL_MODULE_ID;
+      if (id.startsWith(VIRTUAL_LOCALE_MODULE_PREFIX)) {
+        const code = id.slice(VIRTUAL_LOCALE_MODULE_PREFIX.length);
+        if (I18N_LANGUAGES.some((item) => item.code === code)) return RESOLVED_LOCALE_MODULE_PREFIX + code;
+      }
       return null;
     },
     load(id) {
-      if (id !== RESOLVED_VIRTUAL_MODULE_ID) return null;
-      const dir = resolvedDir ?? resolveMessagesDir(root, options.dirs);
-      const messages = dir ? readAllMessages(dir) : {};
-      return `export default ${JSON.stringify(messages)};`;
+      if (id === RESOLVED_VIRTUAL_MODULE_ID) {
+        const dir = resolvedDir ?? resolveMessagesDir(root, options.dirs);
+        const messages = dir ? readAllMessages(dir) : {};
+        return `export default ${JSON.stringify(messages)};`;
+      }
+      if (id.startsWith(RESOLVED_LOCALE_MODULE_PREFIX)) {
+        const code = id.slice(RESOLVED_LOCALE_MODULE_PREFIX.length);
+        const language = I18N_LANGUAGES.find((item) => item.code === code);
+        if (!language) return null;
+        const dir = resolvedDir ?? resolveMessagesDir(root, options.dirs);
+        const messages = readLocaleMessages(dir, language.file);
+        return `export default ${JSON.stringify(messages)};`;
+      }
+      return null;
     },
     configureServer(server: ViteDevServer) {
       const dir = resolvedDir ?? resolveMessagesDir(root, options.dirs);
@@ -198,6 +227,10 @@ export function springPropertiesI18n(options: SpringPropertiesI18nOptions = {}):
         if (path.dirname(path.resolve(file)) !== path.resolve(dir)) return;
         const mod = server.moduleGraph.getModuleById(RESOLVED_VIRTUAL_MODULE_ID);
         if (mod) server.moduleGraph.invalidateModule(mod);
+        for (const item of I18N_LANGUAGES) {
+          const localeMod = server.moduleGraph.getModuleById(`${RESOLVED_LOCALE_MODULE_PREFIX}${item.code}`);
+          if (localeMod) server.moduleGraph.invalidateModule(localeMod);
+        }
         server.ws.send({ type: 'full-reload' });
         console.info(`[spring-properties-i18n] ${path.basename(file)} changed — reloading`);
       };

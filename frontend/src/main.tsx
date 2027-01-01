@@ -1,20 +1,9 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
-import './i18n';
+import { initI18n } from './i18n';
 import './index.css';
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1,
-      refetchOnWindowFocus: false,
-      staleTime: 30_000,
-    },
-  },
-});
 
 const container = document.getElementById('root')!;
 
@@ -30,12 +19,21 @@ if (splashStyle && container.querySelector('.app-splash')) {
   observer.observe(container, { childList: true });
 }
 
-ReactDOM.createRoot(container).render(
-  <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
+function renderApp() {
+  ReactDOM.createRoot(container).render(
+    <React.StrictMode>
       <BrowserRouter>
         <App />
       </BrowserRouter>
-    </QueryClientProvider>
-  </React.StrictMode>,
-);
+    </React.StrictMode>,
+  );
+}
+
+// 현재 언어(URL 경로 → 쿠키 → ko) 메시지 청크 1개만 먼저 내려받은 뒤 React 를 마운트한다.
+// 그동안 index.html 인라인 스플래시가 첫 화면을 지킨다.
+// (React Query · 스타터 로그인 화면은 라우트 지연 청크로 빠져 있어 여기서는 쓰지 않는다)
+initI18n()
+  .catch((error) => {
+    console.error('[i18n] 초기 언어를 불러오지 못했습니다', error);
+  })
+  .finally(renderApp);
