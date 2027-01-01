@@ -5,6 +5,7 @@ import { rebuildEditedOcrLines } from '../utils/ocrTextEdit';
 import type { ScanFilterMode } from '../utils/docScan';
 import {
   defaultLocalOcrLangFor,
+  initialLocalOcrLangCards,
   type LocalOcrLangCode,
 } from '../utils/localOcrLanguages';
 import i18n, { currentLanguage } from '../i18n';
@@ -153,8 +154,13 @@ export interface WorkflowState {
   ocrApiKey: string;
   /** 선택한 텍스트 인식 방식 — 아직 고르지 않았으면 null(첫 화면에서 두 카드 중 선택) */
   ocrEngine: OcrEngine | null;
-  /** 무료 인식의 대상 언어 — 앱 UI 언어와 별개로 고른다(초기값은 UI 언어에 맞춤) */
-  ocrLang: LocalOcrLangCode;
+  /**
+   * 무료 인식의 대상 언어(선택된 카드, 1~2개) — 앱 UI 언어와 별개로 고른다.
+   * 초기값은 UI 언어에 맞춘 기본 언어 하나이고, 카드를 눌러 최대 2개까지 함께 고른다.
+   */
+  ocrLangs: LocalOcrLangCode[];
+  /** 무료 인식 화면에 체크카드로 보여 줄 언어 목록 — 처음엔 한국어 · 영어, `+ 언어 추가` 로 덧붙인다. */
+  ocrLangCards: LocalOcrLangCode[];
   ocrPages: OcrPageResult[];
   /** 텍스트 인식 큐가 실행 중인지 (새로고침 · 이탈 경고 훅에서 사용) */
   ocrRunning: boolean;
@@ -197,7 +203,8 @@ export interface WorkflowActions {
   clearFiles: () => void;
   setApiKey: (value: string) => void;
   setOcrEngine: (engine: OcrEngine) => void;
-  setOcrLang: (lang: LocalOcrLangCode) => void;
+  setOcrLangs: (langs: LocalOcrLangCode[]) => void;
+  setOcrLangCards: (cards: LocalOcrLangCode[]) => void;
   setOcrRunning: (value: boolean) => void;
   applyOcr: (pages: OcrPageResult[]) => void;
   /**
@@ -226,7 +233,8 @@ function createInitialState(): WorkflowState {
     ocrEnabled: false,
     ocrApiKey: '',
     ocrEngine: null,
-    ocrLang: defaultLocalOcrLangFor(currentLanguage()),
+    ocrLangs: [defaultLocalOcrLangFor(currentLanguage())],
+    ocrLangCards: initialLocalOcrLangCards(defaultLocalOcrLangFor(currentLanguage())),
     ocrPages: [],
     ocrRunning: false,
     sortCriterion: 'manual',
@@ -509,7 +517,9 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
 
   setOcrEngine: (engine) => set({ ocrEngine: engine }),
 
-  setOcrLang: (lang) => set({ ocrLang: lang }),
+  setOcrLangs: (langs) => set({ ocrLangs: langs }),
+
+  setOcrLangCards: (cards) => set({ ocrLangCards: cards }),
 
   setOcrRunning: (value) => set({ ocrRunning: value }),
 

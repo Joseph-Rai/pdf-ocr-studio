@@ -22,6 +22,7 @@ import OcrTextModal from './ocr/OcrTextModal';
 import OcrTaskGrid, { OcrFilterBar, type OcrFilter, type OcrTaskView } from './ocr/OcrTaskGrid';
 import OcrEngineCards from './ocr/OcrEngineCards';
 import LocalOcrPanel from './ocr/LocalOcrPanel';
+import LanguagePickerSheet from './ocr/LanguagePickerSheet';
 import {
   usePdfWorkflowStore,
   type OcrEngine,
@@ -41,7 +42,13 @@ import {
   type LocalOcrProgress,
   type LocalOcrQueuedTask,
 } from '../../utils/localOcr';
-import { LOCAL_OCR_LANG_LABEL_KEYS, type LocalOcrLangCode } from '../../utils/localOcrLanguages';
+import {
+  addLocalOcrLangs,
+  localOcrLangComboKey,
+  localOcrLangsLabel,
+  toggleLocalOcrLang,
+  type LocalOcrLangCode,
+} from '../../utils/localOcrLanguages';
 import { TaskQueue } from '../../utils/taskQueue';
 
 /**
@@ -72,11 +79,13 @@ export default function OcrStep() {
     files,
     ocrApiKey,
     ocrEngine,
-    ocrLang,
+    ocrLangs,
+    ocrLangCards,
     ocrPages,
     setApiKey,
     setOcrEngine,
-    setOcrLang,
+    setOcrLangs,
+    setOcrLangCards,
     setOcrRunning,
     applyOcr,
     updateOcrText,
@@ -101,13 +110,21 @@ export default function OcrStep() {
    */
   const [enginePickerOpen, setEnginePickerOpen] = useState(false);
   /** 편집을 열기 전의 API 키 · 방식 · 언어 스냅샷 — `취소` 시 되돌린다. */
-  const engineSnapshotRef = useRef<{ apiKey: string; engine: OcrEngine; lang: LocalOcrLangCode } | null>(
-    null,
-  );
+  const engineSnapshotRef = useRef<{
+    apiKey: string;
+    engine: OcrEngine;
+    langs: LocalOcrLangCode[];
+    cards: LocalOcrLangCode[];
+  } | null>(null);
   /** 무료 인식 진행 상태(언어 데이터 준비 · 인식 %) */
   const [localProgress, setLocalProgress] = useState<LocalOcrProgress | null>(null);
-  /** 선택한 대상 언어의 데이터가 이미 저장돼 있는지 — null: 확인 중 */
-  const [langReady, setLangReady] = useState<boolean | null>(null);
+  /** 선택한 대상 언어별 데이터가 이미 저장돼 있는지 — null: 확인 중 */
+  const [langReady, setLangReady] = useState<Record<string, boolean> | null>(null);
+  /** 체크카드 선택이 막혔을 때의 가벼운 안내 (`max` · `min`) */
+  const [langNotice, setLangNotice] = useState<'max' | 'min' | null>(null);
+  const langNoticeTimerRef = useRef<number | null>(null);
+  /** `+ 언어 추가` 하단 시트 열림 여부 */
+  const [langSheetOpen, setLangSheetOpen] = useState(false);
 
   const keyInputRef = useRef<HTMLInputElement>(null);
   const cardsRef = useRef<HTMLDivElement>(null);
@@ -135,17 +152,22 @@ export default function OcrStep() {
       disposedRef.current = true;
       queueRef.current?.cancel();
       queueRef.current = null;
+      if (langNoticeTimerRef.current !== null) {
+        window.clearTimeout(langNoticeTimerRef.current);
+        langNoticeTimerRef.current = null;
+      }
       void disposeLocalOcrWorker();
     };
   }, []);
 
-  // 대상 언어를 바꾸면 이전 언어 워커를 정리한다(다음 실행에서 새 언어로 다시 준비).
-  const previousLangRef = useRef<LocalOcrLangCode>(ocrLang);
+  // 대상 언어 조합이 바뀌면 이전 조합의 워커를 정리한다(다음 실행에서 새 조합으로 다시 준비).
+  const langCombo = localOcrLangComboKey(ocrLangs);
+  const previousLangComboRef = useRef<string>(langCombo);
   useEffect(() => {
-    if (previousLangRef.current === ocrLang) return;
-    previousLangRef.current = ocrLang;
+    if (previousLangComboRef.current === langCombo) return;
+    previousLangComboRef.current = langCombo;
     void disposeLocalOcrWorker();
-  }, [ocrLang]);
+  }, [langCombo]);
 
   // 무료 인식에서 다른 방식으로 바꾸면 풀에 남아 있는 워커를 모두 정리한다(메모리 반환).
   const previousEngineRef = useRef<OcrEngine | null>(ocrEngine);
@@ -256,7 +278,7 @@ export default function OcrStep() {
   const showSetup = !active || enginePickerOpen;
   /** `텍스트 인식` 실행 버튼을 보여 줄지 — 인식 방식(무료 · Google API)을 고른 뒤에만 보여 준다 */
   const runReady = ocrEngine !== null;
-  const langLabel = t(LOCAL_OCR_LANG_LABEL_KEYS[ocrLang]);
+  const langLabel = localOcrLangsLabel(ocrLangs, t);
   /** 무료 인식을 이 기기에서 몇 장까지 동시에 돌릴 수 있는지(장 수 상한 포함) — 배지 문구에 쓴다 */
   const freeConcurrency = getLocalOcrConcurrency(Math.max(files.length, counts.total));
   // 텍스트 인식 큐 실행 상태를 전역 스토어에 반영한다(새로고침 · 이탈 경고 활성 조건).
@@ -273,13 +295,19 @@ export default function OcrStep() {
     if (ocrEngine !== 'free') return;
     let alive = true;
     setLangReady(null);
-    void isLocalOcrLangReady(ocrLang).then((ready) => {
-      if (alive) setLangReady(ready);
+    void Promise.all(
+      ocrLangs.map(async (code) => [code, await isLocalOcrLangReady(code)] as const),
+    ).then((entries) => {
+      if (!alive) return;
+      const next: Record<string, boolean> = {};
+      for (const [code, ready] of entries) next[code] = ready;
+      setLangReady(next);
     });
     return () => {
       alive = false;
     };
-  }, [ocrEngine, ocrLang, busy]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `langCombo` 가 선택 조합의 변화를 대신한다.
+  }, [ocrEngine, langCombo, busy]);
   // 방식 카드를 눌렀을 때 카드 아래 설정 패널로 부드럽게 내려간다(실행 전 화면).
   useEffect(() => {
     if (!scrollToPanelRef.current) return;
@@ -420,7 +448,7 @@ export default function OcrStep() {
       for (const { file, index } of runEntries) {
         const task = createLocalOcrTask(
           { id: file.id, file: file.file, width: file.width, height: file.height },
-          ocrLang,
+          ocrLangs,
           (progress) => {
             if (disposedRef.current) return;
             // 진행률을 이 태스크 항목에만 기록한다 — 병렬 워커가 서로의 진행률을 덮어쓰지 않는다.
@@ -536,7 +564,12 @@ export default function OcrStep() {
   /** 결과 화면의 `방식 변경` — 인식 결과는 그대로 두고 방식 카드 · 설정 패널을 연다. */
   const openEnginePicker = () => {
     if (busy || !ocrEngine) return;
-    engineSnapshotRef.current = { apiKey: ocrApiKey, engine: ocrEngine, lang: ocrLang };
+    engineSnapshotRef.current = {
+      apiKey: ocrApiKey,
+      engine: ocrEngine,
+      langs: [...ocrLangs],
+      cards: [...ocrLangCards],
+    };
     setError(null);
     useGoogleAuthStore.getState().clearError();
     setEnginePickerOpen(true);
@@ -548,12 +581,48 @@ export default function OcrStep() {
     if (snapshot) {
       setApiKey(snapshot.apiKey);
       setOcrEngine(snapshot.engine);
-      setOcrLang(snapshot.lang);
+      setOcrLangs(snapshot.langs);
+      setOcrLangCards(snapshot.cards);
     }
     engineSnapshotRef.current = null;
     setError(null);
     useGoogleAuthStore.getState().clearError();
     setEnginePickerOpen(false);
+  };
+
+  /** 체크카드 선택이 막혔을 때의 가벼운 안내 — 잠시 뒤 스스로 사라진다. */
+  const showLangNotice = (reason: 'max' | 'min' | null) => {
+    if (langNoticeTimerRef.current !== null) {
+      window.clearTimeout(langNoticeTimerRef.current);
+      langNoticeTimerRef.current = null;
+    }
+    setLangNotice(reason);
+    if (reason) {
+      langNoticeTimerRef.current = window.setTimeout(() => {
+        langNoticeTimerRef.current = null;
+        setLangNotice(null);
+      }, 3200);
+    }
+  };
+
+  /** 체크카드 탭 — 선택/해제(최대 2개 · 최소 1개). 막히면 카드를 바꾸지 않고 안내만 띄운다. */
+  const handleToggleLang = (code: LocalOcrLangCode) => {
+    const result = toggleLocalOcrLang(ocrLangs, code);
+    if (result.blocked) {
+      showLangNotice(result.blocked);
+      return;
+    }
+    showLangNotice(null);
+    setOcrLangs(result.langs);
+  };
+
+  /** `+ 언어 추가` 시트에서 확인 — 카드 목록에 더하고, 빈 자리가 있으면 선택까지 채운다. */
+  const handleAddLangs = (codes: LocalOcrLangCode[]) => {
+    const result = addLocalOcrLangs(ocrLangCards, ocrLangs, codes);
+    setOcrLangCards(result.cards);
+    setOcrLangs(result.langs);
+    setLangSheetOpen(false);
+    showLangNotice(result.blocked);
   };
 
   /** 실패 항목 재시도: 실패한 항목만 모은 선택 바둑판을 열고 기본 전체 선택한다. (실행 중에도 열 수 있다) */
@@ -933,7 +1002,17 @@ export default function OcrStep() {
         {/* 무료(기본 품질) 설정 — 앱 UI 언어와 별개인 대상 언어 선택기 */}
         {showSetup && ocrEngine === 'free' && (
           <div ref={panelRef} className="mt-4 md:mt-5">
-            <LocalOcrPanel lang={ocrLang} onLangChange={setOcrLang} langReady={langReady} />
+            <LocalOcrPanel
+              langs={ocrLangs}
+              cards={ocrLangCards}
+              onToggleLang={handleToggleLang}
+              onOpenPicker={() => {
+                showLangNotice(null);
+                setLangSheetOpen(true);
+              }}
+              langReady={langReady}
+              notice={langNotice}
+            />
           </div>
         )}
 
@@ -1105,6 +1184,15 @@ export default function OcrStep() {
           </>
         )}
       </MobileActionBar>
+
+      {/* `+ 언어 추가` → 아래에서 올라오는 전체 언어 선택 시트 */}
+      {langSheetOpen && (
+        <LanguagePickerSheet
+          added={ocrLangCards}
+          onAdd={handleAddLangs}
+          onClose={() => setLangSheetOpen(false)}
+        />
+      )}
 
       {/* 인식 완료 타일의 `T` 버튼 → 인식된 텍스트 미리보기·편집 모달 */}
       {textModalTask && (

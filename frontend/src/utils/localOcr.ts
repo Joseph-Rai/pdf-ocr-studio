@@ -5,7 +5,7 @@ import { fetchModelWithProgress } from './modelLoader';
 import {
   LOCAL_OCR_LANG_BYTES,
   LOCAL_OCR_LANG_CACHE,
-  localOcrLangBaseUrl,
+  localOcrLangComboKey,
   localOcrLangDataUrl,
   type LocalOcrLangCode,
 } from './localOcrLanguages';
@@ -17,9 +17,12 @@ import {
  * - 대상 언어 데이터(약 1.4~3MB)는 처음 한 번만 CDN 에서 내려받아 `Cache API(pdf-ocr-lang-v1)` 에 보관한다.
  *   → 앱 셸 PWA precache 에는 들어가지 않으며, IndexedDB · localStorage 는 쓰지 않는다.
  *   → 동시에 여러 워커를 만들 때도 다운로드는 단일 비행(`ensureLangData`) 약속 하나로 합쳐 한 번만 받는다.
+ * - 대상 언어는 한 번에 최대 2개까지 함께 고를 수 있다(`kor+eng`). 워커 하나가 그 조합을 함께 인식하고,
+ *   조합이 같으면 배치 동안 워커를 재사용한다 — 조합이 달라지면 기존 워커를 정리하고 새로 만든다.
+ *   언어마다 데이터는 따로 내려받아(언어별 단일 비행) Cache API 에 보관한다.
  * - 기기에 맞는 병렬 워커 풀(`getLocalOcrConcurrency`): 모바일(터치 기기) · 저메모리 기기는 최대 2개,
  *   데스크톱은 최대 4개(코어 수 - 1). 실행할 장 수를 넘지 않으며, 1장이면 워커도 1개만 만든다.
- * - 워커는 같은 언어의 배치 동안 재사용하고, 언어를 바꾸거나 화면을 떠날 때(`disposeLocalOcrWorker`) 모두 정리한다.
+ * - 워커는 같은 언어 조합의 배치 동안 재사용하고, 조합을 바꾸거나 화면을 떠날 때(`disposeLocalOcrWorker`) 모두 정리한다.
  * - 결과는 Google Vision 결과와 같은 `OcrPageResult` 모양(`text` + 단어별 `lines[].bbox`)으로 돌려준다.
  */
 
@@ -64,7 +67,8 @@ interface LocalWorkerLike {
 }
 
 type CreateWorkerFn = (
-  langs?: string,
+  /** 언어 하나(`'kor'`) 또는 여러 언어 배열(`['kor', 'eng']`) */
+  langs?: string | string[],
   oem?: number,
   options?: Record<string, unknown>,
 ) => Promise<LocalWorkerLike>;
@@ -144,7 +148,10 @@ export function getLocalOcrConcurrency(totalTasks: number): number {
 /** 풀에 속한 워커 1개 — 지금 어느 태스크가 쓰고 있는지 · 진행 콜백이 누구 것인지 함께 들고 다닌다. */
 interface PoolWorker {
   worker: LocalWorkerLike;
-  lang: LocalOcrLangCode;
+  /** 이 워커가 인식하는 언어 조합 키(`eng+kor`) */
+  comboKey: string;
+  /** 이 워커가 인식하는 언어들 */
+  langs: LocalOcrLangCode[];
   /** 이 워커가 지금 처리 중인 태스크의 진행 콜백 — 워커별 logger 가 자기 태스크에만 진행률을 보낸다. */
   onProgress: LocalOcrProgressHandler | null;
   busy: boolean;
@@ -160,8 +167,10 @@ interface LangDataFlight {
 }
 
 let pool: PoolWorker[] = [];
-let poolLang: LocalOcrLangCode | null = null;
-let langDataFlight: LangDataFlight | null = null;
+/** 지금 풀의 워커들이 인식하는 언어 조합 키 — 조합이 달라지면 풀을 비우고 새로 만든다. */
+let poolComboKey: string | null = null;
+/** 언어별 다운로드 단일 비행 약속 — 두 언어를 함께 골라도 언어마다 한 번씩만 내려받는다. */
+const langDataFlights = new Map<LocalOcrLangCode, LangDataFlight>();
 /** `disposeLocalOcrWorker()` 마다 올라간다 — 늦게 끝난 워커 생성이 풀을 되살리지 않게 한다. */
 let generation = 0;
 
@@ -231,15 +240,15 @@ export async function disposeLocalOcrWorker(): Promise<void> {
   generation += 1;
   const entries = pool;
   pool = [];
-  poolLang = null;
+  poolComboKey = null;
   for (const entry of entries) {
     entry.alive = false;
     entry.busy = false;
     entry.onProgress = null;
   }
-  const flight = langDataFlight;
-  langDataFlight = null;
-  if (flight) {
+  const flights = [...langDataFlights.values()];
+  langDataFlights.clear();
+  for (const flight of flights) {
     flight.listeners.clear();
     flight.controller.abort();
   }
@@ -259,7 +268,7 @@ export async function disposeLocalOcrWorker(): Promise<void> {
  * 처음 받아야 하는 언어일 때만 다운로드 안내를 보여 주기 위해 쓴다.
  */
 export async function isLocalOcrLangReady(lang: LocalOcrLangCode): Promise<boolean> {
-  if (poolLang === lang && pool.length > 0) return true;
+  if (pool.some((entry) => entry.alive && entry.langs.includes(lang))) return true;
   try {
     if (typeof caches === 'undefined') return false;
     const cache = await caches.open(LOCAL_OCR_LANG_CACHE);
@@ -289,7 +298,7 @@ function ensureLangData(
   onProgress: LocalOcrProgressHandler | undefined,
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  let flight = langDataFlight && langDataFlight.lang === lang ? langDataFlight : null;
+  let flight = langDataFlights.get(lang) ?? null;
   if (!flight) {
     const controller = new AbortController();
     const listeners = new Set<LocalOcrProgressHandler>();
@@ -320,13 +329,13 @@ function ensureLangData(
     entry.promise.catch(() => undefined);
     void entry.promise.then(
       () => {
-        if (langDataFlight === entry) langDataFlight = null;
+        if (langDataFlights.get(lang) === entry) langDataFlights.delete(lang);
       },
       () => {
-        if (langDataFlight === entry) langDataFlight = null;
+        if (langDataFlights.get(lang) === entry) langDataFlights.delete(lang);
       },
     );
-    langDataFlight = entry;
+    langDataFlights.set(lang, entry);
     flight = entry;
   }
 
@@ -341,82 +350,127 @@ function ensureLangData(
   );
 }
 
+/**
+ * 선택한 모든 언어의 데이터를 미리 확인 · 내려받는다(언어별 단일 비행).
+ * 두 언어를 함께 고른 경우 언어마다의 내려받기 진행률을 평균 내 하나의 진행률로 알린다.
+ */
+function ensureLangDataForLangs(
+  langs: readonly LocalOcrLangCode[],
+  onProgress: LocalOcrProgressHandler | undefined,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (langs.length === 1) return ensureLangData(langs[0], onProgress, signal);
+  // 이미 저장돼 있는 언어는 100% 로 두고, 내려받는 언어만 실제 진행률로 바꾼다.
+  const perLang = new Map<LocalOcrLangCode, number>(langs.map((code) => [code, 100]));
+  let sawDownload = false;
+  const emit = () => {
+    if (!onProgress) return;
+    const total = langs.reduce((sum, code) => sum + (perLang.get(code) ?? 100), 0);
+    onProgress({ phase: 'downloading', percent: Math.min(99, Math.round(total / langs.length)) });
+  };
+  return Promise.all(
+    langs.map((code) =>
+      ensureLangData(
+        code,
+        (progress) => {
+          if (progress.phase !== 'downloading') return;
+          sawDownload = true;
+          perLang.set(code, progress.percent);
+          emit();
+        },
+        signal,
+      ),
+    ),
+  ).then(() => {
+    if (sawDownload) onProgress?.({ phase: 'downloading', percent: 100 });
+  });
+}
+
 /** 새 워커를 만든다. 만들어지는 즉시 이 태스크(busy)에 배정된다. */
 async function spawnPoolWorker(
-  lang: LocalOcrLangCode,
+  langs: readonly LocalOcrLangCode[],
   onProgress: LocalOcrProgressHandler | undefined,
   signal: AbortSignal | undefined,
 ): Promise<PoolWorker> {
   const gen = generation;
   const abortSignal = signal ?? new AbortController().signal;
+  const workerLangs = [...langs];
+  const comboKey = localOcrLangComboKey(workerLangs);
   onProgress?.({ phase: 'preparing', percent: 0 });
   const module = (await import('tesseract.js')) as unknown as { createWorker: CreateWorkerFn };
   if (abortSignal.aborted || generation !== gen) throw createAbortError();
 
   const entry: PoolWorker = {
     worker: null as unknown as LocalWorkerLike,
-    lang,
+    comboKey,
+    langs: workerLangs,
     onProgress: onProgress ?? null,
     busy: true,
     alive: true,
   };
-  const worker = await module.createWorker(lang, 1, {
-    langPath: localOcrLangBaseUrl(lang),
-    gzip: true,
-    // 캐시는 위에서 Cache API 로 직접 관리한다 — IndexedDB 캐시를 쓰지 않는다.
-    cacheMethod: 'none',
-    logger: (message: { status?: string; progress?: number }) => {
-      // 워커마다 자기 logger 를 갖고 있어, 병렬로 돌아도 각 태스크의 진행률이 섞이지 않는다.
-      if (!entry.alive || generation !== gen) return;
-      mapLoggerStatus(entry.onProgress, message);
+  // 언어를 여러 개 고르면 엔진이 언어마다 제 경로(`@tesseract.js-data/{언어}/4.0.0_best_int`, `localOcrLangBaseUrl` 과 같은 주소)에서
+  // 받아 가므로 `langPath` 를 직접 지정하지 않는다 — 지정하면 한 언어 경로만 가리키게 된다.
+  const worker = await module.createWorker(
+    workerLangs.length === 1 ? workerLangs[0] : workerLangs,
+    1,
+    {
+      gzip: true,
+      // 캐시는 위에서 Cache API 로 직접 관리한다 — IndexedDB 캐시를 쓰지 않는다.
+      cacheMethod: 'none',
+      logger: (message: { status?: string; progress?: number }) => {
+        // 워커마다 자기 logger 를 갖고 있어, 병렬로 돌아도 각 태스크의 진행률이 섞이지 않는다.
+        if (!entry.alive || generation !== gen) return;
+        mapLoggerStatus(entry.onProgress, message);
+      },
+      errorHandler: () => undefined,
     },
-    errorHandler: () => undefined,
-  });
+  );
 
   if (abortSignal.aborted || generation !== gen) {
     await worker.terminate().catch(() => undefined);
     throw createAbortError();
   }
   entry.worker = worker;
-  poolLang = lang;
+  poolComboKey = comboKey;
   pool.push(entry);
   return entry;
 }
 
 /**
  * 태스크 1건에 워커를 빌려준다.
- * 1) 같은 언어의 놀고 있는 워커가 있으면 바로 재사용하고,
- * 2) 없으면 언어 데이터를 (한 번만) 확인한 뒤 새 워커를 만든다.
+ * 1) 같은 언어 조합의 놀고 있는 워커가 있으면 바로 재사용하고,
+ * 2) 없으면 선택한 언어들의 데이터를 (언어마다 한 번만) 확인한 뒤 새 워커를 만든다.
  * 동시에 실행되는 태스크 수는 `TaskQueue.concurrency` 가 제한하므로 워커도 그 수를 넘지 않는다.
  */
 async function acquireWorker(
-  lang: LocalOcrLangCode,
+  langs: readonly LocalOcrLangCode[],
   signal: AbortSignal,
   onProgress: LocalOcrProgressHandler | undefined,
 ): Promise<PoolWorker> {
   if (signal.aborted) throw createAbortError();
-  // 다른 언어의 워커가 남아 있으면 모두 정리한다.
-  if (poolLang !== null && poolLang !== lang) await disposeLocalOcrWorker();
+  const comboKey = localOcrLangComboKey(langs);
+  // 다른 언어 조합의 워커가 남아 있으면 모두 정리한다.
+  if (poolComboKey !== null && poolComboKey !== comboKey) await disposeLocalOcrWorker();
   if (signal.aborted) throw createAbortError();
 
-  const idle = pool.find((entry) => entry.alive && !entry.busy && entry.lang === lang);
+  const idle = pool.find((entry) => entry.alive && !entry.busy && entry.comboKey === comboKey);
   if (idle) {
     idle.busy = true;
     idle.onProgress = onProgress ?? null;
     return idle;
   }
 
-  await ensureLangData(lang, onProgress, signal);
+  await ensureLangDataForLangs(langs, onProgress, signal);
   if (signal.aborted) throw createAbortError();
 
   // 언어 데이터를 기다리는 동안 다른 태스크가 반납한 워커가 있으면 그 워커를 쓴다.
-  const recycled = pool.find((entry) => entry.alive && !entry.busy && entry.lang === lang);
+  const recycled = pool.find((entry) => entry.alive && !entry.busy && entry.comboKey === comboKey);
   if (recycled) {
     recycled.busy = true;
     recycled.onProgress = onProgress ?? null;
     return recycled;
   }
-  return spawnPoolWorker(lang, onProgress, signal);
+  return spawnPoolWorker(langs, onProgress, signal);
 }
 
 /** 정상 완료한 워커를 다음 태스크가 쓸 수 있게 풀에 반납한다. */
@@ -491,7 +545,7 @@ export interface LocalOcrQueuedTask extends QueuedRunTask<OcrPageResult> {
  */
 export function createLocalOcrTask(
   item: OcrInputFile,
-  lang: LocalOcrLangCode,
+  langs: readonly LocalOcrLangCode[],
   onProgress?: LocalOcrProgressHandler,
 ): LocalOcrQueuedTask {
   return {
@@ -503,7 +557,7 @@ export function createLocalOcrTask(
       if (signal.aborted) throw createAbortError();
       let lease: PoolWorker | null = null;
       try {
-        lease = await acquireWorker(lang, signal, onProgress);
+        lease = await acquireWorker(langs, signal, onProgress);
         if (signal.aborted) {
           releaseWorker(lease);
           lease = null;
