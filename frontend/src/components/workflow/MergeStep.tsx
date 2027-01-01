@@ -335,8 +335,112 @@ export default function MergeStep() {
           </div>
         </StickyActionBar>
 
-        <div className="mt-4 grid gap-4 md:mt-6 md:grid-cols-[minmax(0,1fr)_340px] md:gap-5">
-          {/* 왼쪽: 페이지 순서 바둑판 (변환 설정 화면에서 바로 선택 · 드래그 · 묶음 이동 · 삭제) */}
+        {/* 변환 설정 — 페이지 바둑판보다 위에 두어 스크롤 없이 바로 조정한다 */}
+        <section
+          data-testid="merge-settings-card"
+          aria-label="PDF 변환 설정"
+          className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:mt-5 md:p-5"
+        >
+          <div className="grid gap-4 md:grid-cols-2 md:gap-5 xl:grid-cols-[minmax(0,1.3fr)_repeat(3,minmax(0,1fr))]">
+            <div>
+              <label
+                htmlFor="export-filename"
+                className="mb-2 block text-[13px] font-semibold text-slate-700"
+              >
+                내보내기 파일명
+              </label>
+              <div className="flex items-stretch overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/20">
+                <input
+                  id="export-filename"
+                  data-testid="filename-input"
+                  type="text"
+                  value={fileNameInput}
+                  placeholder={defaultBase}
+                  maxLength={80}
+                  autoComplete="off"
+                  spellCheck={false}
+                  enterKeyHint="done"
+                  onChange={(event) => setFileNameInput(sanitizeFileNamePart(event.target.value))}
+                  onBlur={() =>
+                    setFileNameInput((value) => finalizeFileNamePart(value, defaultBase, extension))
+                  }
+                  className="h-11 min-w-0 flex-1 bg-transparent px-3 text-[13px] font-semibold text-slate-800 outline-none placeholder:font-medium placeholder:text-slate-300 md:text-sm"
+                />
+                <span
+                  data-testid="filename-extension"
+                  className="flex shrink-0 items-center border-l border-slate-200 bg-slate-50 px-3 text-[13px] font-semibold text-slate-500"
+                >
+                  {extension}
+                </span>
+              </div>
+              <p className="mt-2 break-keep text-[11px] leading-relaxed text-slate-400">
+                파일은 브라우저 기본 다운로드 경로로 저장됩니다.
+              </p>
+            </div>
+            <SettingBlock label="용지 크기">
+              <SegmentedControl
+                ariaLabel="용지 크기"
+                options={PAPER_OPTIONS}
+                value={pdfOptions.paper}
+                onChange={(paper) => setPdfOptions({ paper })}
+              />
+            </SettingBlock>
+            <SettingBlock
+              label="방향"
+              hint={
+                pdfOptions.paper === 'original'
+                  ? '원본 비율에서는 이미지 방향을 그대로 따릅니다.'
+                  : undefined
+              }
+            >
+              <SegmentedControl
+                ariaLabel="방향"
+                options={ORIENTATION_OPTIONS}
+                value={pdfOptions.orientation}
+                onChange={(orientation) => setPdfOptions({ orientation })}
+                disabled={pdfOptions.paper === 'original'}
+              />
+            </SettingBlock>
+            <SettingBlock label="여백">
+              <SegmentedControl
+                ariaLabel="여백"
+                options={MARGIN_OPTIONS}
+                value={pdfOptions.margin}
+                onChange={(margin) => setPdfOptions({ margin })}
+              />
+            </SettingBlock>
+          </div>
+
+          {/* 실행 요약 (데스크톱) — 결과 파일 · 저장 이름 · 텍스트 인식 */}
+          <div
+            data-testid="merge-result-summary"
+            className="mt-4 hidden flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-3.5 py-2.5 text-[11px] text-slate-500 md:flex md:text-xs"
+          >
+            <span>
+              결과 파일{' '}
+              <strong className="font-semibold text-slate-800">{files.length}장 → PDF 1개</strong>
+            </span>
+            <span className="text-slate-300">|</span>
+            <span className="min-w-0">
+              저장 이름{' '}
+              <strong className="break-all font-semibold text-slate-700" title={outputName}>
+                {outputName}
+              </strong>
+            </span>
+            <span className="text-slate-300">|</span>
+            <span>
+              텍스트 인식{' '}
+              <strong
+                className={ocrActive ? 'font-semibold text-blue-600' : 'font-medium text-slate-500'}
+              >
+                {ocrActive ? '적용됨' : '건너뜀'}
+              </strong>
+            </span>
+          </div>
+        </section>
+
+        <div className="mt-4 md:mt-5">
+          {/* 페이지 순서 바둑판 (변환 설정 화면에서 바로 선택 · 드래그 · 묶음 이동 · 삭제) */}
           <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:p-6">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
               <div className="flex items-center gap-2">
@@ -414,107 +518,6 @@ export default function MergeStep() {
             )}
           </section>
 
-          {/* 오른쪽: 파일명 + 설정 + 실행 */}
-          <aside className="flex flex-col gap-4">
-            {/* 내보내기 파일명 */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:p-5">
-              <label
-                htmlFor="export-filename"
-                className="block text-[13px] font-semibold text-slate-700"
-              >
-                내보내기 파일명
-              </label>
-              <div className="mt-2 flex items-stretch overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/20">
-                <input
-                  id="export-filename"
-                  data-testid="filename-input"
-                  type="text"
-                  value={fileNameInput}
-                  placeholder={defaultBase}
-                  maxLength={80}
-                  autoComplete="off"
-                  spellCheck={false}
-                  enterKeyHint="done"
-                  onChange={(event) => setFileNameInput(sanitizeFileNamePart(event.target.value))}
-                  onBlur={() =>
-                    setFileNameInput((value) => finalizeFileNamePart(value, defaultBase, extension))
-                  }
-                  className="h-11 min-w-0 flex-1 bg-transparent px-3 text-[13px] font-semibold text-slate-800 outline-none placeholder:font-medium placeholder:text-slate-300 md:text-sm"
-                />
-                <span
-                  data-testid="filename-extension"
-                  className="flex shrink-0 items-center border-l border-slate-200 bg-slate-50 px-3 text-[13px] font-semibold text-slate-500"
-                >
-                  {extension}
-                </span>
-              </div>
-              <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
-                파일은 브라우저 기본 다운로드 경로로 저장됩니다.
-              </p>
-            </div>
-
-            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:space-y-5 md:p-5">
-              <SettingBlock label="용지 크기">
-                <SegmentedControl
-                  ariaLabel="용지 크기"
-                  options={PAPER_OPTIONS}
-                  value={pdfOptions.paper}
-                  onChange={(paper) => setPdfOptions({ paper })}
-                />
-              </SettingBlock>
-              <SettingBlock
-                label="방향"
-                hint={
-                  pdfOptions.paper === 'original'
-                    ? '원본 비율에서는 이미지 방향을 그대로 따릅니다.'
-                    : undefined
-                }
-              >
-                <SegmentedControl
-                  ariaLabel="방향"
-                  options={ORIENTATION_OPTIONS}
-                  value={pdfOptions.orientation}
-                  onChange={(orientation) => setPdfOptions({ orientation })}
-                  disabled={pdfOptions.paper === 'original'}
-                />
-              </SettingBlock>
-              <SettingBlock label="여백">
-                <SegmentedControl
-                  ariaLabel="여백"
-                  options={MARGIN_OPTIONS}
-                  value={pdfOptions.margin}
-                  onChange={(margin) => setPdfOptions({ margin })}
-                />
-              </SettingBlock>
-            </div>
-
-            {/* 실행 카드 (데스크톱) */}
-            <div className="hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:block md:p-5">
-              <div className="space-y-2 text-[13px]">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="shrink-0 text-slate-500">결과 파일</span>
-                  <span className="font-semibold text-slate-800">
-                    {files.length}장 → PDF 1개
-                  </span>
-                </div>
-                <div className="flex items-start justify-between gap-3">
-                  <span className="shrink-0 text-slate-500">저장 이름</span>
-                  <span
-                    className="min-w-0 break-all text-right text-[12px] font-semibold text-slate-700"
-                    title={outputName}
-                  >
-                    {outputName}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">텍스트 인식</span>
-                  <span className={ocrActive ? 'font-semibold text-blue-600' : 'font-medium text-slate-500'}>
-                    {ocrActive ? '적용됨' : '건너뜀'}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </aside>
         </div>
       </div>
 

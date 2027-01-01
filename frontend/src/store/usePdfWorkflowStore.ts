@@ -204,7 +204,7 @@ function createInitialState(): WorkflowState {
     ocrRunning: false,
     sortCriterion: 'manual',
     sortDirection: 'asc',
-    pdfOptions: { paper: 'a4', orientation: 'auto', margin: 'narrow' },
+    pdfOptions: { paper: 'a4', orientation: 'auto', margin: 'none' },
     imageOptions: { format: 'png', scale: 2 },
     result: null,
   };
