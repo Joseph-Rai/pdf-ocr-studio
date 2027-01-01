@@ -20,7 +20,7 @@ import OcrSettingsBar, { OcrRunBar } from './ocr/OcrSettingsBar';
 import OcrRetryPicker from './ocr/OcrRetryPicker';
 import OcrTextModal from './ocr/OcrTextModal';
 import OcrTaskGrid, { OcrFilterBar, type OcrFilter, type OcrTaskView } from './ocr/OcrTaskGrid';
-import { usePdfWorkflowStore, type OcrPageResult } from '../../store/usePdfWorkflowStore';
+import { usePdfWorkflowStore, type OcrPageResult, type WorkflowFile } from '../../store/usePdfWorkflowStore';
 import { useGoogleAuthStore } from '../../store/useGoogleAuthStore';
 import { ko } from '../../i18n/ko';
 import { cn } from '../../utils/cn';
@@ -28,6 +28,26 @@ import { trackEvent } from '../../utils/analytics';
 import { classifyOcrError } from '../../utils/ocrError';
 import { createOcrTask, OCR_MAX_CONCURRENCY, type OcrQueuedTask } from '../../utils/ocr';
 import { TaskQueue } from '../../utils/taskQueue';
+
+/**
+ * 상태 복원용 초기 태스크 목록 — store 의 `ocrPages` 에 인식 결과가 남아 있는 파일은 `success` 로,
+ * 아직 인식하지 못한 파일은 `idle` 로 되살린다. (라우트를 옮겼다 돌아와도 초록 체크 · `T` 버튼 · 완료 안내가 유지된다)
+ * 인식 결과가 하나도 없으면 빈 배열을 돌려 `active` 이전 상태(깨끗한 썸네일 바둑판)로 둔다.
+ */
+function hydrateTasksFromOcrPages(
+  files: WorkflowFile[],
+  ocrPages: OcrPageResult[],
+): OcrTaskView[] {
+  if (ocrPages.length === 0) return [];
+  const recognizedIds = new Set(ocrPages.map((page) => page.fileId));
+  return files.map((file, index) => ({
+    fileId: file.id,
+    fileName: file.file.name,
+    order: index + 1,
+    status: recognizedIds.has(file.id) ? 'success' : 'idle',
+    attempt: recognizedIds.has(file.id) ? 1 : 0,
+  }));
+}
 
 export default function OcrStep() {
   const navigate = useNavigate();
@@ -44,7 +64,8 @@ export default function OcrStep() {
 
   const [error, setError] = useState<string | null>(null);
   const [showKey, setShowKey] = useState(false);
-  const [tasks, setTasks] = useState<OcrTaskView[]>([]);
+  // store(`ocrPages`)에 남아 있는 인식 결과로 태스크 상태를 되살린다 — /ocr → 다른 단계 → /ocr 로 돌아와도 유지된다.
+  const [tasks, setTasks] = useState<OcrTaskView[]>(() => hydrateTasksFromOcrPages(files, ocrPages));
   const [filter, setFilter] = useState<OcrFilter>('all');
   const [retryPickerOpen, setRetryPickerOpen] = useState(false);
   const [retrySelected, setRetrySelected] = useState<Set<string>>(() => new Set());
@@ -66,7 +87,10 @@ export default function OcrStep() {
 
   const keyInputRef = useRef<HTMLInputElement>(null);
   const queueRef = useRef<TaskQueue<OcrPageResult, OcrQueuedTask> | null>(null);
-  const resultsRef = useRef<Map<string, OcrPageResult>>(new Map());
+  // 기존 인식 결과로 시드한다 — 부분 재시도 · 새 파일 추가 후 인식에서도 이전에 인식한 페이지가 지워지지 않는다.
+  const resultsRef = useRef<Map<string, OcrPageResult>>(
+    new Map(ocrPages.map((page) => [page.fileId, page])),
+  );
   const disposedRef = useRef(false);
   /** 재시도 선택 바둑판이 열린 뒤 이미 목록에 반영된 실패 항목 ID (새로 실패한 항목만 자동 선택하기 위함) */
   const knownFailedRef = useRef<Set<string>>(new Set());
@@ -90,8 +114,8 @@ export default function OcrStep() {
   }, []);
 
   const counts = useMemo(() => {
-    const next = { total: tasks.length, running: 0, queued: 0, success: 0, error: 0 };
-    for (const task of tasks) if (task.status !== 'idle') next[task.status] += 1;
+    const next = { total: tasks.length, running: 0, queued: 0, success: 0, error: 0, idle: 0 };
+    for (const task of tasks) next[task.status] += 1;
     return next;
   }, [tasks]);
 
@@ -108,6 +132,33 @@ export default function OcrStep() {
     () => new Map(ocrPages.map((page) => [page.fileId, page])),
     [ocrPages],
   );
+  // 마운트된 동안 파일 목록이 바뀌면(추가 · 삭제 · 순서 변경) 태스크 목록을 파일 순서에 맞춘다.
+  // 이미 실행한 태스크의 상태는 그대로 두고, 새로 들어온 파일만 ocrPages 여부로 성공/대기 상태를 정한다.
+  useEffect(() => {
+    setTasks((prev) => {
+      if (prev.length === 0) return prev;
+      const previousById = new Map(prev.map((task) => [task.fileId, task]));
+      let changed = prev.length !== files.length;
+      const next = files.map((file, index) => {
+        const existing = previousById.get(file.id);
+        if (existing) {
+          if (existing.order === index + 1 && existing.fileName === file.file.name) return existing;
+          changed = true;
+          return { ...existing, order: index + 1, fileName: file.file.name };
+        }
+        changed = true;
+        const recognized = ocrPageByFile.has(file.id);
+        return {
+          fileId: file.id,
+          fileName: file.file.name,
+          order: index + 1,
+          status: recognized ? 'success' : 'idle',
+          attempt: recognized ? 1 : 0,
+        } as OcrTaskView;
+      });
+      return changed ? next : prev;
+    });
+  }, [files, ocrPageByFile]);
   const failedTasks = useMemo(() => tasks.filter((task) => task.status === 'error'), [tasks]);
   const visibleTasks = useMemo(
     () => (filter === 'all' ? tasks : tasks.filter((task) => task.status === filter)),
@@ -160,7 +211,13 @@ export default function OcrStep() {
   }, [busy, setOcrRunning]);
   useEffect(() => () => setOcrRunning(false), [setOcrRunning]);
   const hasFailures = counts.error > 0;
-  const allSuccess = active && !busy && counts.error === 0 && counts.success === counts.total;
+  const allSuccess =
+    active && !busy && counts.error === 0 && counts.idle === 0 && counts.success === counts.total;
+  /** 복원된 화면에서 일부만 인식된 상태(성공 + 미실행) — 성공한 장으로 다음 단계로 갈 수 있다. */
+  const hasPartialSuccess = active && !busy && !allSuccess && !hasFailures && counts.success > 0;
+  /** 뒤늦게 추가되어 아직 인식하지 않은 파일 ID — 이 장들만 골라 인식할 수 있다. */
+  const idleFileIds = tasks.filter((task) => task.status === 'idle').map((task) => task.fileId);
+  const hasIdle = active && !busy && idleFileIds.length > 0;
   const selectedRetryCount = failedTasks.filter((task) => retrySelected.has(task.fileId)).length;
   const allRetriesSelected = failedTasks.length > 0 && selectedRetryCount === failedTasks.length;
 
@@ -177,24 +234,17 @@ export default function OcrStep() {
     if (pages.length > 0) applyOcr(pages);
   };
 
-  const resetTaskState = () => {
-    queueRef.current?.cancel();
-    queueRef.current = null;
-    resultsRef.current = new Map();
-    setTasks([]);
-    setFilter('all');
-    setRetryPickerOpen(false);
-    setRetrySelected(new Set());
-    knownFailedRef.current = new Set();
-  };
-
   const handleSkip = () => {
     if (busy) return;
     skipOcr();
     navigate('/merge');
   };
 
-  const handleRun = async () => {
+  /**
+   * 텍스트 인식 실행. `onlyFileIds` 를 주면 그 파일들만 인식한다(뒤늦게 추가된 미인식 장).
+   * 기존 `resultsRef`(이전 성공 결과)는 그대로 두어, 부분 인식이 이전에 인식한 페이지를 지우지 않는다.
+   */
+  const handleRun = async (onlyFileIds?: string[]) => {
     if (busy) return;
     if (!ocrApiKey.trim()) {
       // 키가 없으면 이동하지 않고 키 입력칸으로 시선을 모은다.
@@ -207,18 +257,37 @@ export default function OcrStep() {
     // 키 편집 중이었다면 입력 패널을 닫고 새 실행으로 들어간다.
     keyBeforeEditRef.current = null;
     setKeyEditorOpen(false);
-    resetTaskState();
-    // 새 실행을 시작하면 이전 텍스트 인식 결과는 비운다.
-    skipOcr();
-    setTasks(
-      files.map((file, index) => ({
-        fileId: file.id,
-        fileName: file.file.name,
-        order: index + 1,
-        status: 'queued',
-        attempt: 0,
-      })),
-    );
+
+    const targetSet = onlyFileIds ? new Set(onlyFileIds) : null;
+    const runEntries = files
+      .map((file, index) => ({ file, index }))
+      .filter(({ file }) => !targetSet || targetSet.has(file.id));
+    if (runEntries.length === 0) return;
+
+    queueRef.current?.cancel();
+    queueRef.current = null;
+    setFilter('all');
+    setRetryPickerOpen(false);
+    setRetrySelected(new Set());
+    knownFailedRef.current = new Set();
+    // 대상 파일만 queued 로 바꾸고, 기존 성공 · 대기 항목과 store 의 결과(resultsRef)는 유지한다.
+    setTasks((prev) => {
+      const previousById = new Map(prev.map((task) => [task.fileId, task]));
+      return files.map((file, index) => {
+        const existing = previousById.get(file.id);
+        const isTarget = !targetSet || targetSet.has(file.id);
+        if (!isTarget && existing) {
+          return { ...existing, order: index + 1, fileName: file.file.name };
+        }
+        return {
+          fileId: file.id,
+          fileName: file.file.name,
+          order: index + 1,
+          status: 'queued',
+          attempt: targetSet ? (existing?.attempt ?? 0) : 0,
+        };
+      });
+    });
 
     const apiKey = ocrApiKey.trim();
     // 저장 방식이 Google Drive이고 연동돼 있으며, 저장된 키와 다르면 인식을 시작할 때 조용히 최신 키로 반영한다.
@@ -228,7 +297,7 @@ export default function OcrStep() {
     }
     // 모든 POST 요청을 `{ key, url, request, parseResponse }` 태스크 객체로 변수화한다.
     const prepared = await Promise.all(
-      files.map(async (file, index) => {
+      runEntries.map(async ({ file, index }) => {
         try {
           const task = await createOcrTask(
             { id: file.id, file: file.file, width: file.width, height: file.height },
@@ -294,8 +363,7 @@ export default function OcrStep() {
   };
 
   /** 실패 항목 재시도: 실패한 항목만 모은 선택 바둑판을 열고 기본 전체 선택한다. (실행 중에도 열 수 있다) */
-  const openRetryPicker = () => {
-    const failedIds = failedTasks.map((task) => task.fileId);
+  const openRetryPicker = () => {    const failedIds = failedTasks.map((task) => task.fileId);
     if (failedIds.length === 0) return;
     knownFailedRef.current = new Set(failedIds);
     setRetrySelected(new Set(failedIds));
@@ -547,6 +615,28 @@ export default function OcrStep() {
                     다음 단계
                   </Button>
                 )}
+                {hasPartialSuccess && (
+                  <span className="hidden md:contents">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      data-testid="ocr-proceed-partial-idle"
+                      onClick={handleProceed}
+                    >
+                      성공한 {counts.success}장으로 다음 단계
+                    </Button>
+                  </span>
+                )}
+                {hasIdle && (
+                  <Button
+                    size="sm"
+                    data-testid="ocr-run-idle-button"
+                    onClick={() => void handleRun(idleFileIds)}
+                    icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
+                  >
+                    남은 {idleFileIds.length}장 텍스트 인식
+                  </Button>
+                )}
                 {hasFailures && !retryPickerOpen && (
                   <>
                     {!busy && (
@@ -762,6 +852,27 @@ export default function OcrStep() {
               >
                 인식 중… {doneCount} / {counts.total}
               </Button>
+            ) : hasIdle ? (
+              <>
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  data-testid="ocr-proceed-partial-idle-mobile"
+                  onClick={handleProceed}
+                  className="shrink-0 px-3.5"
+                >
+                  다음 단계
+                </Button>
+                <Button
+                  size="lg"
+                  data-testid="ocr-run-idle-button-mobile"
+                  onClick={() => void handleRun(idleFileIds)}
+                  icon={<Sparkles className="h-5 w-5 shrink-0" aria-hidden />}
+                  className="min-w-0 flex-1"
+                >
+                  남은 {idleFileIds.length}장 인식
+                </Button>
+              </>
             ) : (
               <Button
                 size="lg"
