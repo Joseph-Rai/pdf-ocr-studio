@@ -63,8 +63,16 @@ interface LocalWorkerLike {
     options?: Record<string, unknown>,
     output?: Record<string, unknown>,
   ) => Promise<{ data: unknown }>;
+  /** 인식 엔진 파라미터 설정(페이지 분할 모드 등) — 지원하지 않는 워커일 수도 있어 선택 메서드로 둔다 */
+  setParameters?: (params: Record<string, string>) => Promise<unknown>;
   terminate: () => Promise<unknown>;
 }
+
+/**
+ * Tesseract 페이지 분할 모드 — PSM 3(AUTO): 2단·표·여러 블록이 섞인 문서를 자동 레이아웃 분석으로 나눠 읽는다.
+ * 한 줄로 이어 붙인 단일 블록(PSM 6)과 달리 단 사이 여백을 보고 단을 분리한다.
+ */
+export const LOCAL_OCR_PAGE_SEG_MODE = '3';
 
 type CreateWorkerFn = (
   /** 언어 하나(`'kor'`) 또는 여러 언어 배열(`['kor', 'eng']`) */
@@ -429,6 +437,15 @@ async function spawnPoolWorker(
   if (abortSignal.aborted || generation !== gen) {
     await worker.terminate().catch(() => undefined);
     throw createAbortError();
+  }
+  // 다단 문서(2단·표) 자동 레이아웃 분석을 위해 PSM.AUTO(3)를 명시한다.
+  // 설정을 지원하지 않거나 실패해도 기본 모드로 인식은 이어 간다.
+  try {
+    if (typeof worker.setParameters === 'function') {
+      await worker.setParameters({ tessedit_pageseg_mode: LOCAL_OCR_PAGE_SEG_MODE });
+    }
+  } catch {
+    // 페이지 분할 모드 설정 실패는 인식 자체를 막지 않는다.
   }
   entry.worker = worker;
   poolComboKey = comboKey;

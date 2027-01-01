@@ -64,6 +64,78 @@ interface RowBox {
   box: OcrTextBox;
   /** 이미지 편집기에서 조절한 글씨 배율 — 단어 상자에 붙어 있으면 그대로 이어받는다 */
   fontScale?: number;
+  /** 이 조각이 원본 원문의 몇 번째 줄에서 나왔는지 — 한 줄이 단 간격으로 여러 조각으로 나뉠 수 있다 */
+  lineIndex: number;
+  /** 이 조각이 담당하는 원문 줄 텍스트 */
+  text: string;
+}
+
+/**
+ * 한 줄 안 인접한 두 단어 사이 가로 여백이 그 줄 단어 높이 중앙값의 이 배 이상이면
+ * 2단 컬럼·표 칸 사이의 빈칸으로 보고 줄을 별도 박스로 나눈다.
+ * 일반 띄어쓰기(보통 단어 높이의 0.2~0.8배)는 이 값보다 훨씬 작아 쪼개지지 않는다.
+ */
+export const COLUMN_GAP_RATIO = 3;
+
+/** 줄로 묶인 단어들을 넓은 가로 빈칸(>= 3.0 × 단어 높이 중앙값) 기준으로 조각들로 나눈다 */
+function splitWordsByWideGap(slice: OcrLine[]): OcrLine[][] {
+  if (slice.length < 2) return [slice];
+  const heights = slice
+    .map((word) => word.bbox.height)
+    .filter((height) => Number.isFinite(height) && height > 0);
+  const medianWordH = median(heights);
+  if (!(medianWordH > 0)) return [slice];
+  const threshold = medianWordH * COLUMN_GAP_RATIO;
+  const segments: OcrLine[][] = [];
+  let current: OcrLine[] = [slice[0]];
+  for (let index = 1; index < slice.length; index += 1) {
+    const previous = slice[index - 1];
+    const next = slice[index];
+    const gap =
+      isValidBox(previous.bbox) && isValidBox(next.bbox)
+        ? next.bbox.x - (previous.bbox.x + previous.bbox.width)
+        : 0;
+    if (gap >= threshold) {
+      segments.push(current);
+      current = [next];
+    } else {
+      current.push(next);
+    }
+  }
+  segments.push(current);
+  return segments;
+}
+
+/**
+ * 원문 한 줄 글자를 단어 조각들에 맞춰 나눈다.
+ * 단어 글자 수 합과 원문 줄 글자 수가 같을 때만 원문을 그대로 쓰고, 어긋나면 단어 텍스트를 붙여 대신한다.
+ */
+function splitLineTextBySegments(line: string, slice: OcrLine[], segments: OcrLine[][]): string[] {
+  const strippedLineLength = stripWhitespace(line).length;
+  const sliceStripped = slice.map((word) => stripWhitespace(word.text));
+  const totalWordChars = sliceStripped.reduce((sum, text) => sum + text.length, 0);
+  const fallback = () => segments.map((segment) => segment.map((word) => word.text.replace(/\s+/g, ' ').trim()).join(' '));
+  if (totalWordChars !== strippedLineLength) return fallback();
+  const result: string[] = [];
+  let rawPos = 0;
+  let wordCursor = 0;
+  for (const segment of segments) {
+    let chars = 0;
+    for (let index = 0; index < segment.length; index += 1) {
+      chars += sliceStripped[wordCursor].length;
+      wordCursor += 1;
+    }
+    let consumed = 0;
+    let cursor = rawPos;
+    while (cursor < line.length && consumed < chars) {
+      if (!/\s/.test(line[cursor])) consumed += 1;
+      cursor += 1;
+    }
+    result.push(line.slice(rawPos, cursor).trim());
+    rawPos = cursor;
+  }
+  const joined = result.filter((text) => text.length > 0);
+  return joined.length === segments.length ? joined : fallback();
 }
 
 function firstFontScale(words: OcrLine[]): number | undefined {
@@ -85,11 +157,13 @@ function groupOriginalLineBoxes(originalText: string, originalLines: OcrLine[]):
   const textLines = splitEditedLines(originalText);
   if (textLines.length === 0) {
     const all = unionBoxes(words.map((word) => word.bbox));
-    return all ? [{ box: all, fontScale: firstFontScale(words) }] : [];
+    const text = words.map((word) => word.text.replace(/\s+/g, ' ').trim()).join(' ');
+    return all ? [{ box: all, fontScale: firstFontScale(words), lineIndex: 0, text }] : [];
   }
   const rows: RowBox[] = [];
   let wordIndex = 0;
-  for (const line of textLines) {
+  for (let lineIndex = 0; lineIndex < textLines.length; lineIndex += 1) {
+    const line = textLines[lineIndex];
     const targetChars = stripWhitespace(line).length;
     if (targetChars === 0) continue;
     const start = wordIndex;
@@ -100,13 +174,35 @@ function groupOriginalLineBoxes(originalText: string, originalLines: OcrLine[]):
     }
     if (wordIndex === start) continue;
     const slice = words.slice(start, wordIndex);
-    const box = unionBoxes(slice.map((word) => word.bbox));
-    if (box) rows.push({ box, fontScale: firstFontScale(slice) });
+    // 2단 문서처럼 한 줄에 왼쪽·오른쪽 단이 붙어 들어온 경우, 넓은 가로 빈칸 기준으로 별도 박스로 나눈다
+    const segments = splitWordsByWideGap(slice);
+    const segmentTexts = splitLineTextBySegments(line, slice, segments);
+    for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex += 1) {
+      const segment = segments[segmentIndex];
+      const box = unionBoxes(segment.map((word) => word.bbox));
+      if (!box) continue;
+      rows.push({
+        box,
+        fontScale: firstFontScale(segment),
+        lineIndex,
+        text: segmentTexts[segmentIndex] ?? segment.map((word) => word.text.replace(/\s+/g, ' ').trim()).join(' '),
+      });
+    }
   }
   if (wordIndex < words.length) {
     const restWords = words.slice(wordIndex);
-    const rest = unionBoxes(restWords.map((word) => word.bbox));
-    if (rest) rows.push({ box: rest, fontScale: firstFontScale(restWords) });
+    const restBoxes = splitWordsByWideGap(restWords);
+    for (const segment of restBoxes) {
+      const rest = unionBoxes(segment.map((word) => word.bbox));
+      if (rest) {
+        rows.push({
+          box: rest,
+          fontScale: firstFontScale(segment),
+          lineIndex: textLines.length,
+          text: segment.map((word) => word.text.replace(/\s+/g, ' ').trim()).join(' '),
+        });
+      }
+    }
   }
   return rows;
 }
@@ -122,7 +218,15 @@ export function buildLineBoxes(
   width: number,
   height: number,
 ): OcrLine[] {
-  return rebuildEditedOcrLines(originalText, originalLines, originalText, width, height);
+  const rows = groupOriginalLineBoxes(originalText, originalLines);
+  // 상자로 묶을 원본 단어가 하나도 없으면 예전처럼 본문 영역에 줄을 고르게 배치한다.
+  if (rows.length === 0) return rebuildEditedOcrLines(originalText, originalLines, originalText, width, height);
+  return rows.map((row) => {
+    const line: OcrLine = { text: row.text, bbox: { ...row.box } };
+    // 자동 크기(1)는 값 없이 둔다 — 예전 저장 결과와 같은 모양을 유지한다.
+    if (typeof row.fontScale === 'number' && Math.abs(row.fontScale - 1) > 0.0001) line.fontScale = row.fontScale;
+    return line;
+  });
 }
 
 /**
@@ -175,7 +279,19 @@ export function rebuildEditedOcrLines(
   if (editedLines.length === 0) return [];
 
   const rowGroups = groupOriginalLineBoxes(originalText, originalLines);
-  const rowBoxes = rowGroups.map((group) => group.box);
+  // 전체 텍스트 편집에서는 한 원문 줄이 단 간격으로 여러 조각이 됐어도 그 줄의 영역 하나(합집합)로 본다.
+  // (이미지 편집기 박스는 buildLineBoxes 가 조각별로 따로 돌려준다)
+  const mergedGroups: RowBox[] = [];
+  for (const group of rowGroups) {
+    const last = mergedGroups[mergedGroups.length - 1];
+    if (last && last.lineIndex === group.lineIndex) {
+      last.box = unionBoxes([last.box, group.box]) ?? last.box;
+      if (last.fontScale === undefined) last.fontScale = group.fontScale;
+    } else {
+      mergedGroups.push({ ...group });
+    }
+  }
+  const rowBoxes = mergedGroups.map((group) => group.box);
   const pageWidth = width > 0 ? width : 1000;
   const pageHeight = height > 0 ? height : 1414;
 
@@ -198,7 +314,7 @@ export function rebuildEditedOcrLines(
   const sharedCount = Math.min(editedLines.length, rowBoxes.length);
   for (let index = 0; index < sharedCount; index += 1) {
     const line: OcrLine = { text: editedLines[index], bbox: { ...rowBoxes[index] } };
-    const fontScale = rowGroups[index]?.fontScale;
+    const fontScale = mergedGroups[index]?.fontScale;
     // 자동 크기(1)는 값 없이 둔다 — 예전 저장 결과와 같은 모양을 유지한다.
     if (typeof fontScale === 'number' && Math.abs(fontScale - 1) > 0.0001) line.fontScale = fontScale;
     result.push(line);
