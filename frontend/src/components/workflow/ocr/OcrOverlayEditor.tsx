@@ -922,7 +922,7 @@ export default function OcrOverlayEditor({
       </div>
 
       {/* 선택한 박스 컨트롤 바: 글씨 크기 A− · A+ · 삭제 */}
-      {selectedBox && !peeking && !readOnly && (
+      {selectedBox && !readOnly && (
         <div
           data-testid="ocr-overlay-controls"
           role="toolbar"
