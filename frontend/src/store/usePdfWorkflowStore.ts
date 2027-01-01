@@ -3,9 +3,16 @@ import { prepareFiles, readImageSize } from '../utils/imageFiles';
 import type { OcrLine } from '../utils/ocr';
 import { rebuildEditedOcrLines } from '../utils/ocrTextEdit';
 import type { ScanFilterMode } from '../utils/docScan';
-import i18n from '../i18n';
+import {
+  defaultLocalOcrLangFor,
+  type LocalOcrLangCode,
+} from '../utils/localOcrLanguages';
+import i18n, { currentLanguage } from '../i18n';
 
 export type WorkflowMode = 'image-to-pdf' | 'pdf-to-image';
+
+/** 텍스트 인식 방식 — 무료(브라우저 로컬) / Google API(고품질) */
+export type OcrEngine = 'free' | 'google';
 
 /**
  * 마지막으로 저장/일괄 적용된 스캔 보정 옵션 스냅샷 — `baseFile`(필터·그림자 전 컬러본)과 함께 저장해
@@ -144,6 +151,10 @@ export interface WorkflowState {
    * → 이 store 에는 persist 미들웨어를 붙이지 않는다(localStorage · sessionStorage 저장 금지).
    */
   ocrApiKey: string;
+  /** 선택한 텍스트 인식 방식 — 아직 고르지 않았으면 null(첫 화면에서 두 카드 중 선택) */
+  ocrEngine: OcrEngine | null;
+  /** 무료 인식의 대상 언어 — 앱 UI 언어와 별개로 고른다(초기값은 UI 언어에 맞춤) */
+  ocrLang: LocalOcrLangCode;
   ocrPages: OcrPageResult[];
   /** 텍스트 인식 큐가 실행 중인지 (새로고침 · 이탈 경고 훅에서 사용) */
   ocrRunning: boolean;
@@ -185,6 +196,8 @@ export interface WorkflowActions {
   toggleSortDirection: () => void;
   clearFiles: () => void;
   setApiKey: (value: string) => void;
+  setOcrEngine: (engine: OcrEngine) => void;
+  setOcrLang: (lang: LocalOcrLangCode) => void;
   setOcrRunning: (value: boolean) => void;
   applyOcr: (pages: OcrPageResult[]) => void;
   /**
@@ -207,6 +220,8 @@ function createInitialState(): WorkflowState {
     files: [],
     ocrEnabled: false,
     ocrApiKey: '',
+    ocrEngine: null,
+    ocrLang: defaultLocalOcrLangFor(currentLanguage()),
     ocrPages: [],
     ocrRunning: false,
     sortCriterion: 'manual',
@@ -486,6 +501,10 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
   },
 
   setApiKey: (value) => set({ ocrApiKey: value }),
+
+  setOcrEngine: (engine) => set({ ocrEngine: engine }),
+
+  setOcrLang: (lang) => set({ ocrLang: lang }),
 
   setOcrRunning: (value) => set({ ocrRunning: value }),
 

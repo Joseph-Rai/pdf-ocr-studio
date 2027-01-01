@@ -84,6 +84,21 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
+        // 무료 텍스트 인식의 언어 데이터(외부 CDN, 약 1.4~3MB)는 **precache 에 넣지 않는다**.
+        // 첫 사용 때만 내려받고, 페이지가 미리 받아 `Cache API(pdf-ocr-lang-v1)` 에 넣어 둔 응답을
+        // CacheFirst 로 그대로 돌려준다(같은 캐시를 공유 → 오프라인에서도 로컬 인식 가능).
+        // (경로의 `4.0.0_best_int` 구조만으로 식별한다 — precache 목록에는 어떤 언어 데이터도 없다)
+        runtimeCaching: [
+          {
+            urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/npm\/@[^/]+\/[^/]+\/4\.0\.0_best_int\//,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'pdf-ocr-lang-v1',
+              cacheableResponse: { statuses: [200] },
+              expiration: { maxEntries: 10 },
+            },
+          },
+        ],
       },
     }),
     // 빌드 후 언어별 정적 HTML(/en/ · /ja/ …)과 /privacy · /terms 정적 head 생성 — PWA 플러그인 뒤에 돌아야

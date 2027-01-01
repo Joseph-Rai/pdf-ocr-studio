@@ -25,26 +25,21 @@ import GoogleKeySync from './GoogleKeySync';
 export interface OcrRunBarProps {
   filesCount: number;
   busy: boolean;
-  /** 메모리에 API 키가 준비되어 있는지 — 있으면 요약 옆에 `API Key 변경` 을 둔다. */
-  hasKey: boolean;
   onPrev: () => void;
   onSkip: () => void;
   onRun: () => void;
-  onKeyChange: () => void;
 }
 
 /**
- * 상단 고정 액션 바의 실행 전 영역 — 장수 · 텍스트 인식 요약 + `API Key 변경` · 이전 · 건너뛰기 · 텍스트 인식.
- * 모바일에서는 보조 액션(이전 · 건너뛰기)과 실행 버튼을 하단 고정 바가 맡으므로 `API Key 변경` 만 남긴다.
+ * 상단 고정 액션 바의 실행 전 영역 — 장수 · 텍스트 인식 요약 + 이전 · 건너뛰기 · 텍스트 인식.
+ * 모바일에서는 보조 액션(이전 · 건너뛰기)과 실행 버튼을 하단 고정 바가 맡는다.
  */
 export function OcrRunBar({
   filesCount,
   busy,
-  hasKey,
   onPrev,
   onSkip,
   onRun,
-  onKeyChange,
 }: OcrRunBarProps) {
   const { t } = useTranslation();
   return (
@@ -54,19 +49,6 @@ export function OcrRunBar({
         <span className="truncate">{t('ocr.runBar.summary', { 0: filesCount })}</span>
       </p>
       <div className="flex items-center gap-1.5">
-        {hasKey && (
-          <Button
-            variant="secondary"
-            size="sm"
-            data-testid="ocr-key-change"
-            aria-label={t('ocr.keyChange')}
-            onClick={onKeyChange}
-            icon={<KeyRound className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />}
-            className="shrink-0"
-          >
-            {t('ocr.keyChange')}
-          </Button>
-        )}
         <span className="hidden shrink-0 md:contents">
           <Button
             variant="secondary"
@@ -155,7 +137,10 @@ export default function OcrSettingsBar({
         </div>
       </div>
 
-      <section className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:mt-5 md:p-7">
+      <section
+        data-testid="ocr-google-panel"
+        className="scroll-mt-32 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:mt-5 md:p-7"
+      >
         {/* API Key 변경 편집 헤더 — 취소하면 기존 키·인식 결과를 그대로 둔 채 돌아간다 */}
         {editingKey && (
           <div

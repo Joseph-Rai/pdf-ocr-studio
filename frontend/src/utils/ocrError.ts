@@ -1,4 +1,5 @@
 import { TaskHttpError, TaskTimeoutError } from './taskQueue';
+import { LocalOcrError } from './localOcr';
 import i18n from '../i18n';
 
 /**
@@ -16,6 +17,7 @@ export type OcrErrorCode =
   | 'auth'
   | 'bad_request'
   | 'server'
+  | 'local'
   | 'unknown';
 
 export interface OcrErrorInfo {
@@ -46,6 +48,7 @@ const TEMPLATES: Record<OcrErrorCode, OcrErrorTemplate> = {
   auth: { retryable: false },
   bad_request: { retryable: false },
   server: { retryable: true },
+  local: { retryable: true },
   unknown: { retryable: false },
 };
 
@@ -65,7 +68,10 @@ export function classifyOcrError(
   let httpStatus: number | undefined;
   let rawMessage: string | undefined;
 
-  if (error instanceof TaskHttpError) {
+  if (error instanceof LocalOcrError) {
+    // 무료(브라우저 로컬) 인식 실패 — 원문 진단에는 내부 주소가 섞일 수 있어 노출하지 않는다.
+    code = 'local';
+  } else if (error instanceof TaskHttpError) {
     httpStatus = error.httpStatus;
     rawMessage = error.rawMessage ?? error.message;
     const apiStatus = (error.apiStatus ?? '').toUpperCase();

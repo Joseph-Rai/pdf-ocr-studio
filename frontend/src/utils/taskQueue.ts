@@ -23,18 +23,31 @@
 
 export type TaskStatus = 'queued' | 'running' | 'success' | 'error';
 
-export interface QueuedPostTask<TResult = unknown> {
+export interface QueuedTaskBase {
   /** 태스크 고유 식별자 (예: 파일 ID) */
   key: string;
+  /** 타임아웃(ms, 기본 30000) */
+  timeoutMs?: number;
+}
+
+export interface QueuedPostTask<TResult = unknown> extends QueuedTaskBase {
   /** 요청 대상 URL */
   url: string;
   /** fetch 요청 설정 (method, headers, body 등) */
   request: Omit<RequestInit, 'signal'>;
-  /** 타임아웃(ms, 기본 30000) */
-  timeoutMs?: number;
   /** 응답 JSON 파싱 함수 */
   parseResponse: (json: unknown) => TResult;
 }
+
+/**
+ * fetch 대신 브라우저 안에서 직접 실행하는 태스크 (로컬 텍스트 인식 등).
+ * `execute` 는 큐의 타임아웃 · 취소 신호를 받아 직접 정리한다.
+ */
+export interface QueuedRunTask<TResult = unknown> extends QueuedTaskBase {
+  execute: (signal: AbortSignal) => Promise<TResult>;
+}
+
+export type QueuedTask<TResult = unknown> = QueuedPostTask<TResult> | QueuedRunTask<TResult>;
 
 export interface TaskUpdate<TResult = unknown> {
   status: TaskStatus;
@@ -205,6 +218,64 @@ async function executePostTask<TResult>(
   }
 }
 
+function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
+ * 태스크 1건 실행 — fetch 기반(`QueuedPostTask`)이면 기존 POST 실행을,
+ * 직접 실행(`QueuedRunTask.execute`)이면 타임아웃 · 취소 신호를 연결해 실행한다.
+ */
+async function executeQueuedTask<TResult>(
+  task: QueuedTask<TResult>,
+  runSignal: AbortSignal,
+): Promise<TResult> {
+  if (!('execute' in task) || typeof task.execute !== 'function') {
+    return executePostTask(task as QueuedPostTask<TResult>, runSignal);
+  }
+  const timeoutMs = task.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timedOut = false;
+  const onRunAbort = () => controller.abort();
+
+  if (runSignal.aborted) controller.abort();
+  else runSignal.addEventListener('abort', onRunAbort, { once: true });
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    const execution = task.execute(controller.signal);
+    // 취소 · 타임아웃으로 큐가 먼저 실패해도 실행 쪽 정리가 끝난 뒤의 거부가 남지 않게 한다.
+    execution.catch(() => undefined);
+    return await raceWithSignal(execution, controller.signal);
+  } catch (caught) {
+    if (timedOut) throw new TaskTimeoutError(timeoutMs);
+    throw caught;
+  } finally {
+    clearTimeout(timer);
+    runSignal.removeEventListener('abort', onRunAbort);
+  }
+}
+
 interface TaskRecord<TResult> {
   status: TaskStatus;
   attempt: number;
@@ -214,7 +285,7 @@ interface TaskRecord<TResult> {
 
 export class TaskQueue<
   TResult = unknown,
-  TTask extends QueuedPostTask<TResult> = QueuedPostTask<TResult>,
+  TTask extends QueuedTask<TResult> = QueuedTask<TResult>,
 > {
   private readonly concurrency: number;
   private readonly onTaskUpdate?: (key: string, update: TaskUpdate<TResult>) => void;
@@ -363,7 +434,7 @@ export class TaskQueue<
     let success = false;
     let failure: unknown;
     try {
-      result = await executePostTask(task, this.controller.signal);
+      result = await executeQueuedTask(task, this.controller.signal);
       success = true;
     } catch (error) {
       failure = error;
@@ -409,7 +480,7 @@ export class TaskQueue<
 
 export function createTaskQueue<
   TResult = unknown,
-  TTask extends QueuedPostTask<TResult> = QueuedPostTask<TResult>,
+  TTask extends QueuedTask<TResult> = QueuedTask<TResult>,
 >(options: TaskQueueOptions<TResult> = {}): TaskQueue<TResult, TTask> {
   return new TaskQueue<TResult, TTask>(options);
 }

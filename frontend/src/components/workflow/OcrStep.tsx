@@ -7,7 +7,6 @@ import {
   ArrowRight,
   ArrowUp,
   CheckCircle2,
-  KeyRound,
   Layers,
   RotateCcw,
   SkipForward,
@@ -21,12 +20,27 @@ import OcrSettingsBar, { OcrRunBar } from './ocr/OcrSettingsBar';
 import OcrRetryPicker from './ocr/OcrRetryPicker';
 import OcrTextModal from './ocr/OcrTextModal';
 import OcrTaskGrid, { OcrFilterBar, type OcrFilter, type OcrTaskView } from './ocr/OcrTaskGrid';
-import { usePdfWorkflowStore, type OcrPageResult, type WorkflowFile } from '../../store/usePdfWorkflowStore';
+import OcrEngineCards from './ocr/OcrEngineCards';
+import LocalOcrPanel from './ocr/LocalOcrPanel';
+import {
+  usePdfWorkflowStore,
+  type OcrEngine,
+  type OcrPageResult,
+  type WorkflowFile,
+} from '../../store/usePdfWorkflowStore';
 import { useGoogleAuthStore } from '../../store/useGoogleAuthStore';
 import { cn } from '../../utils/cn';
 import { trackEvent } from '../../utils/analytics';
 import { classifyOcrError } from '../../utils/ocrError';
 import { createOcrTask, OCR_MAX_CONCURRENCY, type OcrQueuedTask } from '../../utils/ocr';
+import {
+  createLocalOcrTask,
+  disposeLocalOcrWorker,
+  isLocalOcrLangReady,
+  type LocalOcrProgress,
+  type LocalOcrQueuedTask,
+} from '../../utils/localOcr';
+import { LOCAL_OCR_LANG_LABEL_KEYS, type LocalOcrLangCode } from '../../utils/localOcrLanguages';
 import { TaskQueue } from '../../utils/taskQueue';
 
 /**
@@ -56,8 +70,12 @@ export default function OcrStep() {
     mode,
     files,
     ocrApiKey,
+    ocrEngine,
+    ocrLang,
     ocrPages,
     setApiKey,
+    setOcrEngine,
+    setOcrLang,
     setOcrRunning,
     applyOcr,
     updateOcrText,
@@ -75,20 +93,25 @@ export default function OcrStep() {
   /** `T` 버튼으로 인식된 텍스트 모달을 열어 둔 파일 ID */
   const [textModalFileId, setTextModalFileId] = useState<string | null>(null);
   /**
-   * `API Key 변경` 으로 연 키 편집 상태.
-   * 인식 결과(태스크 · ocrPages)는 그대로 둔 채 키 입력 패널만 보여 준다 — 취소하면 결과 화면으로 바로 돌아온다.
+   * 결과 화면(인식 완료 후)에서 `방식 변경` 으로 연 방식 · 설정 편집 상태.
+   * 인식 결과(태스크 · ocrPages)는 그대로 둔 채 방식 카드와 설정 패널을 보여 준다 —
+   * `취소` 하면 고르기 전(키 · 방식 · 언어)으로 되돌아가고, `텍스트 인식` 을 누르면 새 설정으로 다시 인식한다.
    */
-  const [keyEditorOpen, setKeyEditorOpen] = useState(false);
-  /**
-   * 키 입력 패널을 건너뛰고 OCR 화면으로 바로 들어갈지 여부.
-   * 이미 키가 준비된 상태(메모리에 있음 · Drive 에서 불러옴)면 true — 처음 빈 입력탄에서 타이핑하는 중에는 false 로 남는다.
-   */
-  const [keyFormSkipped, setKeyFormSkipped] = useState<boolean>(() => Boolean(ocrApiKey.trim()));
-  /** 편집을 열기 전의 API 키 스냅샷 — `취소` 시 기존 키를 건드리지 않는다. */
-  const keyBeforeEditRef = useRef<string | null>(null);
+  const [enginePickerOpen, setEnginePickerOpen] = useState(false);
+  /** 편집을 열기 전의 API 키 · 방식 · 언어 스냅샷 — `취소` 시 되돌린다. */
+  const engineSnapshotRef = useRef<{ apiKey: string; engine: OcrEngine; lang: LocalOcrLangCode } | null>(
+    null,
+  );
+  /** 무료 인식 진행 상태(언어 데이터 준비 · 인식 %) */
+  const [localProgress, setLocalProgress] = useState<LocalOcrProgress | null>(null);
+  /** 선택한 대상 언어의 데이터가 이미 저장돼 있는지 — null: 확인 중 */
+  const [langReady, setLangReady] = useState<boolean | null>(null);
 
   const keyInputRef = useRef<HTMLInputElement>(null);
-  const queueRef = useRef<TaskQueue<OcrPageResult, OcrQueuedTask> | null>(null);
+  const cardsRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const scrollToPanelRef = useRef(false);
+  const queueRef = useRef<TaskQueue<OcrPageResult, OcrQueuedTask | LocalOcrQueuedTask> | null>(null);
   // 기존 인식 결과로 시드한다 — 부분 재시도 · 새 파일 추가 후 인식에서도 이전에 인식한 페이지가 지워지지 않는다.
   const resultsRef = useRef<Map<string, OcrPageResult>>(
     new Map(ocrPages.map((page) => [page.fileId, page])),
@@ -97,15 +120,24 @@ export default function OcrStep() {
   /** 재시도 선택 바둑판이 열린 뒤 이미 목록에 반영된 실패 항목 ID (새로 실패한 항목만 자동 선택하기 위함) */
   const knownFailedRef = useRef<Set<string>>(new Set());
 
-  // 페이지 이탈 · 언마운트 시 진행 중인 요청을 중단한다.
+  // 페이지 이탈 · 언마운트 시 진행 중인 요청을 중단하고 로컬 인식 워커를 정리한다.
   useEffect(() => {
     disposedRef.current = false;
     return () => {
       disposedRef.current = true;
       queueRef.current?.cancel();
       queueRef.current = null;
+      void disposeLocalOcrWorker();
     };
   }, []);
+
+  // 대상 언어를 바꾸면 이전 언어 워커를 정리한다(다음 실행에서 새 언어로 다시 준비).
+  const previousLangRef = useRef<LocalOcrLangCode>(ocrLang);
+  useEffect(() => {
+    if (previousLangRef.current === ocrLang) return;
+    previousLangRef.current = ocrLang;
+    void disposeLocalOcrWorker();
+  }, [ocrLang]);
 
   // 대량 목록에서 아래로 스크롤했을 때만 `↑ 맨 위로` 플로팅 버튼을 작게 노출한다.
   useEffect(() => {
@@ -203,15 +235,47 @@ export default function OcrStep() {
   const busy = counts.running > 0 || counts.queued > 0;
   /** 끝난 항목(성공 + 실패) 수 — 실행 중 버튼의 `인식 중… N / M` 진행 표시에 쓴다. */
   const doneCount = counts.success + counts.error;
-  /** 메모리에 이미 API 키가 준비되어 있는지 */
-  const hasKey = Boolean(ocrApiKey.trim());
   /** 바둑판에 넣을 타일 — 실행 전에는 깨끗한 썸네일(idle), 실행 후에는 실제 태스크 상태 */
   const gridTasks = active ? visibleTasks : idleTasks;
+  /** 방식 카드 · 설정 패널을 보여 줄지 — 실행 전에는 항상, 결과 화면에서는 `방식 변경` 중일 때만 */
+  const showSetup = !active || enginePickerOpen;
+  const langLabel = t(LOCAL_OCR_LANG_LABEL_KEYS[ocrLang]);
   // 텍스트 인식 큐 실행 상태를 전역 스토어에 반영한다(새로고침 · 이탈 경고 활성 조건).
   useEffect(() => {
     setOcrRunning(busy);
   }, [busy, setOcrRunning]);
   useEffect(() => () => setOcrRunning(false), [setOcrRunning]);
+  // 실행이 끝나면 무료 인식 진행 표시를 지운다.
+  useEffect(() => {
+    if (!busy) setLocalProgress(null);
+  }, [busy]);
+  // 무료 인식을 고른 동안 선택한 언어 데이터가 이미 저장돼 있는지 확인한다(처음 받는 언어에만 안내 표시).
+  useEffect(() => {
+    if (ocrEngine !== 'free') return;
+    let alive = true;
+    setLangReady(null);
+    void isLocalOcrLangReady(ocrLang).then((ready) => {
+      if (alive) setLangReady(ready);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [ocrEngine, ocrLang, busy]);
+  // 방식 카드를 눌렀을 때 카드 아래 설정 패널로 부드럽게 내려간다(실행 전 화면).
+  useEffect(() => {
+    if (!scrollToPanelRef.current) return;
+    scrollToPanelRef.current = false;
+    if (active || !ocrEngine) return;
+    panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [ocrEngine, active]);
+  const localProgressText = useMemo(() => {
+    if (!localProgress) return null;
+    if (localProgress.phase === 'downloading') {
+      return t('ocr.local.progress.downloading', { 0: localProgress.percent });
+    }
+    if (localProgress.phase === 'preparing') return t('ocr.local.progress.preparing');
+    return t('ocr.local.progress.recognizing', { 0: localProgress.percent });
+  }, [localProgress, t]);
   const hasFailures = counts.error > 0;
   const allSuccess =
     active && !busy && counts.error === 0 && counts.idle === 0 && counts.success === counts.total;
@@ -248,7 +312,12 @@ export default function OcrStep() {
    */
   const handleRun = async (onlyFileIds?: string[]) => {
     if (busy) return;
-    if (!ocrApiKey.trim()) {
+    if (!ocrEngine) {
+      setError(t('ocr.engine.selectFirst'));
+      cardsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      return;
+    }
+    if (ocrEngine === 'google' && !ocrApiKey.trim()) {
       // 키가 없으면 이동하지 않고 키 입력칸으로 시선을 모은다.
       setError(t('ocr.error.noKey'));
       keyInputRef.current?.focus();
@@ -256,9 +325,10 @@ export default function OcrStep() {
       return;
     }
     setError(null);
-    // 키 편집 중이었다면 입력 패널을 닫고 새 실행으로 들어간다.
-    keyBeforeEditRef.current = null;
-    setKeyEditorOpen(false);
+    // 방식 · 설정 편집 중이었다면 스냅샷을 버리고 편집 패널을 닫은 뒤 실행한다.
+    engineSnapshotRef.current = null;
+    setEnginePickerOpen(false);
+    setLocalProgress(null);
 
     const targetSet = onlyFileIds ? new Set(onlyFileIds) : null;
     const runEntries = files
@@ -292,49 +362,66 @@ export default function OcrStep() {
     });
 
     const apiKey = ocrApiKey.trim();
-    // 저장 방식이 Google Drive이고 연동돼 있으며, 저장된 키와 다르면 인식을 시작할 때 조용히 최신 키로 반영한다.
-    const google = useGoogleAuthStore.getState();
-    if (google.keyStorageMode === 'drive' && google.accessToken && google.lastSyncedKey !== apiKey) {
-      void google.saveApiKey(apiKey);
-    }
-    // 모든 POST 요청을 `{ key, url, request, parseResponse }` 태스크 객체로 변수화한다.
-    const prepared = await Promise.all(
-      runEntries.map(async ({ file, index }) => {
-        try {
-          const task = await createOcrTask(
-            { id: file.id, file: file.file, width: file.width, height: file.height },
-            apiKey,
-          );
-          task.order = index + 1;
-          return { task };
-        } catch (caught) {
-          return { fileId: file.id, caught };
-        }
-      }),
-    );
-    if (disposedRef.current) return;
+    const queuedTasks: Array<OcrQueuedTask | LocalOcrQueuedTask> = [];
 
-    const queuedTasks: OcrQueuedTask[] = [];
-    for (const item of prepared) {
-      if ('task' in item && item.task) {
-        queuedTasks.push(item.task);
-      } else if ('fileId' in item && item.fileId) {
-        const info = classifyOcrError('caught' in item ? item.caught : null);
-        setTasks((prev) =>
-          prev.map((task) =>
-            task.fileId === item.fileId
-              ? { ...task, status: 'error', error: info }
-              : task,
-          ),
+    if (ocrEngine === 'free') {
+      // 무료(브라우저 로컬) 인식 — API 키 · 서버 요청 없이 기기 안에서 처리한다.
+      for (const { file, index } of runEntries) {
+        const task = createLocalOcrTask(
+          { id: file.id, file: file.file, width: file.width, height: file.height },
+          ocrLang,
+          (progress) => {
+            if (!disposedRef.current) setLocalProgress(progress);
+          },
         );
+        task.order = index + 1;
+        queuedTasks.push(task);
+      }
+    } else {
+      // 저장 방식이 Google Drive이고 연동돼 있으며, 저장된 키와 다르면 인식을 시작할 때 조용히 최신 키로 반영한다.
+      const google = useGoogleAuthStore.getState();
+      if (google.keyStorageMode === 'drive' && google.accessToken && google.lastSyncedKey !== apiKey) {
+        void google.saveApiKey(apiKey);
+      }
+      // 모든 POST 요청을 `{ key, url, request, parseResponse }` 태스크 객체로 변수화한다.
+      const prepared = await Promise.all(
+        runEntries.map(async ({ file, index }) => {
+          try {
+            const task = await createOcrTask(
+              { id: file.id, file: file.file, width: file.width, height: file.height },
+              apiKey,
+            );
+            task.order = index + 1;
+            return { task };
+          } catch (caught) {
+            return { fileId: file.id, caught };
+          }
+        }),
+      );
+      if (disposedRef.current) return;
+
+      for (const item of prepared) {
+        if ('task' in item && item.task) {
+          queuedTasks.push(item.task);
+        } else if ('fileId' in item && item.fileId) {
+          const info = classifyOcrError('caught' in item ? item.caught : null);
+          setTasks((prev) =>
+            prev.map((task) =>
+              task.fileId === item.fileId
+                ? { ...task, status: 'error', error: info }
+                : task,
+            ),
+          );
+        }
       }
     }
     if (queuedTasks.length === 0) return;
 
-    trackEvent('ocr_run', { page_count: queuedTasks.length });
+    trackEvent('ocr_run', { page_count: queuedTasks.length, engine: ocrEngine });
 
-    const queue = new TaskQueue<OcrPageResult, OcrQueuedTask>({
-      concurrency: OCR_MAX_CONCURRENCY,
+    const queue = new TaskQueue<OcrPageResult, OcrQueuedTask | LocalOcrQueuedTask>({
+      // 무료 인식은 워커 1개로 한 장씩 차례로 처리한다.
+      concurrency: ocrEngine === 'free' ? 1 : OCR_MAX_CONCURRENCY,
       onTaskUpdate: (key, update) => {
         if (disposedRef.current) return;
         if (update.status === 'success' && update.result) {
@@ -364,8 +451,44 @@ export default function OcrStep() {
     queue.enqueue(queuedTasks);
   };
 
+  /** 무료 또는 Google API 카드 선택 — 실행 전에는 고른 카드의 설정 패널로 내려간다. */
+  const handleSelectEngine = (next: OcrEngine) => {
+    if (busy) return;
+    setError(null);
+    if (next === ocrEngine) {
+      if (!active) panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (!active) scrollToPanelRef.current = true;
+    setOcrEngine(next);
+  };
+
+  /** 결과 화면의 `방식 변경` — 인식 결과는 그대로 두고 방식 카드 · 설정 패널을 연다. */
+  const openEnginePicker = () => {
+    if (busy || !ocrEngine) return;
+    engineSnapshotRef.current = { apiKey: ocrApiKey, engine: ocrEngine, lang: ocrLang };
+    setError(null);
+    useGoogleAuthStore.getState().clearError();
+    setEnginePickerOpen(true);
+  };
+
+  /** 방식 · 설정 편집 취소 — 편집 중에 바꾼 내용을 되돌리고 기존 결과를 유지한 채 닫는다. */
+  const cancelEnginePicker = () => {
+    const snapshot = engineSnapshotRef.current;
+    if (snapshot) {
+      setApiKey(snapshot.apiKey);
+      setOcrEngine(snapshot.engine);
+      setOcrLang(snapshot.lang);
+    }
+    engineSnapshotRef.current = null;
+    setError(null);
+    useGoogleAuthStore.getState().clearError();
+    setEnginePickerOpen(false);
+  };
+
   /** 실패 항목 재시도: 실패한 항목만 모은 선택 바둑판을 열고 기본 전체 선택한다. (실행 중에도 열 수 있다) */
-  const openRetryPicker = () => {    const failedIds = failedTasks.map((task) => task.fileId);
+  const openRetryPicker = () => {
+    const failedIds = failedTasks.map((task) => task.fileId);
     if (failedIds.length === 0) return;
     knownFailedRef.current = new Set(failedIds);
     setRetrySelected(new Set(failedIds));
@@ -416,39 +539,6 @@ export default function OcrStep() {
     navigate('/merge');
   };
 
-  /** `API Key 변경` — 인식 결과는 그대로 두고 키 편집 패널만 연다. */
-  const openKeyEditor = () => {
-    if (busy) return;
-    keyBeforeEditRef.current = ocrApiKey;
-    setError(null);
-    setKeyEditorOpen(true);
-  };
-
-  /** 키 편집 취소 — 편집 중에 바뀐 내용을 되돌리고 기존 키 · 결과를 유지한 채 닫는다. */
-  const cancelKeyEdit = () => {
-    if (keyBeforeEditRef.current !== null) setApiKey(keyBeforeEditRef.current);
-    keyBeforeEditRef.current = null;
-    setError(null);
-    useGoogleAuthStore.getState().clearError();
-    setKeyEditorOpen(false);
-  };
-
-  /** 키 편집 완료 — 입력한 키를 유지한 채 패널만 닫는다. */
-  const doneKeyEdit = () => {
-    keyBeforeEditRef.current = null;
-    setError(null);
-    useGoogleAuthStore.getState().clearError();
-    setKeyFormSkipped(Boolean(ocrApiKey.trim()));
-    setKeyEditorOpen(false);
-  };
-
-  /** Google Drive 에서 키를 불러와 준비되면 키 입력 패널을 넘긴다. */
-  const handleKeyReady = () => {
-    keyBeforeEditRef.current = null;
-    setKeyFormSkipped(true);
-    setKeyEditorOpen(false);
-  };
-
   /** `T` 버튼으로 연 모달에 보여 줄 성공 타일과 그 인식 텍스트 */
   const textModalTask = textModalFileId
     ? tasks.find((item) => item.fileId === textModalFileId && item.status === 'success')
@@ -472,7 +562,7 @@ export default function OcrStep() {
       <div
         className={cn(
           'mx-auto w-full px-4 pb-28 pt-5 md:px-6 md:pb-16',
-          active ? 'max-w-5xl md:pt-6' : 'max-w-3xl md:pt-8',
+          active ? 'max-w-5xl md:pt-6' : 'max-w-4xl md:pt-8',
         )}
       >
         {/* 제목 */}
@@ -482,29 +572,24 @@ export default function OcrStep() {
             {t('ocr.badge')}
           </span>
         </div>
-        <p
-          className={cn(
-            'mt-1 text-[13px] text-slate-500 md:text-sm',
-            (active || (hasKey && keyFormSkipped)) && 'hidden md:block',
-          )}
-        >
+        <p className={cn('mt-1 text-[13px] text-slate-500 md:text-sm', active && 'hidden md:block')}>
           {t('ocr.subtitle')}
         </p>
 
-        {/* 상단 고정 액션 바 — 스크롤 중에도 버튼·진행 요약·상태 필터가 항상 상단에 남는다 */}
+        {/* 상단 고정 액션 바 — 스크롤 중에도 버튼 · 진행 요약 · 상태 필터가 항상 상단에 남는다 */}
         <StickyActionBar testId="ocr-sticky-bar" className="mt-3 md:mt-4">
-          {keyEditorOpen ? (
-            <div data-testid="ocr-key-edit-bar" className="flex items-center gap-2">
+          {enginePickerOpen ? (
+            <div data-testid="ocr-engine-edit-bar" className="flex items-center gap-2">
               <p className="mr-auto inline-flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-slate-600 md:text-[13px]">
-                <KeyRound className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />
-                <span className="truncate">{t('ocr.keyChange')}</span>
+                <Layers className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />
+                <span className="truncate">{t('ocr.engine.change')}</span>
               </p>
               <div className="flex items-center gap-1.5">
                 <Button
                   variant="secondary"
                   size="sm"
-                  data-testid="ocr-key-edit-cancel-top"
-                  onClick={cancelKeyEdit}
+                  data-testid="ocr-engine-edit-cancel-top"
+                  onClick={cancelEnginePicker}
                   icon={<X className="h-3.5 w-3.5 shrink-0" aria-hidden />}
                 >
                   {t('action.cancel')}
@@ -512,7 +597,7 @@ export default function OcrStep() {
                 <span className="hidden shrink-0 md:contents">
                   <Button
                     size="sm"
-                    data-testid="ocr-key-edit-run-top"
+                    data-testid="ocr-engine-edit-run-top"
                     onClick={() => void handleRun()}
                     icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
                   >
@@ -525,11 +610,9 @@ export default function OcrStep() {
             <OcrRunBar
               filesCount={files.length}
               busy={busy}
-              hasKey={hasKey}
               onPrev={() => navigate('/upload')}
               onSkip={handleSkip}
               onRun={() => void handleRun()}
-              onKeyChange={openKeyEditor}
             />
           ) : (
             <div data-testid="ocr-progress" className="space-y-1.5">
@@ -553,19 +636,44 @@ export default function OcrStep() {
                   className="hidden items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10.5px] font-semibold text-blue-700 sm:inline-flex"
                 >
                   <Layers className="h-3 w-3" aria-hidden />{' '}
-                  {t('ocr.progress.concurrency', { 0: OCR_MAX_CONCURRENCY })}
+                  {ocrEngine === 'free'
+                    ? t('ocr.local.serial')
+                    : t('ocr.progress.concurrency', { 0: OCR_MAX_CONCURRENCY })}
+                </span>
+                <span
+                  data-testid="ocr-engine-chip"
+                  className={cn(
+                    'inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-semibold',
+                    ocrEngine === 'free'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-blue-50 text-blue-700',
+                  )}
+                >
+                  {ocrEngine === 'free'
+                    ? `${t('ocr.engine.chipFree')} · ${langLabel}`
+                    : t('ocr.engine.chipGoogle')}
                 </span>
                 {!busy && (
                   <button
                     type="button"
-                    data-testid="ocr-reset-tasks"
-                    onClick={openKeyEditor}
+                    data-testid="ocr-engine-change"
+                    onClick={openEnginePicker}
                     className="text-[11px] font-semibold text-slate-500 underline underline-offset-2 hover:text-slate-700"
                   >
-                    {t('ocr.keyChange')}
+                    {t('ocr.engine.change')}
                   </button>
                 )}
               </div>
+              {busy && ocrEngine === 'free' && localProgressText && (
+                <p
+                  data-testid="ocr-local-progress"
+                  role="status"
+                  aria-live="polite"
+                  className="text-[11px] font-bold text-emerald-700 md:text-[12px]"
+                >
+                  {localProgressText}
+                </p>
+              )}
               <div
                 className="flex h-1.5 overflow-hidden rounded-full bg-slate-100"
                 role="progressbar"
@@ -718,25 +826,41 @@ export default function OcrStep() {
           </div>
         )}
 
-        {(keyEditorOpen || (!active && !(keyFormSkipped && hasKey))) && (
-          <OcrSettingsBar
-            ocrApiKey={ocrApiKey}
-            onApiKeyChange={(value) => {
-              setApiKey(value);
-              if (error) setError(null);
-            }}
-            keyInputRef={keyInputRef}
-            showKey={showKey}
-            onToggleShowKey={() => setShowKey((value) => !value)}
-            previousPageCount={ocrPages.length}
-            editingKey={keyEditorOpen}
-            onCancelKeyEdit={cancelKeyEdit}
-            onDoneKeyEdit={doneKeyEdit}
-            onKeyReady={handleKeyReady}
-          />
+        {/* 텍스트 인식 방식 선택 — 큰 카드 2장(무료 · Google API) */}
+        {showSetup && (
+          <div ref={cardsRef} className="scroll-mt-28">
+            <OcrEngineCards engine={ocrEngine} disabled={busy} onSelect={handleSelectEngine} />
+          </div>
         )}
 
-        {!keyEditorOpen && (
+        {/* Google API(고품질) 설정 — 기존 API 키 · Google Drive 저장 방식 패널 그대로 */}
+        {showSetup && ocrEngine === 'google' && (
+          <div ref={panelRef} className="mt-4 md:mt-5">
+            <OcrSettingsBar
+              ocrApiKey={ocrApiKey}
+              onApiKeyChange={(value) => {
+                setApiKey(value);
+                if (error) setError(null);
+              }}
+              keyInputRef={keyInputRef}
+              showKey={showKey}
+              onToggleShowKey={() => setShowKey((value) => !value)}
+              previousPageCount={ocrPages.length}
+              onKeyReady={() =>
+                keyInputRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+              }
+            />
+          </div>
+        )}
+
+        {/* 무료(기본 품질) 설정 — 앱 UI 언어와 별개인 대상 언어 선택기 */}
+        {showSetup && ocrEngine === 'free' && (
+          <div ref={panelRef} className="mt-4 md:mt-5">
+            <LocalOcrPanel lang={ocrLang} onLangChange={setOcrLang} langReady={langReady} />
+          </div>
+        )}
+
+        {!enginePickerOpen && (
           <>
             {/* 실패 항목 선택 재시도 바둑판 — 메인 바둑판 위쪽에서 바로 열린다 */}
             {active && retryPickerOpen && failedTasks.length > 0 && (
@@ -798,20 +922,20 @@ export default function OcrStep() {
 
       {/* 모바일 하단 고정 바 — 왼쪽 `←` 이전(작게) · 오른쪽 주 액션(크게, flex-1 h-12) */}
       <MobileActionBar testId="ocr-mobile-bar">
-        {keyEditorOpen ? (
+        {enginePickerOpen ? (
           <>
             <Button
               variant="secondary"
               size="lg"
-              data-testid="ocr-key-edit-cancel-mobile"
+              data-testid="ocr-engine-edit-cancel-mobile"
               className="flex-1"
-              onClick={cancelKeyEdit}
+              onClick={cancelEnginePicker}
             >
               {t('action.cancel')}
             </Button>
             <Button
               size="lg"
-              data-testid="ocr-key-edit-run-mobile"
+              data-testid="ocr-engine-edit-run-mobile"
               loading={busy}
               onClick={() => void handleRun()}
               icon={<Sparkles className="h-5 w-5" aria-hidden />}
