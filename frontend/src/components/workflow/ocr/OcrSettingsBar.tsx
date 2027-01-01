@@ -25,6 +25,8 @@ import GoogleKeySync from './GoogleKeySync';
 export interface OcrRunBarProps {
   filesCount: number;
   busy: boolean;
+  /** 인식 방식(무료 · Google API)을 고른 뒤에만 `텍스트 인식` 버튼을 보여 준다 */
+  showRun: boolean;
   onPrev: () => void;
   onSkip: () => void;
   onRun: () => void;
@@ -33,10 +35,12 @@ export interface OcrRunBarProps {
 /**
  * 상단 고정 액션 바의 실행 전 영역 — 장수 · 텍스트 인식 요약 + 이전 · 건너뛰기 · 텍스트 인식.
  * 모바일에서는 보조 액션(이전 · 건너뛰기)과 실행 버튼을 하단 고정 바가 맡는다.
+ * 인식 방식을 아직 고르지 않았으면(`showRun=false`) 실행 버튼은 숨기고 이전 · 건너뛰기만 남긴다.
  */
 export function OcrRunBar({
   filesCount,
   busy,
+  showRun,
   onPrev,
   onSkip,
   onRun,
@@ -73,17 +77,19 @@ export function OcrRunBar({
             {t('action.skip')}
           </Button>
         </span>
-        <span className="hidden shrink-0 md:contents">
-          <Button
-            size="sm"
-            data-testid="ocr-run-button"
-            onClick={onRun}
-            loading={busy}
-            icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
-          >
-            {t('action.runOcr')}
-          </Button>
-        </span>
+        {showRun && (
+          <span className="hidden shrink-0 md:contents">
+            <Button
+              size="sm"
+              data-testid="ocr-run-button"
+              onClick={onRun}
+              loading={busy}
+              icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
+            >
+              {t('action.runOcr')}
+            </Button>
+          </span>
+        )}
       </div>
     </div>
   );

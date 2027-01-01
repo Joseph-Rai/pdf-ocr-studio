@@ -239,6 +239,8 @@ export default function OcrStep() {
   const gridTasks = active ? visibleTasks : idleTasks;
   /** 방식 카드 · 설정 패널을 보여 줄지 — 실행 전에는 항상, 결과 화면에서는 `방식 변경` 중일 때만 */
   const showSetup = !active || enginePickerOpen;
+  /** `텍스트 인식` 실행 버튼을 보여 줄지 — 인식 방식(무료 · Google API)을 고른 뒤에만 보여 준다 */
+  const runReady = ocrEngine !== null;
   const langLabel = t(LOCAL_OCR_LANG_LABEL_KEYS[ocrLang]);
   // 텍스트 인식 큐 실행 상태를 전역 스토어에 반영한다(새로고침 · 이탈 경고 활성 조건).
   useEffect(() => {
@@ -610,6 +612,7 @@ export default function OcrStep() {
             <OcrRunBar
               filesCount={files.length}
               busy={busy}
+              showRun={runReady}
               onPrev={() => navigate('/upload')}
               onSkip={handleSkip}
               onRun={() => void handleRun()}
@@ -966,20 +969,22 @@ export default function OcrStep() {
                   disabled={busy}
                   onClick={handleSkip}
                   icon={<SkipForward className="h-5 w-5 shrink-0" aria-hidden />}
-                  className="shrink-0 px-3.5"
+                  className={cn('shrink-0 px-3.5', !runReady && 'min-w-0 flex-1')}
                 >
                   {t('action.skip')}
                 </Button>
-                <Button
-                  size="lg"
-                  data-testid="ocr-run-button-mobile"
-                  loading={busy}
-                  onClick={() => void handleRun()}
-                  icon={<Sparkles className="h-5 w-5 shrink-0" aria-hidden />}
-                  className="min-w-0 flex-1"
-                >
-                  {t('action.runOcr')}
-                </Button>
+                {runReady && (
+                  <Button
+                    size="lg"
+                    data-testid="ocr-run-button-mobile"
+                    loading={busy}
+                    onClick={() => void handleRun()}
+                    icon={<Sparkles className="h-5 w-5 shrink-0" aria-hidden />}
+                    className="min-w-0 flex-1"
+                  >
+                    {t('action.runOcr')}
+                  </Button>
+                )}
               </>
             ) : busy ? (
               <Button
