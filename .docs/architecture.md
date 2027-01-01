@@ -92,7 +92,7 @@ originalFile ──▶ ① 곡면 펴기(UVDoc · ON일 때만, 정규화 전) �
    ▼
 baseFile(1층 컬러본 + lastScanOptions) ──▶ file(최종본 · 타일 / 미리보기 / 내보내기)
    ▼
-(Image → PDF) OcrStep: Google Cloud Vision DOCUMENT_TEXT_DETECTION (BYOK · 브라우저 직접 호출 · 최대 5 병렬 · 30초 타임아웃)
+(Image → PDF) OcrStep: 무료(브라우저 로컬 Tesseract.js · 123개 언어 중 최대 2개 · 워커 풀 모바일 2/데스크톱 4) 또는 Google Cloud Vision DOCUMENT_TEXT_DETECTION (BYOK · 브라우저 직접 호출 · 최대 5 병렬 · 30초 타임아웃) — 결과는 전체화면 이미지 위 편집기(기본 4배 · 원문 보기 · 박스 편집)
    ▼
 MergeStep: pdf-lib(+fontkit · NotoSansKR 서브셋) → CompleteStep 다운로드 / ZIP
 (Image → PDF 는 5단계, PDF → Image 는 텍스트 인식 · 변환 설정 화면 없이 3단계 — /upload 에서 바로 변환)
@@ -117,7 +117,7 @@ MergeStep: pdf-lib(+fontkit · NotoSansKR 서브셋) → CompleteStep 다운로�
 | **`H⁻¹` 역투영** | 손가락 지운 영역을 `destToSource` 호모그래피의 역행렬로 작업용 원본에 덮어씀(`projectInpaintToSource`) | 모서리를 다시 맞추거나 기울기 보정을 껐다 켜도 재추론 없이 지운 손가락이 유지된다. 곡면 펴기(UVDoc)는 비선형이라 역행렬이 없어 확인 후 재계산한다 | 1-14 · 아래 절 |
 | **카메라 720p + `takePhoto()`** | 프리뷰는 1280×720, 셔터는 `ImageCapture.takePhoto()`(미지원 · 실패 시 `<video>` 폴백) | 프리뷰 연산 · 발열을 줄이면서 결과 화질은 기기 최대 해상도로 유지한다. 촬영 순간 사각 스캔본을 `originalFile` 로 둔다 | ADR-016 |
 | **모델은 CDN + Cache API** | 앱 번들에 `.onnx` · `.wasm` 0건. 커밋 고정 URL + SHA-256 + Cache API `pdf-ocr-models-v1` + 0KB 폴백 | 기본 번들 영향 0KB, 오프라인 · 다운로드 실패에도 앱이 멈추지 않는다. `ortWasmCdnFallback` 이 Vite의 `.wasm` 정적 에셋 복사를 막는다 | ADR-013 · 1-17 |
-| **인식은 브라우저 직결** | 사용자 Vision API 키로 브라우저가 Google API 를 직접 호출(최대 5 병렬) | 키와 파일 원문이 서버를 통과하지 않는다(BYOK · 서버 무저장) | ADR-003 · ADR-009 |
+| **인식은 무료 로컬 + Google 직결** | 무료(기본 품질)는 브라우저 안 Tesseract.js 워커 풀(모바일 2 / 데스크톱 4 · 최대 2언어)로 처리하고, Google API(고품질)는 사용자 Vision API 키로 브라우저가 Google API 를 직접 호출(최대 5 병렬) | 무료는 API 키 · 요금 · 외부 전송이 0이고 인쇄체 · 소량에 맞는다. Google API는 손글씨 · 표 양식 · 대량에 강하고 훨씬 빠르다. 둘 다 키와 파일 원문이 서버를 통과하지 않는다(BYOK · 서버 무저장) | ADR-003 · ADR-009 |
 | **배포** | Oracle Cloud Always Free ARM VM + Podman Compose + Caddy, GitHub Actions → GHCR → SSH | 서버는 정적 자산 · 메타데이터만 서빙하고 TLS 는 Caddy 가 자동 발급 · 갱신한다. 워크플로 · Dockerfile · compose 파일은 아직 미생성 | ADR-011 · ADR-012 · 3-3 |
 
 ### 손가락 지우기 유지 흐름 — `H⁻¹` 역투영
@@ -141,8 +141,8 @@ MergeStep: pdf-lib(+fontkit · NotoSansKR 서브셋) → CompleteStep 다운로�
 | 카메라 자동 촬영 | OFF | 2초 안정(`holdMs` 2000) + 1.5초 쿨다운 + 재장전 게이트 |
 | 카메라 프리뷰 | 1280×720 (ideal) | 촬영은 `ImageCapture.takePhoto()` 우선(기기 최대 해상도) · 미지원 · 실패 시 `<video>` 폴백 |
 | 저조도 재시도 | `allowLowLightRetry: true` | 프리뷰 · 정지 촬영 · 보정 모달 모두 기본 true |
-| 텍스트 인식 동시성 · 타임아웃 | 5 병렬 · 30초 | `OCR_MAX_CONCURRENCY` · `OCR_REQUEST_TIMEOUT_MS` |
-| 저장 | 메모리 전용 | `persist` 미사용 · API 키는 브라우저 세션 메모리 · 파일은 서버 미전송 |
+| 텍스트 인식 동시성 · 타임아웃 | Google API 5 병렬 · 30초 / 무료 모바일 2 · 데스크톱 4 · 180초 | `OCR_MAX_CONCURRENCY` · `OCR_REQUEST_TIMEOUT_MS` · `getLocalOcrConcurrency` · `LOCAL_OCR_TASK_TIMEOUT_MS` |
+| 저장 | 메모리 전용 | `persist` 미사용 · API 키는 브라우저 세션 메모리(원하면 Drive `drive.appdata`) · 파일은 서버 미전송 · 무료 OCR 언어 데이터는 Cache API `pdf-ocr-lang-v1` |
 
 현재 구현된 화면은 `/`(작업 선택) · `/upload`(파일 첨부) · `/ocr`(텍스트 인식) · `/merge`(변환 설정) · `/complete`(완료) 다섯 라우트이며, **Image → PDF**(5단계)와 **PDF → Image**(3단계 — 파일 첨부 화면에서 바로 변환) 두 워크플로를 제공한다. PDF 분할 · 회전 등 나머지 변환은 로드맵(9-1)이다.
 
@@ -759,12 +759,12 @@ pdf-ocr-studio/
 | 폴더 | 역할 | 현재 상태 |
 | --- | --- | --- |
 | `assets/` | 이미지 · 아이콘 · 폰트(예: Searchable PDF용 `NotoSansKR` 서브셋) 등 빌드에 포함되는 정적 자원 | 사용 중 — `fonts/NotoSansKR-subset.ttf` (한글 전체 음절 + 라틴 서브셋, 2.4MB, OCR 시에만 지연 로딩) |
-| `components/` | 여러 화면에서 재사용하는 UI 컴포넌트. 기본 컴포넌트(버튼 · 모달 · 입력)와 도메인 조합 컴포넌트를 분리해 둔다 | 사용 중 — `ui/` 기본 컴포넌트 7종, `workflow/` 스텝 컴포넌트 5종(Image → PDF 5단계 · PDF → Image 3단계) + `PdfPreview` + `TextRecognitionSpinner`(텍스트 인식 `T` 원형 스피너) + `ScanEnhanceSpinner`(스캔 보정 `✨` 원형 스피너) + `scan/FingerProgressBanner`(상단 fixed 손가락 지우기 진행 배너) |
+| `components/` | 여러 화면에서 재사용하는 UI 컴포넌트. 기본 컴포넌트(버튼 · 모달 · 입력)와 도메인 조합 컴포넌트를 분리해 둔다 | 사용 중 — `ui/` 기본 컴포넌트 7종, `workflow/` 스텝 컴포넌트 5종(Image → PDF 5단계 · PDF → Image 3단계) + `PdfPreview` + `TextRecognitionSpinner`(텍스트 인식 `T` 원형 스피너) + `ScanEnhanceSpinner`(스캔 보정 `✨` 원형 스피너) + `scan/FingerProgressBanner`(상단 fixed 손가락 지우기 진행 배너) + `ocr/*`(OcrEngineCards · LocalOcrPanel · LanguagePickerSheet · OcrToolPrepareToast · OcrOverlayEditor · OcrOverlayHelpSheet · OcrTextModal · OcrTaskGrid · OcrSettingsBar) |
 | `hooks/` | TanStack Query 훅 · 브라우저 API 래퍼 등 재사용 로직 | 사용 중 — `queryKeys.ts`, `useAuth.ts`, `useSamples.ts` |
 | `i18n/` | 다국어 메시지 리소스와 언어 설정. 화면 문자열은 키로 분리해 두고 언어 확장 시 여기에 연결한다 | 사용 중 — `ko.ts` (스텝 메타데이터 · 공통 액션 문구 · 경로→스텝 매핑) |
 | `store/` | 여러 페이지(라우트)에 걸친 전역 클라이언트 상태 관리 — Zustand store | 사용 중 — `usePdfWorkflowStore.ts` (PDF 변환 · 텍스트 인식 워크플로 상태 · 액션, persist 미사용 · 메모리 전용) |
 | `routes/` | 라우트 정의(경로 ↔ 화면 매핑, 인증 가드 라우트 구성). 현재 `App.tsx`에 있는 라우팅을 옮겨 온다 | 사용 중 — `AppRoutes.tsx`, `WorkflowLayout.tsx` (스텝 공통 레이아웃) |
-| `utils/` | 도메인과 무관한 순수 유틸 함수(형식 변환 · 파일 크기 · 다운로드 · 날짜 등) | 사용 중 — `cn.ts`, `format.ts`, `download.ts`, `zip.ts`, `imageFiles.ts`, `pdfjs.ts`, `pdfToImages.ts`, `pdfEngine.ts`, `ocr.ts`, `taskQueue.ts`(5병렬 슬라이딩 윈도우 태스크 큐), `ocrError.ts`(텍스트 인식 오류 진단 분류), `docAligner.ts`(경량 AI 문서 테두리 감지 — DocAligner lcnet100 CDN 지연 로딩), `cornerSmoother.ts`(EMA 모서리 스무딩 · 안정도 판별 · 자동 촬영 게이트), `ortMutex.ts`(onnxruntime-web `session.run()` 전역 직렬화 락 — 카메라 감지 루프 · 보정 큐 동시 추론 방지), `fingerMask.ts`(0KB 테두리 피부톤 손가락 마스크 자동 감지 — 문서 영역 기준 · 국소 종이색 복원 `inpaintMask` 폴백), `lamaInpaint.ts`(LaMa 양자화 ONNX 패치 크롭 인페인팅 — CDN 지연 로딩 · Cache API · SHA-256 · `disable_quant_qdq: '1'` · WebGPU→WASM 폴백 · 0KB 자동 폴백), `inpaintProjection.ts`(손가락 지우기 결과 역투영 — `invertHomography` · `projectInpaintToSource`: 지운 영역을 호모그래피 역변환으로 작업용 원본에 덮어쓰기), `alerts.ts`(SweetAlert2 공통 알림 — 스캔 설정 · 일괄 보정 확인 · `confirmResetInpaintForOriginal` · `isAlertOpen`) · `onnxModels.ts`(모델 URL · SHA-256 · 크기) · `onnxMath.ts`(LaMa · UVDoc · DocAligner 순수 연산 — Worker · 폴백 공용) · `onnxWorkerClient.ts`(Worker RPC · 취소 · 타임아웃 · 폴백) · `onnxWorkerProtocol.ts`(Worker 메시지 타입) · `modelProgressCopy.ts`(진행 문구 단계 구분) |
+| `utils/` | 도메인과 무관한 순수 유틸 함수(형식 변환 · 파일 크기 · 다운로드 · 날짜 등) | 사용 중 — `cn.ts`, `format.ts`, `download.ts`, `zip.ts`, `imageFiles.ts`, `pdfjs.ts`, `pdfToImages.ts`, `pdfEngine.ts`, `ocr.ts`, `localOcr.ts`(무료 로컬 OCR — Tesseract.js 지연 로딩 · 적응형 워커 풀 모바일 2/데스크톱 4 · 언어 조합 재사용 · Cache API `pdf-ocr-lang-v1` · 180초 타임아웃), `localOcrLanguages.ts`(123개 언어 카탈로그 · 최대 2개 선택 규칙 · 검색), `taskQueue.ts`(슬라이딩 윈도우 태스크 큐 — Google API 5병렬 · 무료 로컬 워커 풀), `ocrError.ts`(텍스트 인식 오류 진단 분류), `docAligner.ts`(경량 AI 문서 테두리 감지 — DocAligner lcnet100 CDN 지연 로딩), `cornerSmoother.ts`(EMA 모서리 스무딩 · 안정도 판별 · 자동 촬영 게이트), `ortMutex.ts`(onnxruntime-web `session.run()` 전역 직렬화 락 — 카메라 감지 루프 · 보정 큐 동시 추론 방지), `fingerMask.ts`(0KB 테두리 피부톤 손가락 마스크 자동 감지 — 문서 영역 기준 · 국소 종이색 복원 `inpaintMask` 폴백), `lamaInpaint.ts`(LaMa 양자화 ONNX 패치 크롭 인페인팅 — CDN 지연 로딩 · Cache API · SHA-256 · `disable_quant_qdq: '1'` · WebGPU→WASM 폴백 · 0KB 자동 폴백), `inpaintProjection.ts`(손가락 지우기 결과 역투영 — `invertHomography` · `projectInpaintToSource`: 지운 영역을 호모그래피 역변환으로 작업용 원본에 덮어쓰기), `alerts.ts`(SweetAlert2 공통 알림 — 스캔 설정 · 일괄 보정 확인 · `confirmResetInpaintForOriginal` · `isAlertOpen`) · `onnxModels.ts`(모델 URL · SHA-256 · 크기) · `onnxMath.ts`(LaMa · UVDoc · DocAligner 순수 연산 — Worker · 폴백 공용) · `onnxWorkerClient.ts`(Worker RPC · 취소 · 타임아웃 · 폴백) · `onnxWorkerProtocol.ts`(Worker 메시지 타입) · `modelProgressCopy.ts`(진행 문구 단계 구분) |
 | `workers/` | 전용 Web Worker 엔트리 — 메인 스레드를 막지 않는 무거운 실행(온디바이스 AI 세션 초기화 · 추론 등) | 사용 중 — `onnxWorker.ts` (Vite ES module worker · `LaMa` · `UVDoc` · `DocAligner` 세션 준비 · 추론 · 전처리/후처리를 단일 큐로 직렬 실행 · ADR-017) |
 
 **스타터에서 이어받은 폴더 (현행 유지 · 전환 전)**
@@ -1231,3 +1231,8 @@ GOOGLE_CLIENT_SECRET=****
 - **`ScanQueueProgressBar` 재구성**: `document.body` 포털 `fixed` 배너로 전환해 본문을 밀지 않는다(0px). 진행 중 · 모델 준비 중은 헤더 아래 상단 슬림 플로팅 배너, 전부 성공 완료는 `emerald` 토스트 약 2.5초 후 자동 숨김, 실패가 1장 이상일 때만 실패 건수 + `실패한 N장 다시 시도`(`useScanQueueStore.retryFailed`) + `닫기` 배너 유지.
 - **텍스트 인식 설정 단순화**: `OcrSettingsBar` 의 `고급 설정 ▾` 토글 · 인식 언어 힌트 선택 UI 를 제거해 API 키 입력 + 실행만 남긴다. `usePdfWorkflowStore` 의 `ocrLanguage` · `setOcrLanguage` 를 제거하고 `utils/ocr.ts` 는 항상 `imageContext` 없이(자동 인식) 요청한다 — 상단 요약은 `N장 · 텍스트 인식`.
 - **손가락 자동 감지 인접 그림자 확장**: 위 ADR-013 항목 참고(`fingerMask.ts` `detectEdgeSkinMask` · `shadowPixels`).
+- **무료 텍스트 인식 · 엔진 추천 카드 · 이미지 위 편집기 (2027-01-01, `303a6b7`)**:
+  - **방식 선택 카드(`ocr/OcrEngineCards.tsx`)**: `무료 (기본 품질)` · `Google API (고품질)` 두 카드에 **추천 상황 한 줄**(`ocr.engine.free.fit` = 추천: 또렷한 인쇄체 · 소량 문서 · 키 없이 바로 / `ocr.engine.google.fit` = 추천: 손글씨 · 표/도장 양식 · 대량 (훨씬 빠름))을 붙였다. 무료 설명은 `API 키 불필요 · 인쇄체 전용 · 손글씨는 어려움`, Google API는 `개인 API Key 필요 · 인쇄체 + 손글씨`. 7개 언어 동기화 · 화면 기술 용어 0건.
+  - **무료 로컬 OCR(`utils/localOcr.ts` · `localOcrLanguages.ts`)**: `tesseract.js@7` 지연 import, `LOCAL_OCR_LANGUAGE_CATALOG` **123개 언어** 중 **최대 2개 동시 선택**(처음 카드 한국어 · 영어 + `+ 언어 추가` 하단 시트 검색), 언어 데이터는 jsDelivr CDN → Cache API **`pdf-ocr-lang-v1`**. 적응형 병렬 워커 풀(`getLocalOcrConcurrency`: 모바일 · `deviceMemory <= 4GB` 최대 2, 데스크톱 최대 4(코어 수 − 1), 장 수를 넘지 않음 · 1장이면 1개), 같은 언어 조합 워커는 배치 동안 재사용, 180초 타임아웃. 언어 데이터 다운로드 중에는 상단 토스트 배너(`OcrToolPrepareToast`), 실행 중에는 `ocr-local-stay-notice` 이탈 주의 배너를 표시한다.
+  - **결과 편집(`ocr/OcrTextModal.tsx` · `OcrOverlayEditor.tsx` · `OcrOverlayHelpSheet.tsx`)**: **이미지에서 수정** 탭이 전체화면 편집기로 열리고 기본 배율은 **4배(400%)**(`ZOOM_STEPS = [100,150,200,300,400]`). `원문 보기`는 누르고 있는 동안만 원본을 보여 주고, `+ 박스` 추가 · 모바일 1초 꾹 눌러 이동 · PC 6점 손잡이 · 우하단 모서리 크기 조절 · `A−`/`A+` 글씨 크기 · 휴지통 삭제 · `?` 사용법 시트를 제공한다. 엔터 · 줄바꿈은 되지 않으며 줄 수가 바뀌는 편집은 `전체 텍스트` 탭에서 안내와 함께 한다.
+  - **실패 항목 재시도**: 실패가 있으면 메인 바둑판 자체를 `실패` 필터로 전환해(별도 피커 없음) 실패 항목을 기본 전체 선택으로 보여 주고, 개별 체크박스로 고른 항목만 같은 큐에 즉시 재투입한다. 실행 중에도 열 수 있으며, 새로 실패한 항목은 자동 선택에 추가된다.

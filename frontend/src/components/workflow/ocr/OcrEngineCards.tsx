@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowRight, Check, ScanText, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, ScanText, Sparkles, ThumbsUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../../utils/cn';
 import type { OcrEngine } from '../../../store/usePdfWorkflowStore';
@@ -10,6 +10,7 @@ interface EngineCardTone {
   selectedCard: string;
   badge: string;
   link: string;
+  fit: string;
 }
 
 const CARD_TONES: Record<OcrEngine, EngineCardTone> = {
@@ -19,6 +20,7 @@ const CARD_TONES: Record<OcrEngine, EngineCardTone> = {
     selectedCard: 'border-emerald-400 ring-2 ring-emerald-400/50 shadow-lg shadow-emerald-600/10',
     badge: 'bg-emerald-600',
     link: 'text-emerald-700',
+    fit: 'bg-emerald-50 text-emerald-800 ring-emerald-100',
   },
   google: {
     hover: 'hover:border-blue-300 hover:shadow-blue-600/10',
@@ -26,6 +28,7 @@ const CARD_TONES: Record<OcrEngine, EngineCardTone> = {
     selectedCard: 'border-blue-400 ring-2 ring-blue-400/50 shadow-lg shadow-blue-600/10',
     badge: 'bg-blue-600',
     link: 'text-blue-600',
+    fit: 'bg-blue-50 text-blue-800 ring-blue-100',
   },
 };
 
@@ -53,18 +56,21 @@ export default function OcrEngineCards({ engine, disabled = false, onSelect }: O
     key: OcrEngine;
     title: string;
     description: string;
+    fit: string;
     icon: ReactNode;
   }> = [
     {
       key: 'free',
       title: t('ocr.engine.free.title'),
       description: t('ocr.engine.free.desc'),
+      fit: t('ocr.engine.free.fit'),
       icon: <ScanText className="h-6 w-6 md:h-8 md:w-8" aria-hidden />,
     },
     {
       key: 'google',
       title: t('ocr.engine.google.title'),
       description: t('ocr.engine.google.desc'),
+      fit: t('ocr.engine.google.fit'),
       icon: <Sparkles className="h-6 w-6 md:h-8 md:w-8" aria-hidden />,
     },
   ];
@@ -121,6 +127,16 @@ export default function OcrEngineCards({ engine, disabled = false, onSelect }: O
               </h2>
               <p className="mt-1.5 break-keep text-[13px] leading-snug text-slate-600 md:mt-2 md:text-[15px] md:leading-relaxed">
                 {item.description}
+              </p>
+              <p
+                data-testid={`ocr-engine-card-${item.key}-fit`}
+                className={cn(
+                  'mt-2 inline-flex items-start gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold leading-snug ring-1 break-keep md:mt-2.5 md:px-2.5 md:py-1.5 md:text-[12.5px]',
+                  tone.fit,
+                )}
+              >
+                <ThumbsUp className="mt-0.5 h-3.5 w-3.5 shrink-0 md:h-4 md:w-4" aria-hidden />
+                <span className="min-w-0">{item.fit}</span>
               </p>
             </div>
 

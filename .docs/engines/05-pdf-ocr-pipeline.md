@@ -1,11 +1,11 @@
-# 05. PDF 렌더링 · 조립 & Google Cloud Vision OCR — `pdfjs-dist` · `pdf-lib` · `zip.ts` · `TaskQueue`
+# 05. PDF 렌더링 · 조립 & 텍스트 인식 OCR — `pdfjs-dist` · `pdf-lib` · `zip.ts` · `TaskQueue`
 
 > **허브**: [온디바이스 스캔 · 변환 엔진 매뉴얼](../scan-engine-manual.md) · **이전 편**: [04. ONNX Runtime Web · Web Worker · Cache API](04-onnx-worker-cache.md)
 >
-> 이 문서는 스캔 보정 이후의 **PDF 렌더링(`pdfjs-dist`) · PDF 조립/변환(`pdf-lib` + `@pdf-lib/fontkit`) · ZIP 다운로드(`zip.ts`) · Google Cloud Vision 텍스트 인식(BYOK · `5병렬` `TaskQueue`)** 을 실제 코드 기준으로 정리한다. 모든 수치 · 상수 · 문구는 `frontend/src` 소스에서 직접 확인했다.
+> 이 문서는 스캔 보정 이후의 **PDF 렌더링(`pdfjs-dist`) · PDF 조립/변환(`pdf-lib` + `@pdf-lib/fontkit`) · ZIP 다운로드(`zip.ts`) · 텍스트 인식 OCR — 무료(브라우저 로컬, Tesseract.js · 123개 언어 중 최대 2개 · 적응형 병렬 워커 풀 2/4)과 Google API(Cloud Vision BYOK · `5병렬` `TaskQueue`)** — 을 실제 코드 기준으로 정리한다. 모든 수치 · 상수 · 문구는 `frontend/src` 소스에서 직접 확인했다.
 
-- **기준**: `origin/main` 커밋 `e58d585`의 `frontend/src` 코드.
-- **다루는 파일**: `utils/pdfjs.ts`, `utils/pdfToImages.ts`, `utils/pdfEngine.ts`, `utils/zip.ts`, `utils/download.ts`, `utils/ocr.ts`, `utils/taskQueue.ts`, `utils/ocrError.ts`, `utils/imageFiles.ts`, `utils/format.ts`, `utils/alerts.ts`(`promptZipFileName`), `store/usePdfWorkflowStore.ts`, `components/workflow/OcrStep.tsx`, `components/workflow/ocr/*`, `components/workflow/MergeStep.tsx`, `components/workflow/CompleteStep.tsx`, `components/workflow/PdfPreview.tsx`, `components/workflow/upload/ImageZoomModal.tsx`.
+- **기준**: `origin/main` 커밋 `303a6b7`(2027-01-01)의 `frontend/src` 코드.
+- **다루는 파일**: `utils/pdfjs.ts`, `utils/pdfToImages.ts`, `utils/pdfEngine.ts`, `utils/zip.ts`, `utils/download.ts`, `utils/ocr.ts`, `utils/localOcr.ts`, `utils/localOcrLanguages.ts`, `utils/taskQueue.ts`, `utils/ocrError.ts`, `utils/imageFiles.ts`, `utils/format.ts`, `utils/alerts.ts`(`promptZipFileName`), `store/usePdfWorkflowStore.ts`, `components/workflow/OcrStep.tsx`, `components/workflow/ocr/*`(`OcrEngineCards` · `LocalOcrPanel` · `LanguagePickerSheet` · `OcrToolPrepareToast` · `OcrOverlayEditor` · `OcrOverlayHelpSheet` · `OcrTextModal` · `OcrTaskGrid` · `OcrSettingsBar`), `components/workflow/MergeStep.tsx`, `components/workflow/CompleteStep.tsx`, `components/workflow/PdfPreview.tsx`, `components/workflow/upload/ImageZoomModal.tsx`.
 - 스캔 보정(카메라 · UVDoc · LaMa · Worker)은 [01](01-camera-docaligner.md) ~ [04](04-onnx-worker-cache.md)편을 본다.
 - 설계 배경은 [`../architecture.md`](../architecture.md)의 ADR-009(Searchable PDF · Google Cloud Vision) · ADR-010(`pdfjs-dist` + `pdf-lib`), 사용 방법은 [`../../README.md`](../../README.md).
 
@@ -13,7 +13,7 @@
 
 ## 1. 30초 요약
 
-> **PDF 읽기 · 렌더링은 `pdfjs-dist`, 이미지 → PDF 생성은 `pdf-lib`(+ 한글 텍스트 레이어용 `@pdf-lib/fontkit` + `NotoSansKR` 서브셋 폰트 지연 로딩)으로 역할을 나눈다. PDF → Image 는 첨부 직후 480px 썸네일로 페이지 타일을 만들고, 돋보기를 열 때만 1800px 로 즉시 렌더하며, 내보낼 때 1x(1.5배 · 108 DPI) / 2x(3배 · 216 DPI)로 다시 렌더해 `zip.ts`(외부 의존성 0의 무압축 STORE ZIP 생성기)로 묶는다. 텍스트 인식은 선택 단계로, 사용자가 입력한 Google Cloud Vision API 키(RAM 전용 · 서버 미저장)로 브라우저가 `vision.googleapis.com`에 직접 POST 하며, `TaskQueue`가 최대 5개 병렬 · 30초 타임아웃으로 처리하고 실패 항목만 원본 태스크 그대로 재투입한다.**
+> **PDF 읽기 · 렌더링은 `pdfjs-dist`, 이미지 → PDF 생성은 `pdf-lib`(+ 한글 텍스트 레이어용 `@pdf-lib/fontkit` + `NotoSansKR` 서브셋 폰트 지연 로딩)으로 역할을 나눈다. PDF → Image 는 첨부 직후 480px 썸네일로 페이지 타일을 만들고, 돋보기를 열 때만 1800px 로 즉시 렌더하며, 내보낼 때 1x(1.5배 · 108 DPI) / 2x(3배 · 216 DPI)로 다시 렌더해 `zip.ts`(외부 의존성 0의 무압축 STORE ZIP 생성기)로 묶는다. 텍스트 인식은 선택 단계로 두 가지 방식을 고를 수 있다 — **무료(기본 품질)** 는 API 키 없이 브라우저 안에서 Tesseract.js 로 처리하고(123개 언어 중 최대 2개 동시 선택, 모바일 최대 2 · 데스크톱 최대 4 병렬 워커, 언어 데이터는 Cache API `pdf-ocr-lang-v1`, 180초 타임아웃), **Google API(고품질)** 는 사용자가 입력한 Google Cloud Vision API 키(RAM/Drive 앱 전용 · 서버 미저장)로 브라우저가 `vision.googleapis.com`에 직접 POST 하며 `TaskQueue`가 최대 5개 병렬 · 30초 타임아웃으로 처리한다. 어느 방식이든 실패 항목만 원본 태스크 그대로 재투입하고, 결과는 전체화면 이미지 위 편집기(기본 4배 · 원문 보기 · 박스 추가/이동/크기/글씨/삭제)에서 줄 단위로 고친다.**
 
 | 질문 | 한 줄 답 | 코드 |
 | --- | --- | --- |
@@ -22,7 +22,9 @@
 | PDF → Image 내보내기 | `1x = 1.5배(≈108 DPI)` · `2x = 3배(≈216 DPI)`, PNG/JPG, 같은 원본 PDF 문서는 한 번만 열어 재사용 | `renderPdfPageRefsToImages`, `RENDER_SCALE` |
 | Image → PDF 조립 | A4 · Letter · 원본 비율 / 세로 · 가로 · 자동 / 여백 없음 · 좁게(18pt) · 보통(36pt) | `pdfEngine.ts` |
 | Searchable PDF | 단어 bbox 위치에 `opacity: 0` 투명 텍스트 레이어. 화면엔 원본 이미지, 검색 · 복사만 잡힌다 | `drawInvisibleTextLayer` |
-| OCR | Google Cloud Vision `DOCUMENT_TEXT_DETECTION`, **5병렬** · **30초** 타임아웃 · 언어 힌트 미전송(자동 판별) | `ocr.ts`, `taskQueue.ts` |
+| OCR — 무료(기본 품질) | Tesseract.js 브라우저 로컬 · 123개 언어 중 **최대 2개** 동시 선택 · 병렬 워커 풀 **모바일 2 / 데스크톱 4** · **180초** 타임아웃 · 언어 캐시 `pdf-ocr-lang-v1` · 이탈 주의 배너 | `localOcr.ts`, `localOcrLanguages.ts`, `OcrStep.tsx` |
+| OCR — Google API(고품질) | Google Cloud Vision `DOCUMENT_TEXT_DETECTION`, **5병렬** · **30초** 타임아웃 · 언어 힌트 미전송(자동 판별) · BYOK | `ocr.ts`, `taskQueue.ts`, `ocrError.ts` |
+| 결과 편집 | 전체화면 이미지 위 편집기 — 기본 **4배(400%)** · `원문 보기`(누르고 있을 때만) · 박스 추가/이동/크기/글씨 A−·A+·삭제 · `?` 사용법 | `OcrOverlayEditor.tsx`, `OcrTextModal.tsx` |
 | 다운로드 | PDF 는 `downloadBlob`, 이미지는 `zip.ts` 로 묶어 `downloadBlob`. ZIP 파일명은 다운로드 때 SweetAlert2 로 입력 | `CompleteStep.tsx`, `zip.ts`, `download.ts` |
 
 ---
@@ -33,7 +35,7 @@
 flowchart TB
   subgraph I2P["Image → PDF (5단계)"]
     A1["UploadStep — 이미지 첨부 · 카메라 촬영<br/>스캔 보정 (01~04편)"]
-    A2["OcrStep — Google Cloud Vision<br/>DOCUMENT_TEXT_DETECTION · 5병렬 TaskQueue · 30초"]
+    A2["OcrStep — 무료 로컬(Tesseract.js · 최대 2언어 · 워커 2/4) 또는 Google API(Vision · 5병렬 · 30초)<br/>엔진 카드 추천 가이드 · 오버레이 편집기"]
     A3["MergeStep — pdf-lib(+fontkit) PDF 조립<br/>용지 · 방향 · 여백 · 투명 텍스트 레이어"]
     A4["CompleteStep — PDF 다운로드<br/>downloadBlob(result.blob, fileName)"]
     A1 --> A2 --> A3 --> A4
@@ -47,7 +49,9 @@ flowchart TB
     B1 --> B3 --> B4
   end
   VISION["Google Cloud Vision API<br/>images:annotate · 사용자 본인 키"]
-  A2 -->|"브라우저에서 직접 POST (서버 미경유)"| VISION
+  LANG["jsDelivr CDN — 언어 데이터<br/>{lang}.traineddata.gz → Cache API pdf-ocr-lang-v1"]
+  A2 -->|"Google API 선택 시: 브라우저에서 직접 POST (서버 미경유)"| VISION
+  A2 -->|"무료 선택 시: 브라우저 로컬 워커 풀(2/4) · 서버 미경유"| LANG
 ```
 
 - Image → PDF 는 `/` → `/upload` → `/ocr` → `/merge` → `/complete` 5단계, PDF → Image 는 `/` → `/upload` → `/complete` 3단계다. PDF → Image 모드에서 `OcrStep` · `MergeStep` 에 직접 진입하면 `/upload` 로 리다이렉트한다.
@@ -218,13 +222,43 @@ buildPdfFromImages({
 
 ---
 
-## 7. 텍스트 인식(OCR) — Google Cloud Vision (BYOK)
+## 7. 텍스트 인식(OCR) — 무료 로컬 · Google Cloud Vision (BYOK)
+
+### 7.0 두 방식 선택 — 엔진 카드 추천 가이드 (`OcrEngineCards`)
+
+`OcrStep` 실행 전 화면에는 `OcrEngineCards` 2단 카드가 항상 보이고, 카드마다 **어떤 상황에 맞는지 추천 한 줄**(`ocr.engine.free.fit` · `ocr.engine.google.fit`)이 붙는다. 화면 문구에는 기술 용어를 쓰지 않는다(7개 언어 `messages_*.properties`).
+
+| | 무료 (기본 품질) `free` | Google API (고품질) `google` |
+| --- | --- | --- |
+| 카드 추천 한 줄 | 추천: 또렷한 인쇄체 · 소량 문서 · 키 없이 바로 | 추천: 손글씨 · 표/도장 양식 · 대량 (훨씬 빠름) |
+| 설명 | API 키 불필요 · 인쇄체 전용 · 손글씨는 어려움 | 개인 API Key 필요 · 인쇄체 + 손글씨 |
+| 특징 칩 | 브라우저에서 처리 · 100개 이상 언어 선택 · 검색 가능한 PDF | 손글씨 인식 · 월 1,000장 무료 · Drive 키 동기화 |
+| 처리 | Tesseract.js 워커 풀(브라우저 로컬 · 서버 미전송) | 브라우저 → `vision.googleapis.com` 직접 POST(BYOK) |
+| 병렬 · 타임아웃 | 모바일 최대 2 / 데스크톱 최대 4 · 180초 | 5병렬 · 30초 |
+
+- 방식을 정하고 실행한 뒤 `방식 변경` 을 누르면 같은 카드가 다시 열려 다른 방식으로 바꿔 다시 실행할 수 있다. 방식 선택 전에는 실행 버튼 대신 `인식 방식을 먼저 선택해 주세요` 안내가 나온다.
+- 무료를 고르면 아래 `LocalOcrPanel`(인식할 언어 체크카드 · 최대 2개 · `+ 언어 추가` 시트 · 브라우저 처리 안내)이, Google API를 고르면 `OcrSettingsBar`(API 키 입력칸 · 키 저장 방식 라디오 · Searchable PDF 안내)가 보인다.
+- 두 방식 모두 결과는 같은 `OcrPageResult`(text · 단어별 bbox)로 모여 동일한 Searchable PDF 파이프라인(`applyOcr` → `MergeStep`)으로 이어진다.
+
+### 7.0.1 무료 (기본 품질) — 브라우저 로컬 OCR (`utils/localOcr.ts` · `utils/localOcrLanguages.ts`)
+
+- **엔진**: `tesseract.js@7` 을 `await import('tesseract.js')` 로 지연 로딩한다 — 무료 인식을 쓰지 않는 사용자의 초기 번들 비용은 0 이다. 앱 셸 PWA precache 에도 엔진 · 언어 데이터 · `.wasm` 은 넣지 않는다.
+- **언어 카탈로그**: `LOCAL_OCR_LANGUAGE_CATALOG` **123개**(`grep -c "{ code:"` = 123). jsDelivr CDN(`https://cdn.jsdelivr.net/npm/@tesseract.js-data/{code}/4.0.0_best_int/{code}.traineddata.gz`)에서 HTTP 200 을 확인한 코드만 담았고, 방향 판별용 `osd` 는 뺐다. 각 항목에 현지어 · 영문 · 한국어 이름과 검색 별칭이 있다.
+- **선택 규칙**: 한 번에 **최대 2개**(`LOCAL_OCR_MAX_SELECTED = 2`, 최소 1개) 선택. 처음 카드는 한국어 · 영어(화면 언어가 그 밖이면 그 언어도 추가)이고, `+ 언어 추가` → `LanguagePickerSheet`(하단 시트 · 코드/현지어/영문/한국어/별칭 검색)에서 카드를 더한다. 카드는 여러 개 둘 수 있지만 인식에 함께 쓰는 건 2개까지이며, 이미 2개면 나머지 카드를 흐리게 하고 안내(`ocr.local.limitNotice`)를 띄운다. 마지막 1개는 해제할 수 없다(`ocr.local.minNotice`).
+- **언어 데이터 캐시**: Cache API **`pdf-ocr-lang-v1`** 에 언어별로 한 번만 내려받는다(단일 비행 `langDataFlights` · `fetchModelWithProgress` 로 진행률). IndexedDB · localStorage 는 쓰지 않는다. 다운로드 중 진행률은 `OcrToolPrepareToast`(화면 상단 fixed 토스트 배너 · `pointer-events-none` · 0→100% 막대 · `텍스트 인식 도구 준비 중… (NN%)` · `‘한국어 + 영어’ 인식 데이터를 기기에 준비하고 있어요`)로 보여 주고, 다음부터는 캐시 히트라 깜빡임이 없다.
+- **적응형 병렬 워커 풀**: `getLocalOcrConcurrency(totalTasks)` — 실행할 장 수를 넘지 않고, 모바일(터치 기기 · 모바일 UA) 또는 저메모리(`deviceMemory <= 4GB`) 기기는 **최대 2개**(`LOCAL_OCR_MOBILE_MAX_WORKERS = 2`), 데스크톱은 **최대 4개**(`LOCAL_OCR_DESKTOP_MAX_WORKERS = 4`, 코어 수 − 1, 최소 2). 1장이면 워커도 1개. 같은 언어 조합의 워커는 배치 동안 재사용하고, 조합이 바뀌거나 화면을 떠나면 `disposeLocalOcrWorker()` 로 정리한다. 취소 · 타임아웃 · 실패한 워커는 폐기한다.
+- **태스크**: `createLocalOcrTask()` 가 같은 `TaskQueue` 에 들어가는 `LocalOcrQueuedTask`(`execute(signal)`)를 만든다 — `LOCAL_OCR_TASK_TIMEOUT_MS = 180_000`(180초). 결과는 `parseTesseractPage()` 로 Vision 과 같은 `OcrPageResult` 모양(`text` + 단어별 `lines[].bbox`)으로 변환된다.
+- **실행 중 안내**: 무료 인식이 실행 중(`busy && ocrEngine === 'free'`)일 때는 상단 고정 바에 **화면 이탈 주의 배너**(`ocr-local-stay-notice` · amber · `인식이 끝날 때까지 이 화면을 벗어나지 말아 주세요. 다른 앱으로 이동하거나 탭을 내리면 작업이 멈출 수 있어요.`)가 표시된다. Google API 실행 중에는 서버에서 계속 처리되므로 이 배너를 보여 주지 않는다. 진행 배지에는 `최대 N개 병렬` 또는 1장이면 `한 장씩 순서대로 인식` 을 표시한다.
+- **실패 · 재시도**: 실패한 항목은 커버에 `무료 인식 오류` 배지로 표시되고, 실패 항목 선택 재시도(7.7)로 같은 큐에 다시 넣는다. 오류 안내(`ocr.error.local.hint`)는 인터넷 연결(처음 받는 언어 데이터)과 이미지 상태를 확인하게 한다.
+- **화면 문구**: 무료 인식 안내에는 기술 용어를 쓰지 않는다 — `무료 인식은 브라우저에서 처리되어 이용 요금이 없습니다.`, `이미지와 인식 결과는 이 브라우저 안에서만 처리되며 서버로 전송되지 않습니다.` 등.
+
+### Google API (고품질) — Cloud Vision (BYOK)
 
 ### 7.1 불변 규칙
 
 - **키는 사용자 본인 것(BYOK)** 이고 **브라우저 RAM(Zustand `ocrApiKey`)에만** 있다. `usePdfWorkflowStore` 는 `persist` 미들웨어를 쓰지 않고, `taskQueue.ts` 주석에도 "API 키가 담긴 URL 이 태스크 객체에 들어 있으므로 브라우저 메모리에서만 다루고 저장소(localStorage · sessionStorage) · 서버로 보내지 않는다"고 명시한다.
 - 요청은 브라우저 → `https://vision.googleapis.com/v1/images:annotate?key=…` 로 **직접** 나간다. 서버는 이 요청을 보지도 받지도 않는다.
-- 키 입력란(`OcrSettingsBar`)은 `type=password` + 표시/숨기기 버튼, 안내 문구 `세션 메모리 전용 · 서버 미저장`. Cloud Vision API(`vision.googleapis.com`) 와 이름이 비슷한 **Vision AI API** 는 다른 서비스라는 안내(`data-testid="vision-api-service-guide"`)가 붙어 있다.
+- 키 입력란(`OcrSettingsBar`)은 `type=password` + 표시/숨기기 버튼이고, 저장 방식 라디오는 **`임시 (미저장)`(기본) | `Google Drive`** 다. 임시는 탭 메모리에만 있고, Google Drive를 고르면 `drive.appdata` 앱 전용 폴더에만 저장된다(평문 `localStorage` 미사용). Cloud Vision API(`vision.googleapis.com`) 와 이름이 비슷한 **Vision AI API** 는 다른 서비스라는 안내(`data-testid="vision-api-service-guide"`)가 붙어 있다.
 - 과금: Google Cloud Vision 월 1,000페이지 무료 한도 안에서 사용자 계정으로 과금된다(ADR-009). 화면에도 `최대 5개씩 병렬로 요청합니다.` 만 표시한다.
 
 ### 7.2 요청 형식 — `createOcrTask` (`utils/ocr.ts`)
@@ -334,13 +368,15 @@ sequenceDiagram
 
 ### 7.7 화면 표시 — `OcrStep` · `ocr/*`
 
-- **상단 고정 바** (`StickyActionBar testId="ocr-sticky-bar"`): 실행 전에는 장수 · 텍스트 인식 요약 + `이전` · `건너뛰기` · `텍스트 인식 실행`. 실행 후에는 `전체 N · 진행 중 · 대기 · 완료 · 실패` 요약(`role="status" aria-live="polite"`), `최대 5개 병렬` 배지, 진행 바(성공 초록 · 실패 빨강 · 진행 중 연초록 펄스), 상태 필터 칩(`전체` · `진행 중` · `대기` · `완료` · `실패`), `설정 변경`(실행 중 아닐 때).
+- **상단 고정 바** (`StickyActionBar testId="ocr-sticky-bar"`): 실행 전에는 장수 · 텍스트 인식 요약 + `이전` · `건너뛰기` · `텍스트 인식 실행`. 실행 후에는 `전체 N · 진행 중 · 대기 · 완료 · 실패` 요약(`role="status" aria-live="polite"`), 현재 방식 칩, 병렬 배지(Google API `최대 5개 병렬` / 무료 `최대 N개 병렬` · 1장이면 `한 장씩 순서대로 인식`), 진행 바(성공 초록 · 실패 빨강 · 진행 중 연초록 펄스), 상태 필터 칩(`전체` · `진행 중` · `대기` · `완료` · `실패`), `설정 변경`(실행 중 아닐 때). 무료 실행 중에는 맨 위에 `ocr-local-stay-notice` 이탈 주의 배너가 붙는다.
 - **타일 상태** (`OcrTaskGrid`, `TextRecognitionSpinner` — 가운데 `T` 가 든 원형 배지 + 외곽 회전 원호):
   - `대기 중` — 연한 반투명 커버 + 무채색(slate) `T` 원형(회전 없음)
   - `인식 중…` — 반투명 커버 + 녹색(emerald) 회전 `T` 스피너
   - `실패` — 붉은 틴트 커버 + 빨간 `T` 원형 + 짧은 오류 라벨 배지(`data-testid="ocr-error-cover"` · `ocr-error-label`, HTTP 상태 포함)
   - `인식 완료` — 성공 배지(`data-testid="ocr-success-badge"`)
-- **실패 항목 재시도**: `실패 항목 재시도 (N)` 버튼(실행 중에도 열 수 있음) → `OcrRetryPicker` 바둑판(기본 전체 선택, 체크 토글, `전체 선택`/해제, `선택한 N개 다시 시작`, `취소`). 피커가 열려 있는 동안 **새로 실패한 항목은 자동으로 선택에 추가**하고, 사용자가 체크/해제한 기존 항목은 건드리지 않는다(`knownFailedRef`). `handleRetrySelected` 는 선택한 key 만 `queue.retryFailed(keys)` 로 같은 큐에 즉시 재투입한다 — 다른 항목이 진행 중이어도 멈추지 않으며 빈 슬롯으로 바로 들어간다(최대 5개 병렬 유지). 큐가 취소된 상태면 `다시 시도할 수 없습니다. 텍스트 인식을 새로 실행해 주세요.`.
+- **실패 항목 재시도 (메인 바둑판을 실패 필터로 전환)**: `실패 항목 재시도 (N)` 버튼(실행 중에도 열 수 있음)이나 실패 타일을 누르면 별도 피커 대신 **메인 바둑판 자체가 `실패` 상태 필터로 바뀌고** 실패한 항목만 보여 준다. 모든 실패 항목이 기본 선택(체크박스)이며, 타일을 눌러 개별 해제·선택하고 `전체 선택`/`전체 해제` · `선택한 N개 다시 시작` · `취소` 를 쓴다. 선택 모드가 열려 있는 동안 **새로 실패한 항목은 자동으로 선택에 추가**하고, 사용자가 체크/해제한 기존 항목은 건드리지 않는다(`knownFailedRef`). `handleRetrySelected` 는 선택한 key 만 `queue.retryFailed(keys)` 로 같은 큐에 즉시 재투입한다 — 다른 항목이 진행 중이어도 멈추지 않으며 빈 슬롯으로 바로 들어간다(무료는 워커 풀 한도, Google API는 최대 5개 병렬 유지). 재시도 후에는 전체 보기로 돌아가고, 다른 필터를 누르면 선택 모드가 닫힌다. 큐가 취소된 상태면 `다시 시도할 수 없습니다. 텍스트 인식을 새로 실행해 주세요.`.
+- **엔진 카드 · 무료 언어 패널 · 준비 토스트 · 이탈 주의**: 실행 전에는 `OcrEngineCards`(두 카드 + 추천 한 줄 `data-testid="ocr-engine-card-free-fit"` · `ocr-engine-card-google-fit`) — 무료를 고르면 `LocalOcrPanel`(`ocr-local-panel` · 체크카드 `ocr-local-lang-<code>` · `ocr-local-lang-count` `N / 2` · `ocr-lang-add` → `LanguagePickerSheet` · 제한 안내 `ocr-lang-notice`), Google API를 고르면 `OcrSettingsBar`. 언어 데이터를 내려받는 동안에는 `OcrToolPrepareToast`(`ocr-tool-prepare-toast` · 상단 토스트 배너 · `0%→100%`)가 뜨고, 무료 인식 실행 중에는 상단 고정 바에 `ocr-local-stay-notice` 이탈 주의 배너가 표시된다. 상단 고정 바 오른쪽에는 현재 방식 칩(`ocr-engine-chip`)이 붙는다.
+- **이미지 위 텍스트 편집기 (`OcrTextModal` → `OcrOverlayEditor` · `OcrOverlayHelpSheet`)**: 인식된 페이지의 **텍스트 보기** → **이미지에서 수정** 탭은 **전체화면** 편집기로 열린다. 배율 단계는 `ZOOM_STEPS = [100, 150, 200, 300, 400]` 이고 **기본 배율은 4배(400%)**(`DEFAULT_ZOOM_INDEX` = 마지막). `원문 보기`(`ocr.overlay.peek`)는 누르고 있는 동안에만 텍스트 박스를 흐리게 해 원본 글자를 보여 주고, 손을 떼면 커서가 있던 자리로 돌아온다. 박스를 누르면 그 자리에서 한 줄 텍스트를 편집하고(엔터 · 줄바꿈 불가), `+ 박스` 로 새 박스를 추가, 모바일은 1초 꾹 눌러 이동 · PC는 왼쪽 6점 손잡이로 이동, 우하단 모서리로 크기 조절, `A−` · `A+` 로 글씨 크기(`fontScale`), 휴지통으로 삭제한다. `?` 버튼은 편집 사용법 시트(`OcrOverlayHelpSheet` — 박스 누르기 · 이동 · 크기/글씨 · 원문 비교 · 추가/삭제)를 연다. `전체 텍스트` 탭은 문서 전체 편집용이고, 줄 수가 바뀌면 뒤쪽 텍스트 위치가 밀릴 수 있어 안내(`ocr.textModal.lineCountNote`)를 보여 준다. 수정 내용은 `updateOcrLines`/`updateOcrText` 로 `ocrPages` 에 반영되어 Searchable PDF 와 .txt 저장에 그대로 쓰인다.
 - **전체 성공 배너** `ocr-complete-banner` — `전체 N장 텍스트 인식을 완료했습니다. 이미지를 확인한 뒤 ‘다음 단계’로 진행하세요.`
 - **후속 동작**: 스크롤 `> 600px` 이면 `↑ 맨 위로` 플로팅 버튼. 모바일 하단 고정 바(`ocr-mobile-bar`)는 왼쪽 `←` 이전(작게, `w-12`) + 오른쪽 주 액션(크게, `flex-1 h-12`).
 - PDF → Image 모드에서는 `OcrStep` · `MergeStep` 이 아예 `/upload` 로 리다이렉트되고, 텍스트 인식 배지 · `CompleteStep` 의 텍스트 인식 행은 `mode === 'image-to-pdf'` 일 때만 보인다.
@@ -353,8 +389,12 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | PDF 라이브러리 분리 | 읽기 · 렌더 `pdfjs-dist`, 생성 · 편집 `pdf-lib` (+ `@pdf-lib/fontkit` · `NotoSansKR` 서브셋) | 역할이 겹치지 않는 대신 두 라이브러리를 함께 번들(둘 다 지연 import) | ADR-010, `pdfEngine.ts`, `pdfToImages.ts` |
 | Searchable PDF | 원본 이미지 + `opacity: 0` 투명 텍스트 레이어 | 화면에는 이미지만 보이고, 글자는 검색 · 복사로만 잡힌다. 서브셋 폰트에 없는 글자는 레이어에서 빠진다 | `drawInvisibleTextLayer`, `sanitizeForFont` |
+| OCR 두 방식 | 무료(로컬 Tesseract.js) + Google API(Vision BYOK) | 무료는 키 · 요금 · 외부 전송이 없지만 인쇄체 · 소량에 맞고 느리며 화면을 벗어나면 멈출 수 있다. Google API는 손글씨 · 복잡한 양식 · 대량에 강하고 빠르지만 키와 인터넷이 필요하다 | `localOcr.ts`, `ocr.ts`, `OcrEngineCards` |
+| 무료 OCR 병렬 | 적응형 워커 풀 — 모바일 · 저메모리 최대 2, 데스크톱 최대 4, 장 수를 넘지 않음 | 기기 메모리 · 코어에 맞춰 조절한다. 언어 데이터는 언어별 Cache API `pdf-ocr-lang-v1` 단일 비행 · 워커는 같은 조합이면 배치 동안 재사용한다 | `getLocalOcrConcurrency`, `localOcr.ts` |
+| 무료 OCR 안내 | 상단 토스트 준비 배너 + 실행 중 이탈 주의 배너 | 무료는 기기 안에서 도는 작업이라 화면을 떠나면 멈출 수 있어 명시한다. Google API에는 이 배너가 없다 | `OcrToolPrepareToast`, `OcrStep` |
+| 결과 편집 | 전체화면 이미지 위 편집기 — 기본 4배 · 원문 보기 · 박스 편집 | 줄 위치를 유지한 채 고치고, 줄바꿈이 필요한 전체 편집은 `전체 텍스트` 탭이 맡는다(줄 수 변경 시 뒤쪽 위치 밀림 안내) | `OcrOverlayEditor`, `OcrTextModal` |
 | OCR 호출 | 브라우저 → Google Vision 직접 POST(BYOK) | 키가 요청 URL 에 실리므로 메모리 밖(저장소 · 로그)에 남기지 않는다. 인터넷과 사용자 GCP 키 · Cloud Vision API 활성화가 필요하다 | `ocr.ts`, `taskQueue.ts` 주석 |
-| OCR 동시성 | 최대 5병렬 슬라이딩 윈도우 · 30초 타임아웃 | 큰 목록에서 429(요청 한도 초과)가 나면 실패 항목만 선택 재시도. 1장이 끝나면 곧바로 다음을 시작해 처리량 유지 | `OCR_MAX_CONCURRENCY`, `TaskQueue` |
+| OCR 동시성(Google) | 최대 5병렬 슬라이딩 윈도우 · 30초 타임아웃 | 큰 목록에서 429(요청 한도 초과)가 나면 실패 항목만 선택 재시도. 1장이 끝나면 곧바로 다음을 시작해 처리량 유지 | `OCR_MAX_CONCURRENCY`, `TaskQueue` |
 | 대용량 목록 UI | 상태 필터 칩 · 커버 배지 오류 · 지연 렌더 · 라이브 재투입 · 실행 중 실패 항목 자동 선택 | 1,000장 이상에서도 실패 · 진행 항목만 추려 볼 수 있다. 실패 상세는 배지 라벨 + 재시도 피커 | `OcrTaskGrid`, `OcrRetryPicker`, `OcrStep` |
 | ZIP | 자체 STORE(무압축) ZIP 생성기, 외부 의존성 0 | 압축률 이득은 없지만 PNG · JPG 는 이미 압축돼 있다. UTF-8 파일명 플래그(`0x0800`)로 한글 이름 유지 | `zip.ts` |
 | PDF → Image 렌더 | 첨부 시 480px 썸네일, 돋보기 1800px, 내보내기 1x 1.5배 / 2x 3배 | 큰 PDF 도 메모리 절약 — 썸네일은 가볍고, 내보낼 때만 고해상도로 다시 렌더한다 | `pdfToImages.ts`, `ImageZoomModal.tsx` |
@@ -364,15 +404,15 @@ sequenceDiagram
 
 ## 9. 예정 · 미구현 (PDF · 텍스트 인식 범위)
 
-[`../architecture.md`](../architecture.md) · 요구사항에만 있고 현재(`e58d585`) 코드에 없는 항목:
+[`../architecture.md`](../architecture.md) · 요구사항에만 있고 현재(`303a6b7`) 코드에 없는 항목:
 
 | 항목 | 상태 | 비고 |
 | --- | --- | --- |
 | Word ↔ PDF 변환 | **미구현(1차 MVP 제외)** | 요구사항 `FR-004` |
 | LLM OCR 보조 | **미구현** | 요구사항 `FR-020` |
-| 텍스트가 이미 내장된 PDF 의 텍스트 레이어 추출 | **미구현** | 설계 메모에는 `pdfjs-dist` 로 바로 추출할 수 있다고 적혀 있으나 코드에 `getTextContent` 사용처가 없다 — 모든 OCR 은 Vision 호출이다 |
-| OCR 결과를 화면 이미지 위 오버레이로 보기 | **미구현** | 현재는 완료 화면 `인식된 텍스트 보기` 의 텍스트 목록만 있다 |
-| Google Drive 동기화 · 로그인 | **예정** | 백엔드는 스타터 세션 골격만. PDF · OCR 처리는 로그인을 쓰지 않는다 |
+| 텍스트가 이미 내장된 PDF 의 텍스트 레이어 추출 | **미구현** | 설계 메모에는 `pdfjs-dist` 로 바로 추출할 수 있다고 적혀 있으나 코드에 `getTextContent` 사용처가 없다 — OCR 은 무료 로컬(Tesseract.js) 또는 Vision 호출이다 |
+| OCR 결과를 화면 이미지 위 오버레이로 보기 · 편집 | **구현됨(2027-01-01)** | `OcrTextModal` 의 **이미지에서 수정** 탭 → `OcrOverlayEditor`(전체화면 · 기본 4배 · 원문 보기 · 박스 추가/이동/크기/글씨/삭제) |
+| Google Drive 동기화 · 로그인 | **부분 구현 — 프론트 전용 Google OAuth(GIS)** | API 키 `drive.appdata` 동기화 · 완성 PDF `drive.file` 저장은 프론트에서 구현됐고, 백엔드 세션 · `PROCESSING_LOGS` 저장은 예정이다. PDF · OCR 처리는 로그인을 쓰지 않는다 |
 | 광고 · 월 구독 수익화 | **보류** | 무료 공개 유지 |
 | PDF 병합 · 분할 · 회전 · 페이지 삭제(기존 PDF 편집) | **미구현** | 로드맵 1단계 설계에만 있고, 현재 구현은 이미지 → PDF 조립과 PDF → 이미지 변환이다 |
 
@@ -385,6 +425,12 @@ sequenceDiagram
 
 **Q. 왜 ZIP 은 압축하지 않고, 왜 jszip 을 쓰지 않나?**
 PNG · JPG 는 이미 압축된 포맷이라 다시 압축해도 이득이 거의 없고, `zip.ts`(STORE 방식 · CRC32 · UTF-8 파일명)만으로 브라우저에서 바로 ZIP 을 만들 수 있어 외부 의존성을 두지 않았다. 로컬 헤더 · 중앙 디렉터리 · EOCD 만으로 표준 ZIP 뷰어 · OS 압축 해제에서 열린다.
+
+**Q. 왜 무료 OCR 의 언어를 최대 2개로 제한하나?**
+언어를 여러 개 함께 넘기면 워커 하나가 그 조합을 동시에 인식해 정확도 · 속도가 급격히 떨어진다. 한국어 + 영어처럼 실제로 섞인 문서를 2개까지 커버하고, 그 밖의 언어는 `+ 언어 추가` 시트에서 123개 중 골라 교체하게 했다. 워커도 같은 조합이면 배치 동안 재사용한다.
+
+**Q. 왜 무료 OCR 은 모바일 2 · 데스크톱 4 병렬이고, 화면을 벗어나면 멈추나?**
+무료 OCR 은 브라우저 안에서 Tesseract.js 워커가 실제로 계산하므로 기기 메모리 · 코어 수에 맞춰 병렬 수를 제한한다(`deviceMemory <= 4GB` 나 터치 기기는 최대 2, 데스크톱은 최대 4 · 코어 수 − 1). 탭이 백그라운드로 내려가면 브라우저가 워커를 멈출 수 있어, 실행 중에는 화면 이탈 주의 배너를 띄운다.
 
 **Q. 왜 Vision 요청에 언어 힌트를 보내지 않나?**
 `createOcrTask` 는 `features: [{ type: 'DOCUMENT_TEXT_DETECTION' }]` 만 보내고 `imageContext`(languageHints)를 보내지 않는다 — Vision 이 이미지의 언어를 스스로 판별하게 두었다. 인식 언어는 자동이다.

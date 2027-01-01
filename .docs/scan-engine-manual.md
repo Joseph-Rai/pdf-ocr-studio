@@ -2,7 +2,7 @@
 
 `pdf-ocr-studio`의 **카메라 촬영 · 스캔 보정 파이프라인 · PDF 변환/텍스트 인식 · 전용 Web Worker 실행 런타임**을 라이브러리별로 정리한 매뉴얼의 입구다. 이 허브에서는 **전체 아키텍처 · 사용자 사용 순서에 맞춘 라이브러리 매핑 · 공통 데이터 구조**만 한눈에 보고, 라이브러리별 세부 상수 · 임계값 · 시퀀스 · 워크플로우 · FAQ 는 **`.docs/engines/` 의 5편**으로 나눠 두었다.
 
-- **기준**: `origin/main` 커밋 `e58d585`의 `frontend/src` 코드. 이 허브와 5편의 파일명 · 함수명 · 상수 · 수치는 모두 해당 소스에서 직접 확인했다. (설계 배경 전체는 [`.docs/architecture.md`](architecture.md), 특히 ADR-009 · ADR-010 · ADR-013 ~ ADR-017 참고. 사용 방법은 [`README.md`](../README.md).)
+- **기준**: `origin/main` 커밋 `303a6b7`(2027-01-01)의 `frontend/src` 코드. 이 허브와 5편의 파일명 · 함수명 · 상수 · 수치는 모두 해당 소스에서 직접 확인했다. (설계 배경 전체는 [`.docs/architecture.md`](architecture.md), 특히 ADR-009 · ADR-010 · ADR-013 ~ ADR-017 참고. 사용 방법은 [`README.md`](../README.md).)
 - **표기 원칙**: **"구현됨"** = 코드에 있는 동작. **"예정 · 미구현"** = 설계 문서에만 있고 코드에 없는 항목은 [5절](#5-예정--미구현-현재-코드에-없음)에 따로 모아 명시한다.
 - **문서 지도**
 
@@ -13,13 +13,13 @@
 | 02 | [곡면 문서 펴기 & 재크롭](engines/02-uvdoc-dewarp.md) | `UVDoc` ONNX · `docScan`(호모그래피 · A4 · 그림자 · 필터) · `useScanQueueStore` · `ScanEnhanceModal` | 보정 파이프라인 ①~⑥, `UVDoc → 4모서리 크롭` 순서, `croppedSource` 재크롭 스킵, 기본값, 일괄 큐 vs 개별 모달 |
 | 03 | [손가락 지우기](engines/03-lama-inpaint.md) | `fingerMask` · `LaMa` ONNX · `inpaintProjection` | 0KB 테두리 피부톤 마스크, 512 패치 인페인팅, 0KB `inpaintMask` 폴백, `H⁻¹` 역투영 유지 규칙과 예외 |
 | 04 | [ONNX Runtime Web · Web Worker · Cache API](engines/04-onnx-worker-cache.md) | `onnxruntime-web` · `onnxWorker` · `onnxMath` · `onnxWorkerClient` · `modelLoader` · `onnxModels` | Worker 직렬 실행, RPC · Transferable · 타임아웃, WebGPU → WASM, Cache API `pdf-ocr-models-v1` · RAM 세션, 이미지 3층 저장 구조 |
-| 05 | [PDF 렌더링 · 조립 & Google Cloud Vision OCR](engines/05-pdf-ocr-pipeline.md) | `pdfjs-dist` · `pdf-lib` · `@pdf-lib/fontkit` · `zip.ts` · Google Cloud Vision · `TaskQueue` | PDF 썸네일 · 돋보기 · 내보내기 렌더, PDF 조립 · Searchable PDF, ZIP 다운로드, OCR 5병렬 큐 · 재시도 · BYOK |
+| 05 | [PDF 렌더링 · 조립 & 텍스트 인식 OCR](engines/05-pdf-ocr-pipeline.md) | `pdfjs-dist` · `pdf-lib` · `@pdf-lib/fontkit` · `zip.ts` · `tesseract.js`(무료 로컬) · Google Cloud Vision · `TaskQueue` | PDF 썸네일 · 돋보기 · 내보내기 렌더, PDF 조립 · Searchable PDF, ZIP 다운로드, 무료 로컬 OCR(123개 언어 · 최대 2개 · 워커 풀 2/4 · Cache API `pdf-ocr-lang-v1`) · Google API 5병렬 큐 · 오버레이 편집기 · 재시도 |
 
 ---
 
 ## 0. 30초 요약 (두괄식)
 
-> **스캔 엔진의 모든 무거운 AI(세션 컴파일 · 추론 · 전처리/후처리)는 전용 Web Worker `onnxWorker.ts` 한 곳에서 직렬로 실행하고, 메인 스레드는 React · Zustand · Canvas 보정 · PDF/OCR 파이프라인을 맡는다. 이미지 작업물은 RAM(Zustand + Canvas)에만 두고, 모델 파일(약 73.4MB)만 Cache API `pdf-ocr-models-v1`에 캐시한다. IndexedDB · sessionStorage는 쓰지 않는다. 텍스트 인식만 사용자 본인 키로 브라우저가 Google Cloud Vision 에 직접 호출하고, PDF 읽기 · 렌더링은 `pdfjs-dist`, PDF 생성은 `pdf-lib`, ZIP 은 자체 무압축 생성기(`zip.ts`)로 만든다. 어느 AI 단계든 실패하면 0KB Canvas/TS 폴백으로 앱이 멈추지 않는다.**
+> **스캔 엔진의 모든 무거운 AI(세션 컴파일 · 추론 · 전처리/후처리)는 전용 Web Worker `onnxWorker.ts` 한 곳에서 직렬로 실행하고, 메인 스레드는 React · Zustand · Canvas 보정 · PDF/OCR 파이프라인을 맡는다. 이미지 작업물은 RAM(Zustand + Canvas)에만 두고, 모델 파일(약 73.4MB)은 Cache API `pdf-ocr-models-v1`에, 무료 OCR 언어 데이터(123개 언어 중 고른 언어만)는 Cache API `pdf-ocr-lang-v1`에 캐시한다. IndexedDB · sessionStorage는 쓰지 않는다. 텍스트 인식은 API 키 없이 브라우저 안 Tesseract.js 워커 풀(모바일 2 / 데스크톱 4, 최대 2언어)로 도는 무료 방식과, 사용자 본인 키로 브라우저가 Google Cloud Vision 에 직접 호출하는 Google API(5병렬) 중 고르고, PDF 읽기 · 렌더링은 `pdfjs-dist`, PDF 생성은 `pdf-lib`, ZIP 은 자체 무압축 생성기(`zip.ts`)로 만든다. 어느 AI 단계든 실패하면 0KB Canvas/TS 폴백(또는 무료 OCR 실패 배지 · 선택 재시도)으로 앱이 멈추지 않는다.**
 
 | 질문 | 한 줄 답 | 코드 | 상세 |
 | --- | --- | --- | --- |
@@ -29,8 +29,8 @@
 | 이미지 저장 | RAM에 3층: `originalFile`(최초 원본) / `baseFile`(기하 + 손가락까지 끝난 컬러본) / `file`(최종본). `persist` 미사용 | `store/usePdfWorkflowStore.ts` | [04편 §11](engines/04-onnx-worker-cache.md#11-이미지-3층-데이터-모델과-저장소--수명) |
 | 모델 저장 | Cache API `pdf-ocr-models-v1` (Hugging Face 커밋 고정 URL 3종 + SHA-256 검증). **IndexedDB 없음** | `utils/modelLoader.ts`, `utils/onnxModels.ts` | [04편 §11](engines/04-onnx-worker-cache.md#11-이미지-3층-데이터-모델과-저장소--수명) |
 | AI 실행 | `workers/onnxWorker.ts` 단일 promise 큐 + `Transferable(ArrayBuffer)` 제로카피. WebGPU 우선 → WASM 폴백 | `workers/onnxWorker.ts`, `utils/onnxWorkerClient.ts` | [04편](engines/04-onnx-worker-cache.md) |
-| PDF · OCR | `pdfjs-dist` 렌더 · `pdf-lib`(+fontkit) 조립 · 자체 `zip.ts` 다운로드 · Google Cloud Vision `5병렬` `TaskQueue`(30초) · BYOK | `utils/pdfEngine.ts`, `pdfToImages.ts`, `ocr.ts`, `taskQueue.ts`, `zip.ts` | [05편](engines/05-pdf-ocr-pipeline.md) |
-| 외부 호출 | 모델: Hugging Face CDN · jsDelivr(`onnxruntime-web@1.31.1`). 텍스트 인식: 사용자 본인 키로 Google Cloud Vision 직접 호출 | `utils/onnxModels.ts`, `utils/ocr.ts` | [04편](engines/04-onnx-worker-cache.md) · [05편](engines/05-pdf-ocr-pipeline.md) |
+| PDF · OCR | `pdfjs-dist` 렌더 · `pdf-lib`(+fontkit) 조립 · 자체 `zip.ts` 다운로드 · **무료 로컬 OCR**(tesseract.js · 123개 언어 중 최대 2개 · 워커 풀 모바일 2/데스크톱 4 · 180초 · 언어 캐시 `pdf-ocr-lang-v1` · 이탈 주의 배너) · **Google Cloud Vision** `5병렬` `TaskQueue`(30초) · BYOK · 전체화면 오버레이 편집기(기본 4배 · 원문 보기 · 박스 편집) | `utils/pdfEngine.ts`, `pdfToImages.ts`, `ocr.ts`, `localOcr.ts`, `localOcrLanguages.ts`, `taskQueue.ts`, `zip.ts` | [05편](engines/05-pdf-ocr-pipeline.md) |
+| 외부 호출 | 모델: Hugging Face CDN · jsDelivr(`onnxruntime-web@1.31.1`). 무료 OCR: 언어 데이터만 jsDelivr CDN 1회 다운로드(이후 Cache API). Google API: 사용자 본인 키로 Google Cloud Vision 직접 호출 | `utils/onnxModels.ts`, `utils/localOcrLanguages.ts`, `utils/ocr.ts` | [04편](engines/04-onnx-worker-cache.md) · [05편](engines/05-pdf-ocr-pipeline.md) |
 
 ### 목차
 
@@ -46,7 +46,7 @@
 
 ### 1.1 결론
 
-- **파일 원문은 브라우저를 떠나지 않는다.** 카메라 촬영 · 스캔 보정 · PDF 변환은 100% 브라우저 안에서 실행되고, 서버는 정적 자산(`index.html` · JS/CSS)만 서빙한다. 텍스트 인식만 사용자 본인 API 키로 브라우저가 Google Cloud Vision 에 직접 POST 한다(서버 미경유 · 키 서버 미저장).
+- **파일 원문은 브라우저를 떠나지 않는다.** 카메라 촬영 · 스캔 보정 · PDF 변환과 무료 텍스트 인식은 100% 브라우저 안에서 실행되고, 서버는 정적 자산(`index.html` · JS/CSS)만 서빙한다. Google API 텍스트 인식만 사용자 본인 API 키로 브라우저가 Google Cloud Vision 에 직접 POST 한다(서버 미경유 · 키 서버 미저장).
 - **AI 세션과 추론은 메인 스레드 밖(Worker)** 에 있다. `DocAligner`(4.8MB) · `UVDoc`(31.7MB) · `LaMa`(36.9MB) 세 모델의 다운로드 · 캐시 · SHA-256 · 세션 컴파일 · 전처리/후처리 · 추론이 모두 `workers/onnxWorker.ts` 안에서 하나의 큐로 직렬 실행된다.
 - **메인 스레드**는 UI(React 19 · Tailwind) · 전역 상태(Zustand 5) · Canvas 보정(`warpPerspective` · `applyScanFilter` · `detectEdgeSkinMask` · `projectInpaintToSource`) · 결과 캔버스 `putImageData`/JPEG 인코딩 · PDF 렌더링/조립(`pdfjs-dist` · `pdf-lib`) · OCR 큐(`TaskQueue`) · 다운로드(`zip.ts`)를 맡는다.
 - **저장소는 두 곳뿐**이다. ① 모델 바이트 → Cache API `pdf-ocr-models-v1`, ② 작업물 · 옵션 · API 키 → RAM(휘발성). IndexedDB · sessionStorage는 코드에 없다.
@@ -97,7 +97,7 @@ flowchart TB
 | 보정 연산 | `utils/docScan.ts` · `cameraScan.ts` · `fingerMask.ts` · `inpaintProjection.ts` | 0KB 모서리 감지, 4점 호모그래피 크롭, A4 정규화, 손가락 마스크, 그림자 · 필터, 역투영. `cornerSmoother.ts`(EMA · 자동 촬영 게이트) | 메인 |
 | AI 래퍼 | `utils/docAligner.ts` · `uvdoc.ts` · `lamaInpaint.ts` | 공개 API 시그니처 유지. 기본은 Worker 위임, Worker 불가 시 같은 `onnxMath.ts`로 메인 스레드 폴백 | 메인(오케스트레이션) |
 | AI 런타임 | `workers/onnxWorker.ts` · `utils/onnxWorkerClient.ts` · `onnxWorkerProtocol.ts` · `onnxMath.ts` · `onnxModels.ts` · `modelLoader.ts` · `modelProgressCopy.ts` · `ortMutex.ts` | 세션 준비 · 추론 · 전송 프로토콜 · 진행 문구 · 직렬화 락 | Worker(+클라이언트는 메인) |
-| PDF · 텍스트 인식 | `utils/pdfEngine.ts` · `pdfToImages.ts` · `pdfjs.ts` · `ocr.ts` · `taskQueue.ts` · `ocrError.ts` · `zip.ts` · `download.ts` | PDF 페이지 렌더링(썸네일 · 고해상도 돋보기 · 내보내기 · 미리보기), 이미지 → PDF 조립 · Searchable PDF 투명 텍스트 레이어, Google Vision OCR 5병렬 태스크 큐 · 오류 분류, ZIP 생성 · 다운로드 | 메인(+pdf.js 자체 워커, Vision 은 네트워크) |
+| PDF · 텍스트 인식 | `utils/pdfEngine.ts` · `pdfToImages.ts` · `pdfjs.ts` · `ocr.ts` · `localOcr.ts` · `localOcrLanguages.ts` · `taskQueue.ts` · `ocrError.ts` · `zip.ts` · `download.ts` | PDF 페이지 렌더링(썸네일 · 고해상도 돋보기 · 내보내기 · 미리보기), 이미지 → PDF 조립 · Searchable PDF 투명 텍스트 레이어, 무료 로컬 OCR(123개 언어 카탈로그 · 최대 2개 선택 · 적응형 워커 풀 2/4 · Cache API `pdf-ocr-lang-v1`), Google Vision OCR 5병렬 태스크 큐 · 오류 분류, 이미지 위 편집기, ZIP 생성 · 다운로드 | 메인(+pdf.js 자체 워커, Tesseract 워커 풀, Vision 은 네트워크) |
 
 ### 1.4 실행 위치 경계 — 한 표로
 
@@ -109,7 +109,8 @@ flowchart TB
 | LaMa 안전 여백 팽창 · 패치 크롭 · 전처리 · 추론 · 합성 | **Worker** | `handleLamaRun`, 결과 RGBA는 Transferable |
 | 호모그래피 · A4 정규화 · 그림자 · 필터 · 손가락 마스크 · 역투영 · JPEG 인코딩 | 메인 | [04편 §10](engines/04-onnx-worker-cache.md#10-메인-스레드에-남아-있는-구간-사실-그대로) 참고 |
 | PDF 렌더링(`pdfjs-dist`) · PDF 조립(`pdf-lib`) · ZIP(`zip.ts`) | 메인 (+ pdf.js 자체 워커) | [05편](engines/05-pdf-ocr-pipeline.md) |
-| 텍스트 인식 요청(`fetch`, 최대 5병렬) | 메인 → Google Cloud Vision | 서버 미경유 · 사용자 본인 키 |
+| 무료 텍스트 인식(로컬 워커 풀, 최대 2/4병렬) | 메인 → 브라우저 안(Tesseract.js 워커) | 언어 데이터만 jsDelivr CDN → Cache API `pdf-ocr-lang-v1` · 서버 미경유 |
+| Google API 텍스트 인식 요청(`fetch`, 최대 5병렬) | 메인 → Google Cloud Vision | 서버 미경유 · 사용자 본인 키 |
 
 ---
 
@@ -127,7 +128,7 @@ flowchart TB
 | ⑥ | 손가락 지우기 — 자동(기본 ON) · 모달 브러시 | 테두리 손가락 감지 · 패치 인페인팅 | `onnxruntime-web` — `LaMa` int4/int8 ONNX 36.9MB + 0KB `fingerMask` | `fingerMask.detectEdgeSkinMask` · `inpaintMask`, `lamaInpaint.inpaintWithLama`, `inpaintProjection.projectInpaintToSource`, `handleLamaRun` | 0KB 마스크 → 53px(2.2%) 팽창 → 512 패치 → 마스크 영역(+3px 페더)만 합성. `H⁻¹` 역투영으로 작업용 원본에 유지 | [03편](engines/03-lama-inpaint.md) |
 | ⑦ | 그림자 제거 · 스캔 필터 — 모달 · 일괄 (기본 ON · `'color'`) | 배경 나눗셈 그림자 제거 · 컬러/그레이/흑백 | Canvas 2D + 순수 TS (`docScan.ts`, 0KB) | `applyScanFilter`, `computeShadowGain` | 블록 75백분위 배경 이득(0.7~3.2) → `original` · `color` · `gray` · `bw` | [02편 §2.6](engines/02-uvdoc-dewarp.md) |
 | ⑧ | (공통) AI 실행 런타임 | 세션 컴파일 · 추론 직렬화 · 모델 캐시 | `onnxruntime-web@1.31.1`(WebGPU → WASM) · Cache API | `workers/onnxWorker.ts`, `onnxWorkerClient`, `onnxMath`, `modelLoader`, `onnxModels` | 단일 promise 큐, `Transferable`, `pdf-ocr-models-v1` 캐시 + SHA-256, 첫 다운로드 / 캐시 히트 문구, 0KB 폴백 | [04편](engines/04-onnx-worker-cache.md) |
-| ⑨ | 텍스트 인식 (`/ocr`, 선택) | OCR — Searchable PDF 용 텍스트 | Google Cloud Vision API(BYOK) + 자체 `TaskQueue` | `ocr.createOcrTask`, `taskQueue.TaskQueue`, `ocrError.classifyOcrError`, `OcrStep`, `OcrSettingsBar` | `DOCUMENT_TEXT_DETECTION` 5병렬 · 30초 타임아웃 · 슬라이딩 윈도우 · 실패 항목 선택 재시도(live) | [05편 §7](engines/05-pdf-ocr-pipeline.md) |
+| ⑨ | 텍스트 인식 (`/ocr`, 선택) | OCR — Searchable PDF 용 텍스트 (무료 로컬 · Google API) | 무료: `tesseract.js` 7 · 자체 워커 풀 + Cache API / Google API: Cloud Vision API(BYOK) + 자체 `TaskQueue` | `localOcr.createLocalOcrTask`, `localOcrLanguages`, `ocr.createOcrTask`, `taskQueue.TaskQueue`, `ocrError.classifyOcrError`, `OcrStep`, `OcrEngineCards`, `LocalOcrPanel`, `OcrSettingsBar`, `OcrOverlayEditor` | 엔진 카드 추천 한 줄 · 무료 123개 언어 중 최대 2개 · 모바일 2/PC 4 병렬 · 180초 · 상단 준비 토스트 · 이탈 주의 배너 · Google API `DOCUMENT_TEXT_DETECTION` 5병렬 · 30초 · 실패 항목 선택 재시도(실패 필터 전환 · live) · 이미지 위 편집기(기본 4배 · 원문 보기 · 박스 편집) | [05편 §7](engines/05-pdf-ocr-pipeline.md) |
 | ⑩ | PDF 변환 · 조립 (`/merge`) | 이미지 → PDF · PDF → 이미지 | `pdf-lib` 1.17.1 + `@pdf-lib/fontkit` 1.1.1 (+ `NotoSansKR-subset.ttf`), `pdfjs-dist` 6.5.438 | `pdfEngine.buildPdfFromImages`, `loadOcrFont`, `drawInvisibleTextLayer`, `pdfToImages.renderPdfPageRefsToImages`, `renderPdfPageHighRes` | 용지 · 방향 · 여백 조립 + 투명 텍스트 레이어(Searchable PDF) / 1x 1.5배 · 2x 3배 재렌더 | [05편 §3~§5](engines/05-pdf-ocr-pipeline.md) |
 | ⑪ | 다운로드 (`/complete`) | PDF · 이미지 ZIP 저장 | 자체 `zip.ts`(무압축 STORE) · `download.ts` · SweetAlert2 | `createZip`, `downloadBlob`, `CompleteStep.downloadZip`, `promptZipFileName` | PDF 는 Blob 그대로, 이미지는 선택 0장 전체 ZIP · 1장 즉시 · 2장 이상 ZIP + 파일명 입력 | [05편 §6](engines/05-pdf-ocr-pipeline.md) |
 
@@ -142,8 +143,9 @@ flowchart TB
 | Canvas 2D + 순수 TS | 0KB (의존성 0) | 0KB 모서리 감지 · 호모그래피 크롭 · A4 정규화 · 손가락 마스크 · `inpaintMask` · 그림자 · 필터 · 역투영 | `docScan.ts`, `fingerMask.ts`, `inpaintProjection.ts`, `cameraScan.ts` | [02편](engines/02-uvdoc-dewarp.md) · [03편](engines/03-lama-inpaint.md) |
 | `pdfjs-dist` | `6.5.438` | PDF 읽기 · 페이지 렌더링(썸네일 · 돋보기 · 내보내기 · 완료 미리보기) | `pdfjs.ts`, `pdfToImages.ts`, `PdfPreview.tsx` | [05편](engines/05-pdf-ocr-pipeline.md) |
 | `pdf-lib` + `@pdf-lib/fontkit` + `NotoSansKR-subset.ttf` | `1.17.1` / `1.1.1` / 서브셋 폰트 | 이미지 → PDF 조립 · Searchable PDF 투명 텍스트 레이어(폰트는 OCR 시에만 지연 로딩) | `pdfEngine.ts`, `MergeStep` | [05편](engines/05-pdf-ocr-pipeline.md) |
-| Google Cloud Vision API | — | `DOCUMENT_TEXT_DETECTION` 텍스트 인식(BYOK · 브라우저 직접 호출) | `ocr.ts` | [05편](engines/05-pdf-ocr-pipeline.md) |
-| 자체 `TaskQueue` · `zip.ts` | TS (의존성 0) | 5병렬 슬라이딩 윈도우 태스크 큐 / 무압축 STORE ZIP 생성기(외부 ZIP 라이브러리 없음) | `taskQueue.ts`, `zip.ts`, `CompleteStep` | [05편](engines/05-pdf-ocr-pipeline.md) |
+| `tesseract.js` | `7.0.0` (동적 import 지연 로딩) | 무료(기본 품질) 브라우저 로컬 텍스트 인식 · 123개 언어 카탈로그 중 최대 2개 · 적응형 워커 풀 2/4 | `localOcr.ts`, `localOcrLanguages.ts` | [05편 §7.0.1](engines/05-pdf-ocr-pipeline.md) |
+| Google Cloud Vision API | — | `DOCUMENT_TEXT_DETECTION` 텍스트 인식(BYOK · 브라우저 직접 호출 · 5병렬) | `ocr.ts` | [05편](engines/05-pdf-ocr-pipeline.md) |
+| 자체 `TaskQueue` · `zip.ts` | TS (의존성 0) | 슬라이딩 윈도우 태스크 큐(Google API 5병렬 · 무료 로컬 워커 풀) / 무압축 STORE ZIP 생성기(외부 ZIP 라이브러리 없음) | `taskQueue.ts`, `zip.ts`, `CompleteStep` | [05편](engines/05-pdf-ocr-pipeline.md) |
 | `sweetalert2` | `11.27.0` | 확인 · 안내 · ZIP 파일명 입력 모달 | `alerts.ts`, `ScanEnhanceModal`, `CompleteStep` | [05편 §6](engines/05-pdf-ocr-pipeline.md) |
 
 ---
@@ -171,6 +173,7 @@ flowchart TB
 | 저장소 | 무엇을 | 수명 | 상세 |
 | --- | --- | --- | --- |
 | **Cache API `pdf-ocr-models-v1`** | 모델 바이트 3종 (합계 **73,381,955 B ≈ 70.0 MiB · 약 73.4 MB**) — 커밋 고정 URL + SHA-256 | 탭 닫기 · 새로고침 · 재배포에도 유지. 브라우저 데이터 삭제 시 사라짐 | [04편 §11.2~11.3](engines/04-onnx-worker-cache.md) |
+| **Cache API `pdf-ocr-lang-v1`** | 무료 OCR 언어 데이터 `{code}.traineddata.gz` (언어당 약 0.4~3.4MB · 고른 언어만) — jsDelivr CDN, 단일 비행 다운로드 | 위와 같이 브라우저에 유지. IndexedDB 미사용 | [05편 §7.0.1](engines/05-pdf-ocr-pipeline.md) |
 | **RAM — Zustand** `usePdfWorkflowStore` · `useScanQueueStore` | 3층 File · `previewUrl` ObjectURL · 옵션 · `ocrApiKey` · `ocrPages` · `result` · 큐 상태 · `modelProgress` | 새로고침 · 탭 닫기 시 사라짐(SPA 라우트 이동은 유지) | [04편 §11.3](engines/04-onnx-worker-cache.md) |
 | **RAM — 모달 로컬** | `workingSource` · `geomCanvas` · `currentCanvas`(최대 1697×2400 RGBA ≈ 16.3MB/장) · UVDoc 캐시 · 마스크 · Undo 스택(최대 20) | 모달이 열려 있는 동안 | [04편 §11.3](engines/04-onnx-worker-cache.md) |
 | **RAM — Worker 세션** | `sessions: Map<OnnxModelId, SessionEntry>` · `webgpuBlocked` · 메인 미러(`readyProviders` · `SESSION_HANDLES` · `pending`) | Worker 종료 · 새로고침 시 사라져 **재컴파일**(네트워크 0, `initializing`) | [04편 §11.4](engines/04-onnx-worker-cache.md) |
@@ -179,7 +182,7 @@ flowchart TB
 | **sessionStorage** | **없음** (코드 전체 사용 0건) | — | [04편 §11.3](engines/04-onnx-worker-cache.md) |
 | **localStorage** | 스타터 인증 골격의 `accessToken` **읽기**만(`api/client.ts`). 스캔 엔진 · OCR 은 읽지도 쓰지도 않음 | — | [04편 §11.3](engines/04-onnx-worker-cache.md) |
 | **서버** | 스캔 이미지 · 보정 결과 · OCR 텍스트 **전송 안 함**. 정적 자산(HTML/JS/CSS)만 서빙 | — | [04편 §11.3](engines/04-onnx-worker-cache.md) |
-| **Google Cloud Vision** | 텍스트 인식만, 사용자 API 키로 브라우저가 직접 POST. 파일 저장 없음 | — | [05편 §7](engines/05-pdf-ocr-pipeline.md) |
+| **Google Cloud Vision** | Google API 텍스트 인식만, 사용자 API 키로 브라우저가 직접 POST. 파일 저장 없음 | — | [05편 §7](engines/05-pdf-ocr-pipeline.md) |
 
 ### 3.4 Web Worker 비차단 실행 요약
 
@@ -199,27 +202,27 @@ flowchart TB
 | [02. 곡면 문서 펴기 & 재크롭](engines/02-uvdoc-dewarp.md) | `UVDoc` · `uvdoc.ts` · `docScan.ts` · `useScanQueueStore.ts` · `ScanEnhanceModal.tsx` | 파이프라인 ①~⑥ 상세 표 · A4 정규화 · 호모그래피 · UVDoc 입출력 · `cropWanted` 분기(흐름도) · 모달 실행 순서(시퀀스) · 그림자 · 필터 · `DEFAULT_SCAN_QUEUE_OPTIONS` · 일괄 큐 vs 모달 · 진행 표시 · 트레이드오프 · FAQ Q4 · Q5 · Q10 | `UVDOC_INPUT 712×488` · 그리드 `[1,2,45,31]` · `UVDOC_MAX_OUTPUT_SIDE = 2400` · `A4_LONG_SIDE = 2400` · `A4_SHORT_SIDE = 1697` · `useUvdoc` 기본 `false` · 그림자 이득 `0.7~3.2` · 필터 `'color'` |
 | [03. 손가락 지우기](engines/03-lama-inpaint.md) | `fingerMask.ts` · `lamaInpaint.ts` · `inpaintProjection.ts` · `LaMa` · `FingerProgressBanner.tsx` | 0KB 마스크 `detectEdgeSkinMask` · LaMa 패치 워크플로우 ⓪~④ · 0KB 폴백 `inpaintMask` · 진행 표시 · `H⁻¹` 역투영 규칙과 예외(흐름도) · 트레이드오프 · FAQ Q2 | `borderRatio = 0.14` · `fingerHaloRadius` 6~10px · `FINGER_SAFETY_MARGIN_RATIO = 0.022`(2400px에서 53px) · `LAMA_INPUT_SIZE = 512` · `FEATHER_RADIUS = 3` · `disable_quant_qdq: '1'` |
 | [04. ONNX Runtime Web · Web Worker · Cache API](engines/04-onnx-worker-cache.md) | `onnxWorker.ts` · `onnxMath.ts` · `onnxWorkerClient.ts` · `onnxWorkerProtocol.ts` · `onnxModels.ts` · `modelLoader.ts` · `modelProgressCopy.ts` · `ortMutex.ts` | 파일 분리 · 메시지 흐름(시퀀스) · 프로토콜 · 타임아웃 표 · Worker 내부 구조 · WebGPU → WASM 폴백표 · `Transferable` 흐름 · 타임아웃 · 취소 · 폴백 · 첫 다운로드 vs 캐시 히트 배너 · 남은 메인 스레드 구간 · 이미지 3층 데이터 모델 · 모델 3종 · Cache API · 저장소 수명 매트릭스 · RAM 세션 stateDiagram · 트레이드오프 · FAQ Q6 ~ Q9 | `pdf-ocr-models-v1` · 73,381,955 B · SHA-256 · `LOAD 15분` · `LAMA 20분` · `UVDOC 5분` · `DOCALIGNER 2분` · `PROGRESS_EMIT_INTERVAL_MS = 80` · `numThreads = 1` |
-| [05. PDF 렌더링 · 조립 & Google Cloud Vision OCR](engines/05-pdf-ocr-pipeline.md) | `pdfjs-dist` · `pdf-lib` · `@pdf-lib/fontkit` · `zip.ts` · `download.ts` · `ocr.ts` · `taskQueue.ts` · `ocrError.ts` · `OcrStep.tsx` · `MergeStep.tsx` · `CompleteStep.tsx` · `PdfPreview.tsx` | 전체 흐름(흐름도) · `pdfjs-dist` 렌더(문서 열기 · 상수 · 썸네일 · 돋보기 · 내보내기 · `PdfPreview`) · `pdf-lib` 조립(A4 · 여백 · 방향 · 임베드 · 투명 텍스트 레이어) · PDF → Image 변환 · 완료 · 다운로드(`zip.ts` 무압축 · `download.ts`) · Vision OCR(BYOK · 요청 · 응답 파싱 · `TaskQueue` · `OcrStep` 흐름 시퀀스 · 오류 분류 · 화면 표시) · 트레이드오프 · 예정 · 미구현 · FAQ | `RENDER_SCALE 1.5 / 3` · `THUMBNAIL_MAX_DIM = 480` · `ZOOM_HIGH_RES_MAX_DIM = 1800` · A4 `[595.28, 841.89]` · 여백 `0 · 18 · 36` · `PX_TO_PT = 72/96` · `OCR_MAX_CONCURRENCY = 5` · `OCR_REQUEST_TIMEOUT_MS = 30_000` · `DOCUMENT_TEXT_DETECTION` · ZIP STORE(`0x04034b50`) |
+| [05. PDF 렌더링 · 조립 & 텍스트 인식 OCR](engines/05-pdf-ocr-pipeline.md) | `pdfjs-dist` · `pdf-lib` · `@pdf-lib/fontkit` · `zip.ts` · `download.ts` · `localOcr.ts` · `localOcrLanguages.ts` · `ocr.ts` · `taskQueue.ts` · `ocrError.ts` · `OcrStep.tsx` · `ocr/*` · `MergeStep.tsx` · `CompleteStep.tsx` · `PdfPreview.tsx` | 전체 흐름(흐름도) · `pdfjs-dist` 렌더 · `pdf-lib` 조립 · PDF → Image 변환 · 완료 · 다운로드 · 무료 로컬 OCR(엔진 카드 추천 가이드 · 123개 언어 · 최대 2개 · 워커 풀 2/4 · 캐시 · 준비 토스트 · 이탈 주의) · Google API Vision OCR(BYOK · `TaskQueue` · 오류 분류) · 화면 표시(실패 필터 재시도 · 전체화면 이미지 위 편집기) · 트레이드오프 · 예정 · 미구현 · FAQ | `RENDER_SCALE 1.5 / 3` · `THUMBNAIL_MAX_DIM = 480` · `ZOOM_HIGH_RES_MAX_DIM = 1800` · `LOCAL_OCR_LANGUAGE_CATALOG = 123` · `LOCAL_OCR_MAX_SELECTED = 2` · `LOCAL_OCR_MOBILE_MAX_WORKERS = 2` · `LOCAL_OCR_DESKTOP_MAX_WORKERS = 4` · `LOCAL_OCR_TASK_TIMEOUT_MS = 180_000` · `pdf-ocr-lang-v1` · `ZOOM_STEPS [100..400]`(기본 400%) · `OCR_MAX_CONCURRENCY = 5` · `OCR_REQUEST_TIMEOUT_MS = 30_000` |
 
 ---
 
 ## 5. 예정 · 미구현 (현재 코드에 없음)
 
-아래 항목은 [`.docs/architecture.md`](architecture.md)의 설계 문서 또는 로드맵에만 있으며 **이 매뉴얼의 기준 커밋 `e58d585` 코드에는 구현되어 있지 않다.** 문서를 읽을 때 "구현됨"으로 오해하지 않도록 명시한다.
+아래 항목은 [`.docs/architecture.md`](architecture.md)의 설계 문서 또는 로드맵에만 있으며 **이 매뉴얼의 기준 커밋 `303a6b7` 코드에는 구현되어 있지 않다.** 문서를 읽을 때 "구현됨"으로 오해하지 않도록 명시한다.
 
 | 항목 | 상태 | 비고 |
 | --- | --- | --- |
-| Google OAuth 로그인 · Google Drive `drive.appdata` 동기화(선택적 PIN E2EE) | **예정** | 백엔드는 스타터 데모 세션(`domain/auth`) 골격만 있다. 스캔 엔진은 로그인을 쓰지 않는다 |
+| Google OAuth 로그인 · Google Drive `drive.appdata` 동기화 | **부분 구현 — 프론트 전용 Google OAuth(GIS)** | API 키 `drive.appdata` 동기화 · 완성 PDF `drive.file` 저장은 프론트에 구현됐다(실계정 실사용 테스트는 예정). 백엔드 세션(`domain/auth`)은 스타터 골격만 있고, 스캔 엔진은 로그인을 쓰지 않는다 |
 | 서버 회원 · 작업 메타 · `PROCESSING_LOGS` 저장 | **예정** | 서버 DB · API 스켈레톤만 있음. 스캔 이미지는 서버로 보내지 않는다 |
-| Oracle Cloud Always Free + Podman Compose + Caddy 배포, GitHub Actions → GHCR CI/CD | **예정** | `.github/workflows` · `Dockerfile` · `compose.yaml` · `Caddyfile` 미생성 |
-| PWA · 서비스 워커 오프라인 캐시 | **미구현** | 요구사항 `FR-040` |
+| Oracle Cloud Always Free + Podman Compose + Caddy 배포, GitHub Actions → GHCR CI/CD | **예정** | 프론트는 Cloudflare Pages(`main` push 자동 배포 · `pdf.oxstone.net`)에 공개됐고, Oracle VM(`pdf-ocr-server`)은 용량 대기 중이다 |
+| PWA · 서비스 워커 오프라인 캐시 | **구현됨** | `vite-plugin-pwa@2.0.0`(`autoUpdate`) · 앱 셸 precache(모델 · 언어 데이터 · `.wasm` 제외) |
 | Word ↔ PDF 변환 | **미구현(1차 MVP 제외)** | `FR-004` |
 | MediaPipe Hand Landmarker 손 감지 | **미검토 후보 · 코드 없음** | 현재 손가락 자동 마스크는 0KB `detectEdgeSkinMask` 하나뿐 |
 | 선 편차 기반 곡면 보정(경량 OpenCV.js 등) | **후보 · 코드 없음** | 현재 곡면 보정은 UVDoc 단독 |
 | `@aiif/docscan` 패키지 · OpenCV.js | **미도입** | 모서리 감지는 DocAligner + 0KB TS |
-| IndexedDB 기반 저장 | **없음** | 작업물 · 옵션 모두 RAM 전용 |
+| IndexedDB 기반 저장 | **없음** | 작업물 · 옵션 모두 RAM 전용 · 무료 OCR 언어 데이터는 Cache API `pdf-ocr-lang-v1` |
 | LLM OCR 보조 | **미구현** | 요구사항 `FR-020` |
-| 기존 텍스트 내장 PDF 의 텍스트 레이어 추출 · OCR 오버레이 보기 · PDF 병합 · 분할 · 회전 편집 | **미구현** | [05편 §9](engines/05-pdf-ocr-pipeline.md) 참고 |
+| 기존 텍스트 내장 PDF 의 텍스트 레이어 추출 · PDF 병합 · 분할 · 회전 편집 | **미구현** | OCR 오버레이 보기 · 편집은 2027-01-01 구현됐다(`OcrOverlayEditor`). [05편 §9](engines/05-pdf-ocr-pipeline.md) 참고 |
 | 광고 · 월 구독 수익화 | **보류** | 무료 공개 유지 |
 
 ---
