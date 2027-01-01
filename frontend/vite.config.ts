@@ -82,7 +82,16 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,ico,svg,png,woff2}'],
         // og-image · 가이드 전체(`/guide/**` 의 안내 이미지와 가이드 HTML — 정적 SEO 페이지)는
         // 앱 셸 precache 에서 뺀다 — 필요할 때만 불러온다.
-        globIgnores: ['**/og-image.png', '**/guide/**'],
+        // 가이드 본문의 7개 언어 지연 청크(`scannedPdf-*` · `handwriting-*` · `bookScan-*` · `freeVsGoogle-*`)도
+        // 라우트 진입 시 그 글·그 언어만 내려받도록 precache 에서 뺀다(28개 청크가 앱 셸 다운로드를 불리지 않게).
+        globIgnores: [
+          '**/og-image.png',
+          '**/guide/**',
+          '**/assets/scannedPdf-*.js',
+          '**/assets/handwriting-*.js',
+          '**/assets/bookScan-*.js',
+          '**/assets/freeVsGoogle-*.js',
+        ],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//],
         cleanupOutdatedCaches: true,

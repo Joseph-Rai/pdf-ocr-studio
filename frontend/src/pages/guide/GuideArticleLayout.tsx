@@ -194,7 +194,8 @@ function renderBlock(block: GuideBlock, key: number): ReactNode {
  * - 상단 앱 헤더 + 스크롤해도 붙는 뒤로 가기 바(`가이드 목록` → `/guide/`)
  * - 히어로(제목 · 요약 · 업데이트 날짜 · 읽는 시간) → 빠른 요약 → 목차 → 본문 섹션
  * - 자주 묻는 질문(접기/펼치기) → 다음 가이드 카드 → 하단 CTA(`/upload`) → 공용 푸터
- * - 제목 · 요약 · 틀 문구는 7개 언어 `messages_*.properties`, 본문 원고는 한국어(`guide/articles`).
+ * - 제목 · 요약 · 틀 문구는 7개 언어 `messages_*.properties`, 본문은 글 × 언어별 지연 청크(`guide/articles`)에서
+ *   현재 앱 언어(`i18n.language`)로 불러온다 — 언어를 바꾸면 새로고침 없이 본문이 그 자리에서 전환된다.
  */
 export default function GuideArticleLayout({
   entry,
@@ -214,14 +215,18 @@ export default function GuideArticleLayout({
   const accent = GUIDE_ACCENTS[entry.accent];
   const Icon = GUIDE_ICONS[entry.id];
 
-  // 문서 <title> · 메타 설명 · canonical · OG 를 이 글에 맞춘다(떠나면 원래대로).
+  // 문서 <title> · 메타 설명 · canonical · OG 를 이 글에 맞춘다(언어 전환 시에도 새 언어 문구로, 떠나면 원래대로).
   useEffect(() => {
     setDocumentMetaOverride({
       title: `${title} | Oxstone PDF OCR`,
       description: summary,
     });
-    window.scrollTo(0, 0);
   }, [title, summary]);
+
+  // 글을 새로 열 때만 맨 위로 — 같은 글에서 언어만 바꿀 때는 읽던 위치를 지킨다(섹션 id 는 모든 언어가 같다).
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [entry.id]);
 
   useEffect(() => () => setDocumentMetaOverride(null), []);
 

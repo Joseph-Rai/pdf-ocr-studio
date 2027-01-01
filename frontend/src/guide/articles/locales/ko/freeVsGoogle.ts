@@ -1,11 +1,11 @@
-import type { GuideArticle } from './types';
+import type { GuideArticle } from '../../types';
 
 /** `/guide/free-vs-google-ocr/` — 무료 기본 OCR vs Google API 고품질 OCR, 언제 뭘 쓸까? */
 export const freeVsGoogleArticle: GuideArticle = {
   id: 'freeVsGoogle',
   quickSummary: [
     '무료 기본은 API 키 없이 브라우저에서 처리하고, Google API는 인쇄체+손글씨에 자동 언어 감지로 더 정확합니다.',
-    '무료 기본은 AI가 브라우저 안에서 인쇄체를 읽고, 검색 가능한 콤보에서 언어 하나(영어 포함)를 고릅니다. Google API는 월 1,000페이지까지 무료(결제 계정 연결 필요)입니다.',
+    '무료 기본은 AI가 브라우저 안에서 인쇄체를 읽고, 검색 가능한 콤보에서 언어 하나를 고릅니다(영어는 기본으로 함께 인식됩니다). Google API는 월 1,000페이지까지 무료(결제 계정 연결 필요)입니다.',
     '손글씨는 무료 기본에서 거의 인식되지 않고, 속도도 Google API가 비교되지 않을 만큼 빠릅니다.',
     '무료 기본은 파일이 브라우저 밖으로 나가지 않고, Google API는 실행한 페이지만 Google Cloud Vision으로 직접 전송됩니다.',
   ],
@@ -47,7 +47,7 @@ export const freeVsGoogleArticle: GuideArticle = {
               '인쇄체 · 손글씨의 언어를 자동 감지',
             ],
             ['잘하는 문서', '또렷한 인쇄체 · 소량 문서', '손글씨, 표 · 도장이 섞인 양식, 여러 언어가 섞인 문서, 대량 문서'],
-            ['속도', '첫 사용 때 인식 모델을 한 번 내려받은 뒤 기기에서 한 장씩 순서대로 처리 — 장당 몇 초 이상 걸릴 수 있음', '여러 장을 나눠서 동시에 요청 — 무료보다 훨씬 빠름'],
+            ['속도', '첫 사용 때 인식 모델을 한 번 내려받은 뒤 기기에서 한 장씩 순서대로 처리 — 장당 몇 초 이상 걸릴 수 있음', '여러 장을 최대 5장씩 동시에 요청 — 무료보다 훨씬 빠름'],
             ['키 보관', '해당 없음', '임시(미저장, 탭 메모리) 또는 내 Google Drive 앱 전용 폴더'],
           ],
         },
@@ -256,3 +256,5 @@ export const freeVsGoogleArticle: GuideArticle = {
     },
   ],
 };
+
+export default freeVsGoogleArticle;

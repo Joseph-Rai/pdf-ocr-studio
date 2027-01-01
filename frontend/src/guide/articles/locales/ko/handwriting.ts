@@ -1,4 +1,4 @@
-import type { GuideArticle } from './types';
+import type { GuideArticle } from '../../types';
 
 /** `/guide/handwriting-ocr-tips/` — 손글씨 노트·인쇄물 사진, 글자 인식 잘 되게 찍는 팁 */
 export const handwritingArticle: GuideArticle = {
@@ -178,3 +178,5 @@ export const handwritingArticle: GuideArticle = {
     },
   ],
 };
+
+export default handwritingArticle;

@@ -1,4 +1,4 @@
-import type { GuideArticle } from './types';
+import type { GuideArticle } from '../../types';
 
 /** `/guide/book-scan-mobile-guide/` — 스마트폰으로 책·문서 깔끔하게 스캔하는 법 */
 export const bookScanArticle: GuideArticle = {
@@ -160,7 +160,7 @@ export const bookScanArticle: GuideArticle = {
       blocks: [
         {
           type: 'paragraph',
-          text: '책 전체를 손으로 필기한 노트라면 손글씨 인식(Google API)을, 인쇄체 책이라면 무료 기본 인식이나 Google API를 고르면 됩니다. 무료 기본은 검색 가능한 콤보에서 언어 하나(영어 포함)를 골라 쓰고 또렷한 인쇄체 소량 문서에 맞지만, 책처럼 장수가 많으면 훨씬 빠른 Google API가 편합니다. 인식이 끝나면 결과를 검색 가능한 PDF로 저장해 단어 검색과 복사가 되는 디지털 문서로 만들 수 있습니다.',
+          text: '책 전체를 손으로 필기한 노트라면 손글씨 인식(Google API)을, 인쇄체 책이라면 무료 기본 인식이나 Google API를 고르면 됩니다. 무료 기본은 검색 가능한 콤보에서 언어 하나를 골라 쓰고(영어는 기본으로 함께 인식됩니다) 또렷한 인쇄체 소량 문서에 맞지만, 책처럼 장수가 많으면 훨씬 빠른 Google API가 편합니다. 인식이 끝나면 결과를 검색 가능한 PDF로 저장해 단어 검색과 복사가 되는 디지털 문서로 만들 수 있습니다.',
         },
         {
           type: 'paragraph',
@@ -199,3 +199,5 @@ export const bookScanArticle: GuideArticle = {
     },
   ],
 };
+
+export default bookScanArticle;

@@ -1,4 +1,4 @@
-import type { GuideArticle } from './types';
+import type { GuideArticle } from '../../types';
 
 /** `/guide/scanned-pdf-to-searchable-pdf/` — 스캔 PDF를 검색·복사 가능한 PDF로 만드는 법 */
 export const scannedPdfArticle: GuideArticle = {
@@ -53,7 +53,7 @@ export const scannedPdfArticle: GuideArticle = {
         {
           type: 'list',
           items: [
-            '**무료 기본(브라우저 처리)**: API 키가 필요 없고, 검색 가능한 콤보에서 고른 언어 하나(영어 포함)로 AI가 브라우저 안에서 인쇄체를 읽습니다. 또렷한 인쇄체 · 한 가지 언어 문서 · 소량 문서에 잘 맞습니다. 대신 Google API보다 느려서 장당 몇 초 이상 걸릴 수 있습니다.',
+            '**무료 기본(브라우저 처리)**: API 키가 필요 없고, 검색 가능한 콤보에서 고른 언어 하나로 AI가 브라우저 안에서 인쇄체를 읽습니다. 영어는 기본으로 함께 인식됩니다. 또렷한 인쇄체 · 한 가지 언어 문서 · 소량 문서에 잘 맞습니다. 대신 Google API보다 느려서 장당 몇 초 이상 걸릴 수 있습니다.',
             '**Google API(고품질)**: 내 Google Cloud Vision API 키를 쓰며 인쇄체와 손글씨를 인식하고 언어를 자동 감지합니다. 여러 장을 나눠 동시에 처리해 속도가 훨씬 빠릅니다. 월 1,000페이지까지 무료이고, 쓰려면 결제 계정(카드) 연결이 필요합니다.',
             '**건너뛰기**: 텍스트 인식 없이 이미지 PDF로만 합칠 수도 있습니다.',
           ],
@@ -223,3 +223,5 @@ export const scannedPdfArticle: GuideArticle = {
     },
   ],
 };
+
+export default scannedPdfArticle;
