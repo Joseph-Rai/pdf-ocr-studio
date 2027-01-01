@@ -1,4 +1,5 @@
 import type { OcrPageResult } from '../store/usePdfWorkflowStore';
+import i18n from '../i18n';
 import { TaskHttpError, type QueuedPostTask } from './taskQueue';
 
 export interface OcrLine {
@@ -88,7 +89,7 @@ const RPC_CODE_TO_HTTP: Record<number, number> = {
 function visionResponseError(response: VisionSingleResponse | undefined): TaskHttpError | null {
   const error = response?.error;
   if (!error || (!error.message && !error.status && error.code === undefined)) return null;
-  const message = error.message ?? 'Google Vision API가 이미지 인식에 실패했습니다.';
+  const message = error.message ?? i18n.t('ocr.error.visionFailed');
   const httpStatus = typeof error.code === 'number' ? RPC_CODE_TO_HTTP[error.code] : undefined;
   const head = [httpStatus !== undefined ? `HTTP ${httpStatus}` : 'HTTP 200', error.status]
     .filter(Boolean)
@@ -108,7 +109,11 @@ async function blobToBase64(blob: Blob): Promise<string> {
       const dataUrl = String(reader.result ?? '');
       resolve(dataUrl.slice(dataUrl.indexOf(',') + 1));
     };
-    reader.onerror = () => reject(new Error('이미지를 읽지 못했습니다.'));
+    reader.onerror = () => {
+      const failure = new Error(i18n.t('ocr.error.readImageFailed'));
+      failure.name = 'ImageReadError';
+      reject(failure);
+    };
     reader.readAsDataURL(blob);
   });
 }
@@ -135,11 +140,11 @@ export async function createOcrTask(
   signal?: AbortSignal,
 ): Promise<OcrQueuedTask> {
   if (signal?.aborted) {
-    throw new DOMException('텍스트 인식이 취소되었습니다.', 'AbortError');
+    throw new DOMException(i18n.t('ocr.error.aborted'), 'AbortError');
   }
   const base64 = await blobToBase64(item.file);
   if (signal?.aborted) {
-    throw new DOMException('텍스트 인식이 취소되었습니다.', 'AbortError');
+    throw new DOMException(i18n.t('ocr.error.aborted'), 'AbortError');
   }
 
   const request: Omit<RequestInit, 'signal'> = {

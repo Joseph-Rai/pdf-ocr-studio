@@ -1,6 +1,7 @@
-import { ko } from '../../i18n/ko';
+import { useTranslation } from 'react-i18next';
 
 export default function Logo({ compact = false }: { compact?: boolean }) {
+  const { t } = useTranslation();
   return (
     <div className="flex items-center gap-2.5">
       <img
@@ -13,7 +14,7 @@ export default function Logo({ compact = false }: { compact?: boolean }) {
           PDF OCR <span className="text-blue-600">Studio</span>
         </span>
         {!compact && (
-          <span className="mt-1 hidden text-[11px] font-medium text-slate-400 sm:block">{ko.trustBadge}</span>
+          <span className="mt-1 hidden text-[11px] font-medium text-slate-400 sm:block">{t('app.trustBadge')}</span>
         )}
       </span>
     </div>

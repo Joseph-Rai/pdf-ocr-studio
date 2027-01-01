@@ -1,4 +1,5 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import type { UserResponse } from '../api/auth';
 import { useMe } from '../hooks/useAuth';
 
@@ -15,12 +16,13 @@ export interface AuthOutletContext {
  */
 export default function AuthLayout() {
   const location = useLocation();
+  const { t } = useTranslation();
   const { data: user, isLoading, isError } = useMe();
 
   if (isLoading) {
     return (
       <div className="auth-loading legacy-scope" role="status">
-        인증 정보를 확인하는 중...
+        {t('auth.checking')}
       </div>
     );
   }

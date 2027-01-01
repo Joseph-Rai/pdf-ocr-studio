@@ -1,4 +1,5 @@
 import { Check, RotateCcw, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import Button from '../../ui/Button';
 import { cn } from '../../../utils/cn';
 import type { WorkflowFile } from '../../../store/usePdfWorkflowStore';
@@ -28,6 +29,7 @@ export default function OcrRetryPicker({
   onCancel,
   onRetrySelected,
 }: OcrRetryPickerProps) {
+  const { t } = useTranslation();
   return (
     <section
       data-testid="ocr-retry-picker"
@@ -37,13 +39,12 @@ export default function OcrRetryPicker({
         <div className="min-w-0 mr-auto">
           <h2 className="flex items-center gap-1.5 text-[13px] font-bold text-slate-900 md:text-sm">
             <RotateCcw className="h-3.5 w-3.5 text-blue-600" aria-hidden />
-            다시 시도할 실패 항목 선택
+            {t('ocr.retryPicker.title')}
           </h2>
           <p className="mt-0.5 break-keep text-[11.5px] text-slate-500 md:text-[13px]">
-            기본으로 실패한 항목이 모두 선택되어 있습니다. 선택한 항목은 지금 실행 중인 큐에 바로 다시
-            들어갑니다.{' '}
+            {t('ocr.retryPicker.desc')}{' '}
             <span data-testid="retry-selection-count" className="font-semibold text-blue-700">
-              {failedTasks.length}개 중 {selectedRetryCount}개 선택됨
+              {t('ocr.retryPicker.count', { 0: failedTasks.length, 1: selectedRetryCount })}
             </span>
           </p>
         </div>
@@ -54,7 +55,7 @@ export default function OcrRetryPicker({
             onClick={onToggleAll}
             className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11.5px] font-semibold text-slate-600 shadow-sm transition-colors hover:border-blue-200 hover:text-blue-600"
           >
-            {allRetriesSelected ? '전체 해제' : '전체 선택'}
+            {allRetriesSelected ? t('ocr.retryPicker.clearAll') : t('ocr.retryPicker.selectAll')}
           </button>
           <Button
             variant="secondary"
@@ -63,7 +64,7 @@ export default function OcrRetryPicker({
             onClick={onCancel}
             icon={<X className="h-3.5 w-3.5" aria-hidden />}
           >
-            취소
+            {t('action.cancel')}
           </Button>
           <Button
             size="sm"
@@ -72,7 +73,7 @@ export default function OcrRetryPicker({
             disabled={selectedRetryCount === 0}
             icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden />}
           >
-            선택한 {selectedRetryCount}개 다시 시작
+            {t('ocr.retry.start', { 0: selectedRetryCount })}
           </Button>
         </div>
       </div>
@@ -90,7 +91,11 @@ export default function OcrRetryPicker({
                 type="button"
                 role="checkbox"
                 aria-checked={checked}
-                aria-label={`${task.order}번 ${task.fileName} 다시 시도 ${checked ? '선택 해제' : '선택'}`}
+                aria-label={t('ocr.retryPicker.aria', {
+                  0: task.order,
+                  1: task.fileName,
+                  2: checked ? t('ocr.retryPicker.ariaDeselect') : t('ocr.retryPicker.ariaSelect'),
+                })}
                 data-testid="retry-tile"
                 data-file-id={task.fileId}
                 data-selected={checked ? 'true' : 'false'}

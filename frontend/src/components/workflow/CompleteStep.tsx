@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import i18n from '../../i18n';
 import {
   Check,
   CheckCircle2,
@@ -24,7 +26,6 @@ import { GoogleDriveLogo } from './ocr/GoogleKeySync';
 import { usePdfWorkflowStore, type GeneratedImage } from '../../store/usePdfWorkflowStore';
 import { useGoogleAuthStore } from '../../store/useGoogleAuthStore';
 import { usePwaInstallStore } from '../../store/usePwaInstallStore';
-import { ko } from '../../i18n/ko';
 import { cn } from '../../utils/cn';
 import { trackEvent } from '../../utils/analytics';
 import { promptZipFileName } from '../../utils/alerts';
@@ -56,8 +57,8 @@ function SummaryRow({
 
 /** 다운로드 버튼 라벨 — `downloading` 이면 `준비 중…`, `done` 이면 `완료` */
 function downloadLabel(state: DownloadFeedbackState, idleLabel: string): string {
-  if (state === 'downloading') return '준비 중…';
-  if (state === 'done') return '완료';
+  if (state === 'downloading') return i18n.t('complete.preparing');
+  if (state === 'done') return i18n.t('action.done');
   return idleLabel;
 }
 
@@ -67,10 +68,15 @@ const DOWNLOAD_DONE_CLASS =
 
 /** 이미지 타일 1장 아래의 개별 다운로드 버튼 — 클릭 시 스피너 → 체크(✓) → 2초 뒤 원래 아이콘으로 돌아간다. */
 function ImageDownloadButton({ image }: { image: GeneratedImage }) {
+  const { t } = useTranslation();
   const { state, run } = useDownloadFeedback();
   return (
     <IconButton
-      label={state === 'done' ? `${image.name} 다운로드 완료` : `${image.name} 다운로드`}
+      label={
+        state === 'done'
+          ? t('complete.imageDownloadDone', { 0: image.name })
+          : t('complete.imageDownload', { 0: image.name })
+      }
       size="sm"
       tone={state === 'done' ? 'success' : 'primary'}
       data-testid="done-image-download"
@@ -96,6 +102,7 @@ function ImageDownloadButton({ image }: { image: GeneratedImage }) {
 
 export default function CompleteStep() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const { result, reset } = usePdfWorkflowStore();
   const isInstalled = usePwaInstallStore((state) => state.isInstalled);
   const openInstallGuide = usePwaInstallStore((state) => state.openGuide);
@@ -227,7 +234,7 @@ export default function CompleteStep() {
     const google = useGoogleAuthStore.getState();
     if (!google.isConfigured) {
       setDriveStatus('error');
-      setDriveMessage('Google Drive 저장 기능이 아직 설정되지 않았어요.');
+      setDriveMessage(t('complete.driveNotConfigured'));
       trackEvent('drive_save', { status: 'error' });
       return;
     }
@@ -260,14 +267,16 @@ export default function CompleteStep() {
       setDriveMessage(
         error instanceof GoogleDriveError
           ? error.message
-          : 'Google Drive에 저장하지 못했어요. 잠시 후 다시 시도해 주세요.',
+          : t('complete.driveError'),
       );
     }
   };
 
-  const defaultPdfLabel = ko.actions.download;
+  const defaultPdfLabel = t('action.download');
   const selectionDownloadLabel =
-    selectedCount <= 1 ? '다운로드' : `선택한 ${selectedCount}장 다운로드 (ZIP)`;
+    selectedCount <= 1
+      ? t('action.download')
+      : t('complete.selectionDownloadZip', { 0: selectedCount });
 
   /**
    * `Drive 저장` 버튼 — 다운로드 버튼 바로 옆에 둔다.
@@ -288,7 +297,7 @@ export default function CompleteStep() {
             className="inline-flex h-12 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-[14px] font-semibold text-emerald-700 shadow-sm transition-colors hover:border-emerald-400 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
           >
             <Check className="h-4 w-4 shrink-0" strokeWidth={2.6} aria-hidden />
-            Drive 열기
+            {t('complete.driveOpen')}
           </a>
         );
       }
@@ -300,7 +309,7 @@ export default function CompleteStep() {
           className="inline-flex h-12 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-[14px] font-semibold text-emerald-700"
         >
           <Check className="h-4 w-4 shrink-0" strokeWidth={2.6} aria-hidden />
-          Drive에 저장됨
+          {t('complete.driveSaved')}
         </span>
       );
     }
@@ -316,7 +325,7 @@ export default function CompleteStep() {
         onClick={() => void handleSaveToDrive()}
         icon={<GoogleDriveLogo className="h-4 w-4 shrink-0" />}
       >
-        {driveStatus === 'uploading' ? '저장 중…' : 'Drive 저장'}
+        {driveStatus === 'uploading' ? t('complete.driveSaving') : t('complete.driveSave')}
       </Button>
     );
   };
@@ -332,20 +341,20 @@ export default function CompleteStep() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">
-                변환이 완료되었습니다
+                {t('complete.title')}
               </h1>
               <span className="rounded-full bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold text-white">
-                {ko.mode[result.mode]}
+                {result.mode === 'image-to-pdf' ? 'Image → PDF' : 'PDF → Image'}
               </span>
               {result.ocrApplied && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700">
                   <Sparkles className="h-3 w-3" aria-hidden />
-                  {isPdf ? 'Searchable PDF' : '텍스트 인식 포함'}
+                  {isPdf ? 'Searchable PDF' : t('complete.ocrIncluded')}
                 </span>
               )}
             </div>
             <p className="mt-1 text-[12px] text-slate-500 md:text-sm">
-              파일은 브라우저에서만 생성되었습니다. 지금 다운로드해 보관하세요.
+              {t('complete.subtitle')}
             </p>
           </div>
         </div>
@@ -355,7 +364,7 @@ export default function CompleteStep() {
           <section className="order-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm shadow-slate-200/60 md:order-1 md:p-5">
             <div className="mb-3 flex items-center justify-between gap-2 px-0.5 md:mb-4">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                {isPdf ? '미리보기' : '변환된 이미지'}
+                {isPdf ? t('complete.preview') : t('complete.convertedImages')}
                 {!isPdf && (
                   <span
                     data-testid="done-image-count"
@@ -367,7 +376,7 @@ export default function CompleteStep() {
               </h2>
               {isPdf ? (
                 <span className="text-[11px] font-medium text-slate-400 md:text-xs">
-                  실제 생성된 PDF · {result.pageCount}페이지
+                  {t('complete.pdfInfo', { 0: result.pageCount })}
                 </span>
               ) : (
                 <button
@@ -377,7 +386,7 @@ export default function CompleteStep() {
                   className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11.5px] font-semibold text-slate-600 transition-colors hover:border-blue-300 hover:text-blue-700"
                 >
                   <Check className="h-3.5 w-3.5" aria-hidden />
-                  {allSelected ? '전체 해제' : '전체 선택'}
+                  {allSelected ? t('select.clearAll') : t('select.selectAll')}
                 </button>
               )}
             </div>
@@ -407,14 +416,18 @@ export default function CompleteStep() {
                           <button
                             type="button"
                             aria-pressed={selected}
-                            aria-label={`${image.name} ${selected ? '선택 해제' : '선택'}`}
+                            aria-label={
+                              selected
+                                ? t('tile.deselect', { 0: image.name })
+                                : t('tile.select', { 0: image.name })
+                            }
                             onClick={() => toggleSelect(image.id)}
                             className="block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
                           >
                             <span className="relative flex h-36 items-center justify-center bg-slate-50 p-2 sm:h-44">
                               <img
                                 src={image.url}
-                                alt={`${image.name} 미리보기`}
+                                alt={t('complete.imagePreview', { 0: image.name })}
                                 loading="lazy"
                                 className="max-h-full max-w-full object-contain shadow-sm"
                               />
@@ -449,7 +462,7 @@ export default function CompleteStep() {
             </div>
             {!isPdf && (
               <p className="mt-3 text-center text-[11px] text-slate-400">
-                여러 장을 내려받으면 ZIP 파일로 묶어 저장합니다. ZIP 파일명은 다운로드할 때 지정합니다.
+                {t('complete.zipNote')}
               </p>
             )}
           </section>
@@ -457,22 +470,22 @@ export default function CompleteStep() {
           {/* 요약 + 다운로드 */}
           <aside className="order-1 flex flex-col gap-4 md:order-2">
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:p-5">
-              <h2 className="text-sm font-semibold text-slate-800">변환 결과</h2>
+              <h2 className="text-sm font-semibold text-slate-800">{t('complete.result')}</h2>
               <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-3 md:mt-4 md:grid-cols-1 md:gap-y-3">
                 <div className="col-span-2 md:col-span-1">
-                  <SummaryRow icon={<FileCheck2 className="h-4 w-4" aria-hidden />} label="파일명">
+                  <SummaryRow icon={<FileCheck2 className="h-4 w-4" aria-hidden />} label={t('complete.fileName')}>
                     <span className="break-all" title={result.fileName}>
                       {result.fileName}
                     </span>
                   </SummaryRow>
                 </div>
-                <SummaryRow icon={<FileText className="h-4 w-4" aria-hidden />} label="페이지 수">
-                  {result.pageCount}페이지
+                <SummaryRow icon={<FileText className="h-4 w-4" aria-hidden />} label={t('complete.pageCount')}>
+                  {t('complete.pageCountValue', { 0: result.pageCount })}
                 </SummaryRow>
-                <SummaryRow icon={<HardDrive className="h-4 w-4" aria-hidden />} label="파일 크기">
+                <SummaryRow icon={<HardDrive className="h-4 w-4" aria-hidden />} label={t('complete.fileSize')}>
                   {formatBytes(result.totalBytes)}
                 </SummaryRow>
-                <SummaryRow icon={<Clock className="h-4 w-4" aria-hidden />} label="처리 시간">
+                <SummaryRow icon={<Clock className="h-4 w-4" aria-hidden />} label={t('complete.duration')}>
                   {formatDuration(result.durationMs)}
                 </SummaryRow>
                 {showOcr && (
@@ -484,11 +497,13 @@ export default function CompleteStep() {
                         <ScanLine className="h-4 w-4" aria-hidden />
                       )
                     }
-                    label="텍스트 인식"
+                    label={t('complete.ocrLabel')}
                   >
                     {result.ocrApplied
-                      ? `${isPdf ? 'Searchable PDF 적용' : '텍스트(.txt) 포함'} · ${result.ocrPages.length}페이지`
-                      : '건너뜀'}
+                      ? isPdf
+                        ? t('complete.ocrAppliedPdf', { 0: result.ocrPages.length })
+                        : t('complete.ocrAppliedTxt', { 0: result.ocrPages.length })
+                      : t('merge.skipped')}
                   </SummaryRow>
                 )}
               </dl>
@@ -499,8 +514,8 @@ export default function CompleteStep() {
                   variant="secondary"
                   size="lg"
                   data-testid="done-restart-button"
-                  aria-label="새로 시작"
-                  title="새로 시작"
+                  aria-label={t('complete.restart')}
+                  title={t('complete.restart')}
                   className="h-12 w-12 shrink-0 border-slate-300 px-0"
                   onClick={handleRestart}
                   icon={<RotateCcw className="h-5 w-5" aria-hidden />}
@@ -551,9 +566,9 @@ export default function CompleteStep() {
                     onClick={() => setOcrOpen((prev) => !prev)}
                     className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md text-left text-sm font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
                   >
-                    인식된 텍스트 보기
+                    {t('complete.viewOcrText')}
                     <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-blue-600">
-                      {ocrOpen ? '접기' : '펼치기'}
+                      {ocrOpen ? t('complete.collapse') : t('complete.expand')}
                       <ChevronDown
                         className={cn(
                           'h-3.5 w-3.5 transition-transform duration-200',
@@ -570,9 +585,9 @@ export default function CompleteStep() {
                     onClick={handleDownloadOcrTxt}
                     icon={<Download className="h-3.5 w-3.5 shrink-0" aria-hidden />}
                     className="shrink-0"
-                    title="인식된 텍스트 전체를 .txt 파일로 저장"
+                    title={t('complete.txtDownloadTitle')}
                   >
-                    TXT 저장
+                    {t('ocr.textModal.txtSave')}
                   </Button>
                 </div>
                 <div
@@ -584,10 +599,13 @@ export default function CompleteStep() {
                   {result.ocrPages.map((page) => (
                     <div key={`${page.fileId}-${page.pageIndex}`}>
                       <p className="text-[11px] font-semibold text-slate-500">
-                        {middleTruncate(page.fileName, 24)} · {page.pageIndex}페이지
+                        {t('complete.pageMeta', {
+                          0: middleTruncate(page.fileName, 24),
+                          1: page.pageIndex,
+                        })}
                       </p>
                       <p className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-2.5 text-[12px] leading-relaxed text-slate-600">
-                        {page.text || '(인식된 텍스트가 없습니다)'}
+                        {page.text || t('complete.noText')}
                       </p>
                     </div>
                   ))}
@@ -607,8 +625,8 @@ export default function CompleteStep() {
               className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium text-slate-500 transition-colors hover:bg-white hover:text-blue-700"
             >
               <Smartphone className="h-3.5 w-3.5 text-blue-600" aria-hidden />
-              다음에도 편하게 쓰려면{' '}
-              <span className="font-semibold text-blue-600">홈 화면에 추가</span>
+              {t('complete.pwaPromptPrefix')}{' '}
+              <span className="font-semibold text-blue-600">{t('complete.pwaPromptAction')}</span>
             </button>
           </div>
         )}
@@ -630,8 +648,8 @@ export default function CompleteStep() {
         <Button
           variant="secondary"
           size="lg"
-          aria-label="새로 시작"
-          title="새로 시작"
+          aria-label={t('complete.restart')}
+          title={t('complete.restart')}
           data-testid="done-restart-mobile"
           className="h-12 w-12 shrink-0 border-slate-300 px-0"
           onClick={handleRestart}
@@ -658,7 +676,7 @@ export default function CompleteStep() {
             )
           }
         >
-          {isPdf ? '다운로드' : downloadLabel(mainDownload.state, '다운로드')}
+          {isPdf ? t('action.download') : downloadLabel(mainDownload.state, t('action.download'))}
         </Button>
       </MobileActionBar>
 

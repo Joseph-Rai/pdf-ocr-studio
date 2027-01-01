@@ -1,6 +1,7 @@
 import { Check } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { stepsForMode, type StepKey } from '../../i18n/ko';
+import { useTranslation } from 'react-i18next';
+import { stepsForMode, type StepKey } from '../../i18n/steps';
 import { usePdfWorkflowStore } from '../../store/usePdfWorkflowStore';
 import { cn } from '../../utils/cn';
 
@@ -10,6 +11,7 @@ interface StepIndicatorProps {
 
 export default function StepIndicator({ current }: StepIndicatorProps) {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const { mode, files, result } = usePdfWorkflowStore();
   // PDF → Image 는 `작업 선택 → 파일 첨부 → 완료` 3단계, Image → PDF 는 5단계로 표시한다.
   const steps = stepsForMode(mode);
@@ -33,7 +35,7 @@ export default function StepIndicator({ current }: StepIndicatorProps) {
   };
 
   return (
-    <nav aria-label="진행 단계">
+    <nav aria-label={t('step.navLabel')}>
       {/* 데스크톱: 전체 스텝 라벨 + 연결선 */}
       <ol className="hidden items-center md:flex">
         {steps.map((step, index) => {
@@ -70,7 +72,7 @@ export default function StepIndicator({ current }: StepIndicatorProps) {
                     !isDone && !isCurrent && 'text-slate-400',
                   )}
                 >
-                  {step.label}
+                  {t(step.labelKey)}
                 </span>
               </button>
               {index < steps.length - 1 && (
@@ -92,9 +94,9 @@ export default function StepIndicator({ current }: StepIndicatorProps) {
         <div className="flex items-center justify-between">
           <div className="flex items-baseline gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600">
-              Step {currentIndex + 1}
+              {t('step.stepWord')} {currentIndex + 1}
             </span>
-            <span className="text-sm font-bold text-slate-900">{steps[currentIndex]?.label}</span>
+            <span className="text-sm font-bold text-slate-900">{steps[currentIndex] ? t(steps[currentIndex].labelKey) : ''}</span>
           </div>
           <span className="text-xs font-semibold text-slate-400">
             {currentIndex + 1} / {steps.length}

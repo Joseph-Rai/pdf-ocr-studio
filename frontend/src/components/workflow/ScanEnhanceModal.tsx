@@ -7,6 +7,8 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, Check, Loader2, Sparkles, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import i18n from '../../i18n';
 import Button from '../ui/Button';
 import ScanPreviewCanvas, { CORNER_KEYS } from './scan/ScanPreviewCanvas';
 import ScanControlPanel, { type ActiveBrushMode, type BrushMode } from './scan/ScanControlPanel';
@@ -140,7 +142,7 @@ function decodeFileToCanvas(file: File, maxSide: number): Promise<HTMLCanvasElem
       try {
         const naturalW = image.naturalWidth;
         const naturalH = image.naturalHeight;
-        if (!naturalW || !naturalH) throw new Error('이미지 크기를 확인할 수 없습니다.');
+        if (!naturalW || !naturalH) throw new Error(i18n.t('scan.enhance.loadSize'));
         const scale = Math.min(1, maxSide / Math.max(naturalW, naturalH));
         const width = Math.max(1, Math.round(naturalW * scale));
         const height = Math.max(1, Math.round(naturalH * scale));
@@ -148,7 +150,7 @@ function decodeFileToCanvas(file: File, maxSide: number): Promise<HTMLCanvasElem
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) throw new Error('브라우저 캔버스를 사용할 수 없습니다.');
+        if (!ctx) throw new Error(i18n.t('scan.enhance.noCanvas'));
         ctx.drawImage(image, 0, 0, width, height);
         release();
         resolve(canvas);
@@ -159,7 +161,7 @@ function decodeFileToCanvas(file: File, maxSide: number): Promise<HTMLCanvasElem
     };
     image.onerror = () => {
       release();
-      reject(new Error('이미지를 불러오지 못했습니다.'));
+      reject(new Error(i18n.t('scan.enhance.loadFailed')));
     };
     image.src = url;
   });
@@ -232,6 +234,7 @@ function stampMaskLine(
  * - 모든 처리는 100% 브라우저 온디바이스(서버 업로드 없음)
  */
 export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanceModalProps) {
+  const { t } = useTranslation();
   const [phase, setPhase] = useState<Phase>('loading');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 });
@@ -655,7 +658,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
           baseDirtyRef.current = false;
           appliedGeomKeyRef.current = BASE_GEOM_KEY;
           appliedFilterKeyRef.current = `${snap.removeShadow ? 1 : 0}|${snap.filter}`;
-          setMessage('마지막 보정 상태 그대로 열었습니다. 필터 · 그림자만 바꾸면 바로 반영됩니다.');
+          setMessage(t('scan.enhance.baseOpened'));
           setPhase('ready');
         } catch {
           // base 캔버스를 읽지 못하면 기존처럼 원본에서 새로 계산한다.
@@ -674,7 +677,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       const naturalH = image.naturalHeight;
       if (!naturalW || !naturalH) {
         setPhase('error');
-        setLoadError('이미지 크기를 확인할 수 없습니다.');
+        setLoadError(t('scan.enhance.loadSize'));
         return;
       }
       const scale = Math.min(1, WORK_MAX_SIDE / Math.max(naturalW, naturalH));
@@ -686,7 +689,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) {
         setPhase('error');
-        setLoadError('브라우저 캔버스를 사용할 수 없습니다.');
+        setLoadError(t('scan.enhance.noCanvas'));
         return;
       }
       ctx.drawImage(image, 0, 0, width, height);
@@ -768,7 +771,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       releaseUrl();
       if (cancelled) return;
       setPhase('error');
-      setLoadError('이미지를 불러오지 못했습니다.');
+      setLoadError(t('scan.enhance.loadFailed'));
     };
     image.src = url;
     return () => {
@@ -871,7 +874,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     const outcome = await pending;
     if (!outcome.ok) {
       if (sourceTokenRef.current === runToken) {
-        setUvdocError('곡면 펴기 처리 중 문제가 발생했습니다. 다시 시도해 주세요.');
+        setUvdocError(t('scan.enhance.uvdocError'));
       }
       return null;
     }
@@ -997,9 +1000,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         geomMappingRef.current = null;
         if (!hadDewarp && !isCancelled()) {
           setMessage(
-            perspectiveOn
-              ? '곡면 펴기 → 모서리 크롭 적용 완료'
-              : '곡면 펴기 적용 완료 (기울기 보정을 켜면 배경까지 잘라냅니다)',
+            perspectiveOn ? t('scan.enhance.uvdocDoneCrop') : t('scan.enhance.uvdocDone'),
           );
         }
       } else if (perspectiveOn) {
@@ -1025,9 +1026,9 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       if (inpaintedRef.current && !inpaintProjectedRef.current) {
         // 작업용 원본에 되돌려지지 않은 손가락 지우기(곡면 펴기 중 지움 · 캐시에서 연 경우)만 여기서 초기화된다.
         inpaintedRef.current = false;
-        setMessage('원본에서 다시 계산해 손가락 지우기 결과가 초기화되었습니다. 필요하면 다시 지워 주세요.');
+        setMessage(t('scan.enhance.inpaintReset'));
         showFingerOutcome(
-          { kind: 'warn', message: '지운 손가락이 다시 나타났어요. 다시 지워 주세요.' },
+          { kind: 'warn', message: t('scan.enhance.fingersBack') },
           3000,
         );
       }
@@ -1067,7 +1068,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     appliedGeomKeyRef.current = null;
     // 원본에서 다시 계산하면 지운 손가락이 다시 나타난다 — 상단 배너로 잠깐 알린다.
     showFingerOutcome(
-      { kind: 'warn', message: '지운 손가락이 다시 나타났어요. 다시 지워 주세요.' },
+      { kind: 'warn', message: t('scan.enhance.fingersBack') },
       3000,
     );
   };
@@ -1078,7 +1079,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     const src = workingSourceRef.current ?? sourceCanvasRef.current;
     if (!src) return;
     if (uvdocOnRef.current && !uvdocActiveRef.current) {
-      setMessage('곡면 펴기 준비가 끝난 뒤 모서리를 맞출 수 있습니다.');
+      setMessage(t('scan.enhance.uvdocWaitCorners'));
       return;
     }
     const token = sourceTokenRef.current;
@@ -1136,7 +1137,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       const found = await detectDocumentCornersSmart(detectCanvas);
       if (sourceTokenRef.current !== token || !adjustingCornersRef.current) return;
       if (!found || !found.detected) {
-        setCornerAutoStatus('자동으로 찾지 못했습니다. 점을 직접 움직여 맞춰 주세요');
+        setCornerAutoStatus(t('scan.enhance.autoCornersFail'));
         return;
       }
       cornersRef.current = found.corners;
@@ -1146,10 +1147,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       setDetection({ detected: true, confidence: found.confidence });
       setDetectionSource(aiReady ? 'ai' : 'basic');
       drawOverlayNow();
-      setCornerAutoStatus('문서 모서리를 자동으로 맞췄습니다');
+      setCornerAutoStatus(t('scan.enhance.autoCornersDone'));
     } catch {
       if (sourceTokenRef.current === token && adjustingCornersRef.current) {
-        setCornerAutoStatus('자동으로 찾지 못했습니다. 점을 직접 움직여 맞춰 주세요');
+        setCornerAutoStatus(t('scan.enhance.autoCornersFail'));
       }
     } finally {
       if (detectCanvas) {
@@ -1234,10 +1235,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       setUvdocRunning(false);
       setMessage(
         wasPreparing
-          ? '곡면 펴기 준비를 취소했습니다. 기존 보정 설정은 그대로 유지됩니다.'
+          ? t('scan.enhance.uvdocPrepareCanceled')
           : uvdocSessionRef.current
-            ? '곡면 펴기를 껐습니다. 기울기 보정으로 돌아가며 기존 설정은 그대로 유지됩니다.'
-            : '곡면 펴기를 껐습니다. 기존 보정 설정은 그대로 유지됩니다.',
+            ? t('scan.enhance.uvdocOffBack')
+            : t('scan.enhance.uvdocOff'),
       );
       return;
     }
@@ -1246,7 +1247,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     uvdocOnRef.current = true;
     setUvdocOn(true);
     if (uvdocReadyRef.current && uvdocSessionRef.current) {
-      setMessage('곡면 펴기를 켰습니다. 곡면을 편 이미지에서 모서리를 찾아 배경을 잘라냅니다.');
+      setMessage(t('scan.enhance.uvdocOn'));
       return;
     }
     if (uvdocPreparing) return;
@@ -1261,7 +1262,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       phase: 'checking',
       model: 'uvdoc',
     });
-    setMessage('곡면 펴기 기능을 준비하는 중… (처음 한 번만 준비합니다)');
+    setMessage(t('scan.enhance.uvdocPreparing'));
     void (async () => {
       try {
         const loaded = await loadUvdocSession({
@@ -1277,7 +1278,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         setUvdocPreparing(false);
         setUvdocProgress(null);
         if (uvdocOnRef.current) {
-          setMessage('준비 완료. 곡면 펴기를 자동으로 적용합니다…');
+          setMessage(t('scan.enhance.uvdocReadyApplying'));
         }
       } catch (error) {
         if (controller.signal.aborted || (error as { name?: string } | null)?.name === 'AbortError') {
@@ -1287,7 +1288,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
             setUvdocOn(false);
             setUvdocPreparing(false);
             setUvdocProgress(null);
-            setMessage('곡면 펴기 준비를 취소했습니다. 기존 보정 설정은 그대로 유지됩니다.');
+            setMessage(t('scan.enhance.uvdocPrepareCanceled'));
           }
           return;
         }
@@ -1295,10 +1296,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         uvdocAbortRef.current = null;
         setUvdocPreparing(false);
         setUvdocProgress(null);
-        setUvdocError(
-          '곡면 펴기 기능을 준비하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
-        );
-        setMessage('곡면 펴기 기능을 준비하지 못했습니다. 기존 보정 설정은 그대로 유지됩니다.');
+        setUvdocError(t('scan.enhance.uvdocPrepareError'));
+        setMessage(t('scan.enhance.uvdocPrepareErrorKeep'));
       }
     })();
   };
@@ -1495,9 +1494,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
   const handleFilterModeChange = (mode: ScanFilterMode) => {
     setFilterMode(mode);
     if (mode === 'original') {
-      setMessage(
-        '색감·명암 필터 없이 원본 색감을 유지합니다 (선택한 기울기·곡면·손가락·그림자 보정은 그대로 적용).',
-      );
+      setMessage(t('scan.enhance.filterOriginalNote'));
     } else {
       setMessage(null);
     }
@@ -1523,7 +1520,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     try {
       imageData = ctx.getImageData(0, 0, detectionSource.width, detectionSource.height);
     } catch {
-      setMessage('이미지를 읽지 못했습니다. 다시 시도해 주세요.');
+      setMessage(t('scan.enhance.readFailed'));
       return;
     }
     const result = detectEdgeSkinMask(imageData, { borderRatio: 0.14 });
@@ -1532,9 +1529,9 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       maskRef.current = null;
       setHasMask(false);
       drawOverlayNow();
-      setMessage('테두리에서 손가락을 찾지 못했습니다. 사진 아래 브러쉬를 켜서 직접 칠해 주세요.');
+      setMessage(t('scan.enhance.fingerNotFoundMsg'));
       showFingerOutcome(
-        { kind: 'warn', message: '손가락을 찾지 못했어요. 브러쉬로 직접 칠해 주세요.' },
+        { kind: 'warn', message: t('scan.enhance.fingerNotFoundBanner') },
         3200,
       );
       return;
@@ -1544,8 +1541,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     maskRef.current = result.mask;
     setHasMask(true);
     drawOverlayNow();
-    setMessage('손가락 영역을 찾았습니다. 미리보기를 확인하고 필요하면 브러쉬로 보정한 뒤 지우기를 눌러 주세요.');
-    showFingerOutcome({ kind: 'done', message: '지울 손가락 영역을 찾았어요' }, 1800);
+    setMessage(t('scan.enhance.fingerFoundMsg'));
+    showFingerOutcome({ kind: 'done', message: t('scan.enhance.fingerFoundBanner') }, 1800);
   };
 
   const handleCancelFingerPrepare = useCallback(() => {
@@ -1662,26 +1659,23 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
       commitResultCanvas(filtered);
       setMessage(
         projected
-          ? '손가락을 지웠습니다. 이후 모서리나 기울기 보정을 바꿔도 지운 상태가 그대로 유지됩니다.'
+          ? t('scan.enhance.erasedKeep')
           : uvdocActiveRef.current
-            ? '손가락을 지웠습니다. 곡면 펴기 상태에서는 곡면 펴기나 기울기 보정을 바꾸면 원본에서 다시 계산되어 지운 손가락이 다시 나타납니다.'
-            : '손가락을 지웠습니다. 저장된 보정본에서 열었기 때문에 기울기 · 곡면 · 모서리를 바꾸면 원본에서 다시 계산되어 지운 손가락이 다시 나타납니다.',
+            ? t('scan.enhance.erasedUvdoc')
+            : t('scan.enhance.erasedBase'),
       );
       // 상단 고정 배너에 짧은 완료 표시 — 약 1.8초 뒤 자동으로 숨긴다.
       showFingerOutcome({
         kind: 'done',
-        message: result.usedLama ? '손가락을 자연스럽게 지웠어요' : '손가락 영역을 지웠어요',
+        message: result.usedLama ? t('scan.enhance.erasedNatural') : t('scan.enhance.erasedArea'),
       });
     } catch (error) {
       if ((error as { name?: string } | null)?.name === 'AbortError') {
-        setMessage('지우기 준비를 취소했습니다. 선택한 영역은 그대로 유지됩니다.');
-        showFingerOutcome({ kind: 'warn', message: '지우기를 취소했어요' }, 2000);
+        setMessage(t('scan.enhance.erasePrepareCanceled'));
+        showFingerOutcome({ kind: 'warn', message: t('scan.enhance.eraseCanceled') }, 2000);
       } else {
-        setMessage('손가락 영역을 지우지 못했습니다. 다시 시도해 주세요.');
-        showFingerOutcome(
-          { kind: 'warn', message: '손가락을 지우지 못했어요. 다시 시도해 주세요.' },
-          2400,
-        );
+        setMessage(t('scan.enhance.eraseFailedMsg'));
+        showFingerOutcome({ kind: 'warn', message: t('scan.enhance.eraseFailedBanner') }, 2400);
       }
     } finally {
       if (fingerAbortRef.current === controller) fingerAbortRef.current = null;
@@ -1745,7 +1739,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     };
     geomCanvasRef.current = original;
     commitResultCanvas(original);
-    setMessage('모든 보정을 지우고 기본 원본(첨부 사진 · 카메라 사각 스캔본)으로 되돌렸습니다.');
+    setMessage(t('scan.enhance.resetOriginalDone'));
   };
 
   const handleSave = async () => {
@@ -1770,11 +1764,13 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         current.toBlob(resolve, 'image/jpeg', 0.92);
       });
       if (!blob) {
-        setMessage('보정 결과를 저장하지 못했습니다. 다시 시도해 주세요.');
+        setMessage(t('scan.enhance.saveFailed'));
         return;
       }
       const baseName = source.file.name.replace(/\.[^.]+$/, '') || 'scan';
-      const file = new File([blob], `${baseName}_보정.jpg`, { type: 'image/jpeg' });
+      const file = new File([blob], `${baseName}_${t('scan.enhance.enhancedSuffix')}.jpg`, {
+        type: 'image/jpeg',
+      });
 
       // 1층(baseFile) — 기울기 · 곡면 · 손가락 지우기까지 끝난 필터 · 그림자 전 컬러본.
       // base 모드에서 geom 캔버스를 건드리지 않았으면 받은 baseFile 을 그대로 재사용한다(재압축 0).
@@ -1788,7 +1784,9 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
             geom.toBlob(resolve, 'image/jpeg', 0.92);
           });
           if (baseBlob) {
-            baseFile = new File([baseBlob], `${baseName}_기본본.jpg`, { type: 'image/jpeg' });
+            baseFile = new File([baseBlob], `${baseName}_${t('scan.enhance.baseSuffix')}.jpg`, {
+              type: 'image/jpeg',
+            });
           }
         }
       }
@@ -1803,7 +1801,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         },
       });
     } catch {
-      setMessage('보정 결과를 저장하지 못했습니다. 다시 시도해 주세요.');
+      setMessage(t('scan.enhance.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -1835,7 +1833,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="스캔 보정"
+      aria-label={t('scan.enhance.aria')}
       data-testid="enhance-modal"
       className="fixed inset-0 z-50 overflow-hidden bg-slate-950/65 backdrop-blur-sm sm:py-6"
     >
@@ -1845,15 +1843,15 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
           <div className="min-w-0">
             <h2 className="flex flex-wrap items-center gap-2 text-[15px] font-bold text-slate-900 md:text-lg">
               <Sparkles className="h-4 w-4 text-blue-600" aria-hidden />
-              스캔 보정 · 손가락 지우기
+              {t('scan.enhance.title')}
             </h2>
             <p className="mt-0.5 break-keep text-[11.5px] text-slate-500 md:text-xs">
-              모든 처리는 브라우저 안에서만 이뤄지며 파일은 서버로 전송되지 않습니다.
+              {t('scan.enhance.privacy')}
             </p>
           </div>
           <button
             type="button"
-            aria-label="보정 닫기"
+            aria-label={t('scan.enhance.closeAria')}
             data-testid="enhance-close"
             onClick={handleClose}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500 transition-colors hover:bg-slate-200 hover:text-slate-800"
@@ -1865,7 +1863,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
         {phase === 'loading' && (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 py-20 text-slate-500">
             <Loader2 className="h-6 w-6 animate-spin" aria-hidden />
-            <p className="text-[13px]">이미지를 준비하는 중…</p>
+            <p className="text-[13px]">{t('scan.enhance.preparing')}</p>
           </div>
         )}
 
@@ -1873,10 +1871,10 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 py-16 text-center">
             <AlertCircle className="h-8 w-8 text-red-500" aria-hidden />
             <p className="text-[13px] font-medium text-slate-700">
-              {loadError ?? '이미지를 준비하지 못했습니다.'}
+              {loadError ?? t('scan.enhance.prepareFailed')}
             </p>
             <Button variant="secondary" size="sm" onClick={handleClose}>
-              닫기
+              {t('action.close')}
             </Button>
           </div>
         )}
@@ -1960,8 +1958,8 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
               >
                 {message ??
                   (source.mode === 'new'
-                    ? '촬영한 문서를 보정한 뒤 저장하면 파일 목록에 새 페이지로 추가됩니다.'
-                    : '보정한 결과로 기존 이미지를 바꿉니다.')}
+                    ? t('scan.enhance.modeNewNote')
+                    : t('scan.enhance.modeReplaceNote'))}
               </p>
               {/* 모바일 하단 고정 바(MobileActionBar)와 같은 크기 — 취소 작게 · 저장은 오른쪽 끝까지 꽉 채움 */}
               <div className="flex w-full items-center gap-2.5 sm:w-auto sm:shrink-0">
@@ -1972,7 +1970,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                   className="h-12 shrink-0 px-5"
                   onClick={handleClose}
                 >
-                  취소
+                  {t('action.cancel')}
                 </Button>
                 <Button
                   size="lg"
@@ -1982,7 +1980,7 @@ export default function ScanEnhanceModal({ source, onClose, onSave }: ScanEnhanc
                   icon={<Check className="h-4 w-4" aria-hidden />}
                   className="h-12 flex-1 text-base font-semibold sm:min-w-[220px] sm:flex-none sm:px-6"
                 >
-                  보정 결과 저장
+                  {t('scan.enhance.saveButton')}
                 </Button>
               </div>
             </footer>

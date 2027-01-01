@@ -9,8 +9,10 @@ import {
   useUpdateSample,
 } from '../hooks/useSamples';
 import type { AuthOutletContext } from '../layouts/AuthLayout';
+import { useTranslation } from 'react-i18next';
 
 export default function SamplePage() {
+  const { t } = useTranslation();
   const { user } = useOutletContext<AuthOutletContext>();
   const navigate = useNavigate();
 
@@ -29,7 +31,7 @@ export default function SamplePage() {
   const isMutating = createSample.isPending || updateSample.isPending;
 
   const handleError = (error: unknown) => {
-    setErrorMessage(error instanceof ApiError ? error.message : '요청을 처리하지 못했습니다.');
+    setErrorMessage(error instanceof ApiError ? error.message : t('sample.error'));
   };
 
   const resetForm = () => {
@@ -60,7 +62,7 @@ export default function SamplePage() {
   };
 
   const handleDelete = (id: number) => {
-    if (!window.confirm('삭제하시겠습니까? (Soft Delete — DEL_YN = Y)')) {
+    if (!window.confirm(t('sample.deleteConfirm'))) {
       return;
     }
     deleteSample.mutate(id, { onError: handleError });
@@ -86,24 +88,26 @@ export default function SamplePage() {
             onClick={handleLogout}
             disabled={logout.isPending}
           >
-            로그아웃
+            {t('sample.logout')}
           </button>
         </div>
       </header>
 
       <main className="content">
         <section className="card">
-          <h2>{editingId == null ? '샘플 생성' : `샘플 수정 #${editingId}`}</h2>
+          <h2>
+            {editingId == null ? t('sample.create') : t('sample.editTitle', { 0: editingId })}
+          </h2>
           <form className="sample-form" onSubmit={handleSubmit}>
             <input
-              placeholder="제목"
+              placeholder={t('sample.titlePlaceholder')}
               value={title}
               maxLength={200}
               onChange={(event) => setTitle(event.target.value)}
               required
             />
             <textarea
-              placeholder="내용"
+              placeholder={t('sample.contentPlaceholder')}
               value={content}
               maxLength={2000}
               rows={3}
@@ -111,11 +115,11 @@ export default function SamplePage() {
             />
             <div className="form-actions">
               <button type="submit" disabled={isMutating}>
-                {editingId == null ? '등록' : '수정'}
+                {editingId == null ? t('sample.submitCreate') : t('sample.submitEdit')}
               </button>
               {editingId != null && (
                 <button type="button" className="secondary" onClick={resetForm}>
-                  취소
+                  {t('action.cancel')}
                 </button>
               )}
             </div>
@@ -128,13 +132,13 @@ export default function SamplePage() {
         </section>
 
         <section className="card">
-          <h2>샘플 목록</h2>
+          <h2>{t('sample.listTitle')}</h2>
           {samples.isLoading ? (
-            <p className="muted">불러오는 중...</p>
+            <p className="muted">{t('sample.loading')}</p>
           ) : samples.isError ? (
-            <p className="error">목록을 불러오지 못했습니다.</p>
+            <p className="error">{t('sample.loadFailed')}</p>
           ) : items.length === 0 ? (
-            <p className="muted">등록된 샘플이 없습니다.</p>
+            <p className="muted">{t('sample.empty')}</p>
           ) : (
             <ul className="sample-list">
               {items.map((sample) => (
@@ -152,7 +156,7 @@ export default function SamplePage() {
                       className="secondary"
                       onClick={() => handleEdit(sample.id, sample.title, sample.content)}
                     >
-                      수정
+                      {t('sample.edit')}
                     </button>
                     <button
                       type="button"
@@ -160,7 +164,7 @@ export default function SamplePage() {
                       onClick={() => handleDelete(sample.id)}
                       disabled={deleteSample.isPending}
                     >
-                      삭제
+                      {t('sample.delete')}
                     </button>
                   </div>
                 </li>
@@ -175,7 +179,7 @@ export default function SamplePage() {
               onClick={() => samples.fetchNextPage()}
               disabled={samples.isFetchingNextPage}
             >
-              {samples.isFetchingNextPage ? '불러오는 중...' : '더 보기'}
+              {samples.isFetchingNextPage ? t('sample.loading') : t('sample.more')}
             </button>
           )}
         </section>

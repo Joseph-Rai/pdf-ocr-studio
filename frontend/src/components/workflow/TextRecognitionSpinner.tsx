@@ -1,12 +1,9 @@
+import { useTranslation } from 'react-i18next';
 import { cn } from '../../utils/cn';
 
 export type TextRecognitionSpinnerStatus = 'queued' | 'running' | 'error';
 
-const STATUS_LABEL: Record<TextRecognitionSpinnerStatus, string> = {
-  queued: '대기 중',
-  running: '인식 중',
-  error: '실패',
-};
+
 
 type SpinnerSize = 'sm' | 'md' | 'lg';
 
@@ -49,13 +46,15 @@ export default function TextRecognitionSpinner({
   size?: SpinnerSize;
   className?: string;
 }) {
+  const { t } = useTranslation();
   const style = SIZE_STYLES[size];
+  const statusLabel = t(`recog.status.${status}`);
   return (
     <span
       data-testid="textrec-spinner"
       data-status={status}
       role="img"
-      aria-label={`텍스트 인식 ${STATUS_LABEL[status]}`}
+      aria-label={t('recog.spinnerAria', { 0: statusLabel })}
       className={cn(
         'relative inline-flex shrink-0 items-center justify-center rounded-full transition-colors',
         style.box,

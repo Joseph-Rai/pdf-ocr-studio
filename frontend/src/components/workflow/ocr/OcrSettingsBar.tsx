@@ -14,8 +14,8 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import Button from '../../ui/Button';
-import { ko } from '../../../i18n/ko';
 import { OCR_MAX_CONCURRENCY } from '../../../utils/ocr';
 import { trackEvent } from '../../../utils/analytics';
 import { useGoogleAuthStore } from '../../../store/useGoogleAuthStore';
@@ -46,11 +46,12 @@ export function OcrRunBar({
   onRun,
   onKeyChange,
 }: OcrRunBarProps) {
+  const { t } = useTranslation();
   return (
     <div className="flex items-center gap-2">
       <p className="mr-auto inline-flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-slate-600 md:text-[13px]">
         <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />
-        <span className="truncate">{filesCount}장 · 텍스트 인식</span>
+        <span className="truncate">{t('ocr.runBar.summary', { 0: filesCount })}</span>
       </p>
       <div className="flex items-center gap-1.5">
         {hasKey && (
@@ -58,19 +59,19 @@ export function OcrRunBar({
             variant="secondary"
             size="sm"
             data-testid="ocr-key-change"
-            aria-label="API Key 변경"
+            aria-label={t('ocr.keyChange')}
             onClick={onKeyChange}
             icon={<KeyRound className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />}
             className="shrink-0"
           >
-            API Key 변경
+            {t('ocr.keyChange')}
           </Button>
         )}
         <span className="hidden shrink-0 md:contents">
           <Button
             variant="secondary"
             size="sm"
-            aria-label="이전 단계"
+            aria-label={t('action.prevStep')}
             data-testid="ocr-prev-button"
             className="w-9 shrink-0 p-0"
             onClick={onPrev}
@@ -87,7 +88,7 @@ export function OcrRunBar({
             disabled={busy}
             icon={<SkipForward className="h-3.5 w-3.5" aria-hidden />}
           >
-            {ko.actions.skip}
+            {t('action.skip')}
           </Button>
         </span>
         <span className="hidden shrink-0 md:contents">
@@ -98,7 +99,7 @@ export function OcrRunBar({
             loading={busy}
             icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
           >
-            {ko.actions.runOcr}
+            {t('action.runOcr')}
           </Button>
         </span>
       </div>
@@ -134,6 +135,7 @@ export default function OcrSettingsBar({
   onDoneKeyEdit,
   onKeyReady,
 }: OcrSettingsBarProps) {
+  const { t } = useTranslation();
   const driveSelected = useGoogleAuthStore((state) => state.keyStorageMode === 'drive');
   const [guideOpen, setGuideOpen] = useState(false);
   return (
@@ -145,12 +147,10 @@ export default function OcrSettingsBar({
         </span>
         <div className="min-w-0">
           <p className="text-[13px] font-semibold text-slate-800 md:text-sm">
-            텍스트 인식을 건너뛰어도 변환은 그대로 진행됩니다.
+            {t('ocr.settings.skipNoticeTitle')}
           </p>
           <p className="mt-0.5 text-[12px] leading-relaxed text-slate-500 md:text-[13px]">
-            텍스트 인식이 필요 없다면 위{' '}
-            <span className="font-semibold text-blue-700">‘{ko.actions.skip}’</span> 버튼으로 바로 다음
-            단계로 이동하세요.
+            {t('ocr.settings.skipNoticeBody', { 0: t('action.skip') })}
           </p>
         </div>
       </div>
@@ -162,7 +162,7 @@ export default function OcrSettingsBar({
             data-testid="ocr-key-edit-header"
             className="mb-3.5 flex items-center justify-between gap-2 border-b border-slate-100 pb-3"
           >
-            <p className="text-sm font-semibold text-slate-800">API 키 변경</p>
+            <p className="text-sm font-semibold text-slate-800">{t('ocr.keyChange')}</p>
             <div className="flex shrink-0 items-center gap-1.5">
               <Button
                 variant="secondary"
@@ -171,10 +171,10 @@ export default function OcrSettingsBar({
                 onClick={onCancelKeyEdit}
                 icon={<X className="h-3.5 w-3.5 shrink-0" aria-hidden />}
               >
-                취소
+                {t('action.cancel')}
               </Button>
               <Button size="sm" data-testid="ocr-key-edit-done" onClick={onDoneKeyEdit}>
-                완료
+                {t('action.done')}
               </Button>
             </div>
           </div>
@@ -185,11 +185,11 @@ export default function OcrSettingsBar({
         {/* API 키 */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label htmlFor="vision-api-key" className="text-sm font-semibold text-slate-800">
-            Google Cloud Vision API 키
+            {t('ocr.settings.apiKeyLabel')}
           </label>
           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600">
             <Lock className="h-3 w-3" aria-hidden />
-            {driveSelected ? 'Google Drive 저장 · 서버 미저장' : '세션 메모리 전용 · 서버 미저장'}
+            {driveSelected ? t('ocr.settings.lockDrive') : t('ocr.settings.lockMemory')}
           </span>
         </div>
         <div className="relative mt-2">
@@ -204,14 +204,14 @@ export default function OcrSettingsBar({
             type={showKey ? 'text' : 'password'}
             value={ocrApiKey}
             onChange={(event) => onApiKeyChange(event.target.value)}
-            placeholder="AIzaSy… (Google Cloud Vision API 키)"
+            placeholder={t('ocr.settings.placeholder')}
             autoComplete="off"
             spellCheck={false}
             className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-12 font-mono text-sm text-slate-800 shadow-sm transition-shadow placeholder:font-sans placeholder:text-slate-400 focus:border-blue-400 focus:outline-none focus:ring-4 focus:ring-blue-500/10"
           />
           <button
             type="button"
-            aria-label={showKey ? 'API 키 숨기기' : 'API 키 표시'}
+            aria-label={showKey ? t('ocr.settings.hideKey') : t('ocr.settings.showKey')}
             onClick={onToggleShowKey}
             className="absolute right-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
           >
@@ -229,7 +229,7 @@ export default function OcrSettingsBar({
             }}
             className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-[12px] font-semibold text-blue-600 underline-offset-4 transition-colors hover:text-blue-700 hover:underline"
           >
-            API 키 발급 방법 보기
+            {t('ocr.settings.guideLink')}
             <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
           </button>
         </div>
@@ -240,25 +240,11 @@ export default function OcrSettingsBar({
           className="mt-2 flex items-start gap-1.5 break-keep rounded-lg border border-blue-100 bg-blue-50/60 px-3 py-2 text-[11px] leading-relaxed text-slate-600 md:text-xs"
         >
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />
-          <span className="min-w-0">
-            Google Cloud 콘솔에서{' '}
-            <strong className="font-semibold text-slate-800">Cloud Vision API</strong>{' '}
-            <span className="whitespace-nowrap">
-              (
-              <code className="font-mono text-[10px] text-slate-500">vision.googleapis.com</code>
-              )
-            </span>
-            를 사용 설정해 주세요. 이름이 비슷한{' '}
-            <strong className="font-semibold text-slate-800">Vision AI API</strong>는 다른 서비스예요.
-          </span>
+          <span className="min-w-0">{t('ocr.settings.visionServiceGuide')}</span>
         </p>
         <p className="mt-2 flex items-start gap-1.5 break-keep text-[11px] leading-relaxed text-slate-500 md:text-xs">
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden />
-          <span className="min-w-0">
-            입력한 키는 브라우저 메모리에만 보관되어 탭을 닫으면 사라지며, 이 브라우저에서 Google Vision
-            API로 직접 호출됩니다. 서버에는 저장되지 않습니다. ‘Google Drive’를 선택한 경우에만 내 Google
-            Drive에 저장됩니다.
-          </span>
+          <span className="min-w-0">{t('ocr.settings.keyPrivacy')}</span>
         </p>
 
         {/* Searchable PDF 안내 */}
@@ -267,13 +253,12 @@ export default function OcrSettingsBar({
             <FileSearch className="h-[18px] w-[18px]" aria-hidden />
           </span>
           <div className="min-w-0">
-            <p className="text-[13px] font-semibold text-slate-800 md:text-sm">Searchable PDF 생성</p>
+            <p className="text-[13px] font-semibold text-slate-800 md:text-sm">{t('ocr.settings.searchableTitle')}</p>
             <p className="mt-1 break-keep text-[12px] leading-relaxed text-slate-500 md:text-[13px]">
-              원본 이미지 위에 투명 텍스트 레이어를 얹어, 검색과 복사가 가능한 Searchable PDF로 만듭니다.
+              {t('ocr.settings.searchableDesc')}
             </p>
             <p className="mt-1.5 text-[11px] text-slate-400">
-              Google Cloud Vision의 월 1,000페이지 무료 한도 안에서 사용자 본인 API 키로 과금됩니다. 최대{' '}
-              {OCR_MAX_CONCURRENCY}개씩 병렬로 요청합니다.
+              {t('ocr.settings.searchableQuota', { 0: OCR_MAX_CONCURRENCY })}
             </p>
           </div>
         </div>
@@ -282,7 +267,7 @@ export default function OcrSettingsBar({
         {previousPageCount > 0 && (
           <div className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[12px] font-medium text-emerald-700 md:text-[13px]">
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
-            이전에 {previousPageCount}개 페이지를 인식했습니다. 다시 실행하면 결과가 갱신됩니다.
+            {t('ocr.settings.previousPages', { 0: previousPageCount })}
           </div>
         )}
       </section>

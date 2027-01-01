@@ -19,6 +19,8 @@ import {
 import type { ModelProgress } from '../../utils/modelLoader';
 import { useModalHistoryBack } from '../../hooks/useModalHistoryBack';
 import ModelProgressBar from './ModelProgressBar';
+import { useTranslation } from 'react-i18next';
+import i18n from '../../i18n';
 import { cn } from '../../utils/cn';
 
 export interface CapturedScan {
@@ -68,26 +70,25 @@ function describeCameraError(error: unknown): CameraErrorInfo {
   const name = error instanceof DOMException ? error.name : (error as { name?: string })?.name;
   if (name === 'NotAllowedError' || name === 'SecurityError') {
     return {
-      title: '카메라 권한이 거부되었습니다',
-      detail:
-        '브라우저 주소창의 카메라 권한을 허용으로 바꾼 뒤 다시 시도해 주세요. 지금은 파일에서 문서 사진을 선택할 수도 있습니다.',
+      title: i18n.t('scan.camera.errDeniedTitle'),
+      detail: i18n.t('scan.camera.errDeniedBody'),
     };
   }
   if (name === 'NotFoundError' || name === 'OverconstrainedError') {
     return {
-      title: '카메라를 찾을 수 없습니다',
-      detail: '연결된 카메라가 없거나 사용할 수 없습니다. 파일에서 문서 사진을 선택해 주세요.',
+      title: i18n.t('scan.camera.errNotFoundTitle'),
+      detail: i18n.t('scan.camera.errNotFoundBody'),
     };
   }
   if (name === 'NotReadableError' || name === 'AbortError') {
     return {
-      title: '카메라를 사용할 수 없습니다',
-      detail: '다른 앱에서 카메라를 사용 중이면 닫고 다시 시도해 주세요. 파일에서 선택할 수도 있습니다.',
+      title: i18n.t('scan.camera.errUnavailableTitle'),
+      detail: i18n.t('scan.camera.errUnavailableBody'),
     };
   }
   return {
-    title: '카메라를 시작하지 못했습니다',
-    detail: '카메라를 열지 못했습니다. 다시 시도하거나 파일에서 문서 사진을 선택해 주세요.',
+    title: i18n.t('scan.camera.errStartTitle'),
+    detail: i18n.t('scan.camera.errStartBody'),
   };
 }
 
@@ -185,6 +186,7 @@ export default function ScanCameraModal({
   onCaptured,
   onPickFile,
 }: ScanCameraModalProps) {
+  const { t } = useTranslation();
   const [status, setStatus] = useState<CameraStatus>('starting');
   const [errorInfo, setErrorInfo] = useState<CameraErrorInfo | null>(null);
   const [aspect, setAspect] = useState<number>(16 / 9);
@@ -312,8 +314,8 @@ export default function ScanCameraModal({
       setCapturing(false);
       if (!blob) {
         setErrorInfo({
-          title: '촬영에 실패했습니다',
-          detail: '화면을 캡처하지 못했습니다. 다시 시도하거나 파일에서 선택해 주세요.',
+          title: i18n.t('scan.camera.errCaptureTitle'),
+          detail: i18n.t('scan.camera.errCaptureBody'),
         });
         setStatus('error');
         return;
@@ -487,9 +489,8 @@ export default function ScanCameraModal({
         if (cancelled) return;
         setStatus('error');
         setErrorInfo({
-          title: '카메라를 사용할 수 없습니다',
-          detail:
-            '이 브라우저 또는 기기에서는 카메라 기능을 지원하지 않습니다. 파일에서 문서 사진을 선택해 주세요.',
+          title: i18n.t('scan.camera.errUnavailableTitle'),
+          detail: i18n.t('scan.camera.errUnsupportedBody'),
         });
         return;
       }
@@ -497,9 +498,8 @@ export default function ScanCameraModal({
         if (cancelled) return;
         setStatus('error');
         setErrorInfo({
-          title: 'HTTPS 연결이 필요합니다',
-          detail:
-            '카메라는 HTTPS 보안 연결(또는 localhost)에서만 사용할 수 있습니다. 파일에서 문서 사진을 선택해 주세요.',
+          title: i18n.t('scan.camera.errHttpsTitle'),
+          detail: i18n.t('scan.camera.errHttpsBody'),
         });
         return;
       }
@@ -665,17 +665,17 @@ export default function ScanCameraModal({
   const ringOffset = GAUGE_CIRCUMFERENCE * (1 - Math.max(0, Math.min(1, ringProgress)));
   const autoPercent = Math.round(progress * 100);
 
-  let autoStatusText = '문서를 프레임 안에 맞춰 주세요';
-  if (autoState === 'cooldown') autoStatusText = '페이지를 추가했어요 · 다음 페이지를 비춰 주세요';
-  else if (autoState === 'rearm') autoStatusText = '다음 페이지를 비춰 주세요';
-  else if (autoState === 'charging') autoStatusText = `가만히 유지하세요 · ${autoPercent}%`;
-  else if (autoState === 'armed') autoStatusText = '문서가 안정되면 자동으로 촬영됩니다';
+  let autoStatusText = t('scan.camera.guideAlign');
+  if (autoState === 'cooldown') autoStatusText = t('scan.camera.guideAdded');
+  else if (autoState === 'rearm') autoStatusText = t('scan.camera.guideNext');
+  else if (autoState === 'charging') autoStatusText = t('scan.camera.guideHold', { 0: autoPercent });
+  else if (autoState === 'armed') autoStatusText = t('scan.camera.guideAutoNote');
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="카메라 스캔"
+      aria-label={t('scan.camera.aria')}
       data-testid="camera-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-0 backdrop-blur-sm sm:p-4"
     >
@@ -687,24 +687,19 @@ export default function ScanCameraModal({
           <div className="min-w-0">
             <h2 className="flex flex-wrap items-center gap-2 text-[15px] font-bold md:text-base">
               <Camera className="h-4 w-4 text-emerald-400" aria-hidden />
-              카메라 스캔
+              {t('scan.camera.title')}
               <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-300">
-                실시간 가이드
+                {t('scan.camera.subtitle')}
               </span>
             </h2>
             <p className="mt-0.5 break-keep text-[11px] leading-snug text-slate-400 sm:text-[11.5px]">
-              <span className="sm:hidden">
-                문서 네 모서리를 찾아 가이드를 표시합니다. 촬영 후 완료를 누르면 설정된 보정이 적용됩니다.
-              </span>
-              <span className="hidden sm:inline">
-                문서 네 모서리를 자동으로 찾아 촬영 범위를 표시합니다. 연속으로 촬영한 뒤 완료를 누르면 설정된
-                보정이 한꺼번에 적용됩니다.
-              </span>
+              <span className="sm:hidden">{t('scan.camera.descSingle')}</span>
+              <span className="hidden sm:inline">{t('scan.camera.descMulti')}</span>
             </p>
           </div>
           <button
             type="button"
-            aria-label="카메라 닫기"
+            aria-label={t('scan.camera.closeAria')}
             data-testid="camera-close"
             onClick={handleClose}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
@@ -738,7 +733,7 @@ export default function ScanCameraModal({
                 className="inline-flex h-10 items-center gap-2 rounded-xl bg-blue-600 px-4 text-[13px] font-semibold text-white shadow-sm transition-colors hover:bg-blue-500"
               >
                 <FileImage className="h-4 w-4" aria-hidden />
-                파일에서 선택하기
+                {t('scan.camera.pickFile')}
               </button>
               <button
                 type="button"
@@ -746,7 +741,7 @@ export default function ScanCameraModal({
                 onClick={handleClose}
                 className="inline-flex h-10 items-center rounded-xl border border-white/15 bg-white/5 px-4 text-[13px] font-semibold text-slate-200 transition-colors hover:bg-white/10"
               >
-                닫기
+                {t('action.close')}
               </button>
             </div>
           </div>
@@ -759,8 +754,8 @@ export default function ScanCameraModal({
                   loadedBytes={aiProgress.loadedBytes}
                   totalBytes={aiProgress.totalBytes}
                   phase={aiProgress.phase}
-                  label="스캔 가이드 준비 중…"
-                  ariaLabel="스캔 가이드 준비 진행률"
+                  label={t('scan.camera.guidePreparing')}
+                  ariaLabel={t('scan.camera.guideProgressAria')}
                   testId="camera-ai-progress"
                 />
               </div>
@@ -774,16 +769,16 @@ export default function ScanCameraModal({
                 {aiState === 'ready' ? (
                   <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
                     <ScanLine className="h-3.5 w-3.5" aria-hidden />
-                    정밀 테두리 인식 준비됨
+                    {t('scan.camera.preciseReady')}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 font-medium text-slate-400">
                     <ScanLine className="h-3.5 w-3.5" aria-hidden />
-                    기본 테두리 안내로 동작 중
+                    {t('scan.camera.basicMode')}
                   </span>
                 )}
                 {guideSource === 'ai' && aiState === 'ready' && (
-                  <span className="hidden text-slate-500 sm:inline">문서 가장자리를 더 정확하게 찾습니다</span>
+                  <span className="hidden text-slate-500 sm:inline">{t('scan.camera.preciseDesc')}</span>
                 )}
               </div>
             )}
@@ -852,7 +847,7 @@ export default function ScanCameraModal({
                         className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/90 px-3 py-1 text-[11.5px] font-bold text-white shadow-lg backdrop-blur"
                       >
                         <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden />
-                        문서 감지됨
+                        {t('scan.camera.detected')}
                       </span>
                     ) : (
                       <span
@@ -860,7 +855,7 @@ export default function ScanCameraModal({
                         className="inline-flex items-center gap-1.5 rounded-full bg-slate-900/75 px-3 py-1 text-[11.5px] font-semibold text-white shadow-lg backdrop-blur"
                       >
                         <AlertCircle className="h-3.5 w-3.5 text-amber-300" aria-hidden />
-                        문서를 프레임 안에 맞춰 주세요
+                        {t('scan.camera.guideAlign')}
                       </span>
                     )}
                   </div>
@@ -889,14 +884,14 @@ export default function ScanCameraModal({
                       data-count={captureToast}
                       className="inline-flex max-w-full break-keep items-center rounded-full bg-emerald-500 px-3 py-1 text-[11.5px] font-bold text-white shadow-lg"
                     >
-                      {captureToast}장 촬영됨 ✓ · 다음 페이지를 비추세요
+                      {t('scan.camera.capturedToast', { 0: captureToast })}
                     </span>
                   </div>
                 )}
                 {status === 'starting' && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-300">
                     <Loader2 className="h-6 w-6 animate-spin" aria-hidden />
-                    <p className="text-[12.5px] font-medium">카메라를 준비하는 중…</p>
+                    <p className="text-[12.5px] font-medium">{t('scan.camera.preparingCamera')}</p>
                   </div>
                 )}
               </div>
@@ -907,7 +902,7 @@ export default function ScanCameraModal({
                   type="button"
                   role="switch"
                   aria-checked={autoCapture}
-                  aria-label="자동 촬영"
+                  aria-label={t('scan.camera.autoCapture')}
                   data-testid="camera-auto-toggle"
                   data-state={autoCapture ? 'on' : 'off'}
                   disabled={status !== 'live'}
@@ -928,7 +923,7 @@ export default function ScanCameraModal({
                       )}
                     />
                   </span>
-                  <span className="whitespace-nowrap">자동 촬영</span>
+                  <span className="whitespace-nowrap">{t('scan.camera.autoCapture')}</span>
                 </button>
               </div>
               <div className="relative flex h-[84px] w-[84px] shrink-0 items-center justify-center">
@@ -967,7 +962,7 @@ export default function ScanCameraModal({
                 </svg>
                 <button
                   type="button"
-                  aria-label="촬영"
+                  aria-label={t('scan.camera.capture')}
                   data-testid="camera-shutter"
                   disabled={status !== 'live' || capturing}
                   onClick={handleShutter}
@@ -992,19 +987,19 @@ export default function ScanCameraModal({
                   <button
                     type="button"
                     data-testid="camera-done"
-                    aria-label={`${capturedCount}장 촬영됨 · 완료`}
+                    aria-label={t('scan.camera.doneCount', { 0: capturedCount })}
                     onClick={handleClose}
                     className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-sm transition-colors hover:bg-emerald-400 active:scale-95"
                   >
                     <Check className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                    <span data-testid="camera-auto-count">{capturedCount}장 촬영됨 · 완료</span>
+                    <span data-testid="camera-auto-count">{t('scan.camera.doneCount', { 0: capturedCount })}</span>
                   </button>
                 ) : (
                   <p
                     data-testid="camera-auto-count"
                     className="break-keep text-right text-[11px] font-medium text-slate-400"
                   >
-                    <span className="hidden sm:inline">원본 해상도로 촬영됩니다</span>
+                    <span className="hidden sm:inline">{t('scan.camera.fullResNote')}</span>
                   </p>
                 )}
               </div>

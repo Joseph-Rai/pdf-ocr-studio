@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FileText, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import type { WorkflowFile } from '../../../store/usePdfWorkflowStore';
 import { useModalHistoryBack } from '../../../hooks/useModalHistoryBack';
 import { fileLabel } from './ImageTile';
@@ -19,6 +20,7 @@ export interface ImageZoomModalProps {
  * - 모바일 뒤로가기(`popstate`)는 `useModalHistoryBack` 이 가로채 확대 모달만 닫는다(2단계 유지).
  */
 export default function ImageZoomModal({ file, onClose }: ImageZoomModalProps) {
+  const { t } = useTranslation();
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(
     file.width && file.height ? { width: file.width, height: file.height } : null,
   );
@@ -88,7 +90,7 @@ export default function ImageZoomModal({ file, onClose }: ImageZoomModalProps) {
       data-testid="image-zoom-modal"
       role="dialog"
       aria-modal="true"
-      aria-label={`${label} 크게 보기`}
+      aria-label={t('zoom.title', { 0: label })}
       className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-sm sm:p-6"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
@@ -101,7 +103,7 @@ export default function ImageZoomModal({ file, onClose }: ImageZoomModalProps) {
       >
         <button
           type="button"
-          aria-label="닫기"
+          aria-label={t('zoom.close')}
           data-testid="zoom-modal-close"
           onClick={onClose}
           className="absolute right-2.5 top-2.5 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-slate-950/65 text-white/90 shadow-lg backdrop-blur transition-colors hover:bg-slate-950/85 hover:text-white active:scale-95"
@@ -143,7 +145,7 @@ export default function ImageZoomModal({ file, onClose }: ImageZoomModalProps) {
               data-testid="zoom-modal-hires-loading"
               className="shrink-0 text-[11px] font-medium text-sky-300"
             >
-              고해상도 불러오는 중…
+              {t('zoom.loading')}
             </span>
           )}
           {isPdfPage && hiRes && (
@@ -151,7 +153,7 @@ export default function ImageZoomModal({ file, onClose }: ImageZoomModalProps) {
               data-testid="zoom-modal-hires-badge"
               className="shrink-0 rounded-full bg-sky-400/20 px-2 py-0.5 text-[10.5px] font-bold text-sky-200"
             >
-              {hiResError ? '원본' : '고해상도'}
+              {hiResError ? t('zoom.original') : t('zoom.highRes')}
             </span>
           )}
           <span

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, Download, FileText, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import Button from '../../ui/Button';
 import { useModalHistoryBack } from '../../../hooks/useModalHistoryBack';
 import { downloadTextFile, ocrTxtFileName } from '../../../utils/ocrTextFile';
@@ -44,6 +45,7 @@ function legacyCopy(value: string): boolean {
  * - 바깥 배경 탭 · `ESC` · 우상단 `×` · 모바일 뒤로가기(`popstate`)로 닫힌다.
  */
 export default function OcrTextModal({ order, fileName, text, onClose }: OcrTextModalProps) {
+  const { t } = useTranslation();
   const [copyState, setCopyState] = useState<CopyState>('idle');
   const copyTimerRef = useRef<number | null>(null);
   const hasText = text.trim().length > 0;
@@ -110,7 +112,7 @@ export default function OcrTextModal({ order, fileName, text, onClose }: OcrText
       data-testid="ocr-text-modal"
       role="dialog"
       aria-modal="true"
-      aria-label={`${order}번 ${fileName} 인식된 텍스트`}
+      aria-label={t('ocr.textModal.aria', { 0: order, 1: fileName })}
       className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/60 backdrop-blur-sm sm:items-center sm:p-6"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
@@ -127,14 +129,14 @@ export default function OcrTextModal({ order, fileName, text, onClose }: OcrText
             {order}
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-[13px] font-bold text-slate-900">인식된 텍스트</p>
+            <p className="text-[13px] font-bold text-slate-900">{t('ocr.textModal.title')}</p>
             <p className="truncate text-[11.5px] font-medium text-slate-500" title={fileName}>
               {fileName}
             </p>
           </div>
           <button
             type="button"
-            aria-label="닫기"
+            aria-label={t('action.close')}
             data-testid="ocr-text-close-x"
             onClick={onClose}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition-colors hover:bg-slate-200 hover:text-slate-900 active:scale-95"
@@ -161,7 +163,7 @@ export default function OcrTextModal({ order, fileName, text, onClose }: OcrText
               className="flex flex-col items-center justify-center gap-2 py-10 text-center"
             >
               <FileText className="h-8 w-8 text-slate-300" aria-hidden />
-              <p className="text-[13px] font-medium text-slate-500">인식된 텍스트가 없습니다</p>
+              <p className="text-[13px] font-medium text-slate-500">{t('ocr.textModal.empty')}</p>
             </div>
           )}
         </div>
@@ -175,7 +177,7 @@ export default function OcrTextModal({ order, fileName, text, onClose }: OcrText
             onClick={onClose}
             className="flex-1"
           >
-            닫기
+            {t('action.close')}
           </Button>
           <Button
             size="md"
@@ -191,7 +193,11 @@ export default function OcrTextModal({ order, fileName, text, onClose }: OcrText
             }
             className="min-w-0 flex-1"
           >
-            {copyState === 'ok' ? '복사됨' : copyState === 'fail' ? '복사 실패' : '복사'}
+            {copyState === 'ok'
+              ? t('ocr.textModal.copied')
+              : copyState === 'fail'
+                ? t('ocr.textModal.copyFail')
+                : t('ocr.textModal.copy')}
           </Button>
           <Button
             variant="secondary"
@@ -201,9 +207,9 @@ export default function OcrTextModal({ order, fileName, text, onClose }: OcrText
             onClick={handleDownloadTxt}
             icon={<Download className="h-4 w-4 shrink-0" aria-hidden />}
             className="min-w-0 flex-1 px-2"
-            title="인식된 텍스트를 .txt 파일로 저장"
+            title={t('ocr.textModal.txtTitle')}
           >
-            TXT 저장
+            {t('ocr.textModal.txtSave')}
           </Button>
         </div>
       </div>

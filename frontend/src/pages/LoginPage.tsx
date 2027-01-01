@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { ApiError } from '../api/client';
 import { useLogin, useMe } from '../hooks/useAuth';
 
@@ -9,6 +10,7 @@ interface LocationState {
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const location = useLocation();
   const { data: me } = useMe();
   const login = useLogin();
@@ -33,7 +35,7 @@ export default function LoginPage() {
       {
         onSuccess: () => navigate(from, { replace: true }),
         onError: (error) => {
-          setErrorMessage(error instanceof ApiError ? error.message : '로그인에 실패했습니다.');
+          setErrorMessage(error instanceof ApiError ? error.message : t('login.failed'));
         },
       },
     );
@@ -42,10 +44,10 @@ export default function LoginPage() {
   return (
     <main className="login-page legacy-scope">
       <form className="card login-card" onSubmit={handleSubmit}>
-        <h1>로그인</h1>
-        <p className="muted">스타터 데모 계정: demo / demo1234</p>
+        <h1>{t('login.title')}</h1>
+        <p className="muted">{t('login.demoAccount')}</p>
 
-        <label htmlFor="username">아이디</label>
+        <label htmlFor="username">{t('login.username')}</label>
         <input
           id="username"
           name="username"
@@ -55,7 +57,7 @@ export default function LoginPage() {
           required
         />
 
-        <label htmlFor="password">비밀번호</label>
+        <label htmlFor="password">{t('login.password')}</label>
         <input
           id="password"
           name="password"
@@ -73,7 +75,7 @@ export default function LoginPage() {
         )}
 
         <button type="submit" disabled={login.isPending}>
-          {login.isPending ? '로그인 중...' : '로그인'}
+          {login.isPending ? t('login.pending') : t('login.submit')}
         </button>
       </form>
     </main>

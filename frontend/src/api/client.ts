@@ -1,4 +1,5 @@
 import axios, { AxiosError, type AxiosRequestConfig } from 'axios';
+import i18n from '../i18n';
 
 /** 백엔드 공통 응답 래퍼(com.example.starter.common.response.ApiResponse)와 모양을 맞춘다. */
 export interface ApiResponse<T> {
@@ -55,8 +56,8 @@ client.interceptors.response.use(
     const message =
       serverMessage ??
       (error.code === 'ECONNABORTED'
-        ? '요청 시간이 초과되었습니다.'
-        : error.message || '알 수 없는 오류가 발생했습니다.');
+        ? i18n.t('error.timeout')
+        : error.message || i18n.t('error.unknown'));
 
     return Promise.reject(new ApiError(message, status, error.response?.data?.code ?? null));
   },

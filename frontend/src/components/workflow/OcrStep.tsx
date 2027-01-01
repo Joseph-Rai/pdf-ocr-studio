@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
   ArrowLeft,
@@ -22,7 +23,6 @@ import OcrTextModal from './ocr/OcrTextModal';
 import OcrTaskGrid, { OcrFilterBar, type OcrFilter, type OcrTaskView } from './ocr/OcrTaskGrid';
 import { usePdfWorkflowStore, type OcrPageResult, type WorkflowFile } from '../../store/usePdfWorkflowStore';
 import { useGoogleAuthStore } from '../../store/useGoogleAuthStore';
-import { ko } from '../../i18n/ko';
 import { cn } from '../../utils/cn';
 import { trackEvent } from '../../utils/analytics';
 import { classifyOcrError } from '../../utils/ocrError';
@@ -51,6 +51,7 @@ function hydrateTasksFromOcrPages(
 
 export default function OcrStep() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const {
     mode,
     files,
@@ -248,7 +249,7 @@ export default function OcrStep() {
     if (busy) return;
     if (!ocrApiKey.trim()) {
       // 키가 없으면 이동하지 않고 키 입력칸으로 시선을 모은다.
-      setError('Google Cloud Vision API 키를 입력하거나, ‘건너뛰기’로 텍스트 인식 없이 진행해 주세요.');
+      setError(t('ocr.error.noKey'));
       keyInputRef.current?.focus();
       keyInputRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return;
@@ -398,7 +399,7 @@ export default function OcrStep() {
     if (keys.length === 0) return;
     const queue = queueRef.current;
     if (!queue || queue.isCanceled) {
-      setError('다시 시도할 수 없습니다. 텍스트 인식을 새로 실행해 주세요.');
+      setError(t('ocr.error.retryUnavailable'));
       return;
     }
     queue.retryFailed(keys);
@@ -467,9 +468,9 @@ export default function OcrStep() {
       >
         {/* 제목 */}
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">텍스트 인식</h1>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">{t('ocr.title')}</h1>
           <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
-            선택 사항 · 건너뛰기 가능
+            {t('ocr.badge')}
           </span>
         </div>
         <p
@@ -478,7 +479,7 @@ export default function OcrStep() {
             (active || (hasKey && keyFormSkipped)) && 'hidden md:block',
           )}
         >
-          스캔한 이미지나 PDF의 글자를 읽어 검색 가능한 텍스트로 바꿉니다. 원하지 않으면 그냥 건너뛰세요.
+          {t('ocr.subtitle')}
         </p>
 
         {/* 상단 고정 액션 바 — 스크롤 중에도 버튼·진행 요약·상태 필터가 항상 상단에 남는다 */}
@@ -487,7 +488,7 @@ export default function OcrStep() {
             <div data-testid="ocr-key-edit-bar" className="flex items-center gap-2">
               <p className="mr-auto inline-flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-slate-600 md:text-[13px]">
                 <KeyRound className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />
-                <span className="truncate">API 키 변경</span>
+                <span className="truncate">{t('ocr.keyChange')}</span>
               </p>
               <div className="flex items-center gap-1.5">
                 <Button
@@ -497,7 +498,7 @@ export default function OcrStep() {
                   onClick={cancelKeyEdit}
                   icon={<X className="h-3.5 w-3.5 shrink-0" aria-hidden />}
                 >
-                  취소
+                  {t('action.cancel')}
                 </Button>
                 <span className="hidden shrink-0 md:contents">
                   <Button
@@ -506,7 +507,7 @@ export default function OcrStep() {
                     onClick={() => void handleRun()}
                     icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
                   >
-                    {ko.actions.runOcr}
+                    {t('action.runOcr')}
                   </Button>
                 </span>
               </div>
@@ -530,14 +531,20 @@ export default function OcrStep() {
                   aria-live="polite"
                   className="mr-auto text-[11.5px] font-bold leading-snug text-slate-800 md:text-[13px]"
                 >
-                  전체 {counts.total} · 진행 중 {counts.running} · 대기 {counts.queued} · 완료{' '}
-                  {counts.success} · 실패 {counts.error}
+                  {t('ocr.progress.summary', {
+                    0: counts.total,
+                    1: counts.running,
+                    2: counts.queued,
+                    3: counts.success,
+                    4: counts.error,
+                  })}
                 </p>
                 <span
                   data-testid="ocr-concurrency-badge"
                   className="hidden items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10.5px] font-semibold text-blue-700 sm:inline-flex"
                 >
-                  <Layers className="h-3 w-3" aria-hidden /> 최대 {OCR_MAX_CONCURRENCY}개 병렬
+                  <Layers className="h-3 w-3" aria-hidden />{' '}
+                  {t('ocr.progress.concurrency', { 0: OCR_MAX_CONCURRENCY })}
                 </span>
                 {!busy && (
                   <button
@@ -546,7 +553,7 @@ export default function OcrStep() {
                     onClick={openKeyEditor}
                     className="text-[11px] font-semibold text-slate-500 underline underline-offset-2 hover:text-slate-700"
                   >
-                    API Key 변경
+                    {t('ocr.keyChange')}
                   </button>
                 )}
               </div>
@@ -593,14 +600,14 @@ export default function OcrStep() {
                       disabled
                       icon={<SkipForward className="h-3.5 w-3.5" aria-hidden />}
                     >
-                      {ko.actions.skip}
+                      {t('action.skip')}
                     </Button>
                     <Button
                       size="sm"
                       loading
                       icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
                     >
-                      인식 중… {doneCount} / {counts.total}
+                      {t('ocr.progress.running', { 0: doneCount, 1: counts.total })}
                     </Button>
                   </span>
                 )}
@@ -612,7 +619,7 @@ export default function OcrStep() {
                     icon={<ArrowRight className="h-3.5 w-3.5" aria-hidden />}
                     className="hidden md:inline-flex"
                   >
-                    다음 단계
+                    {t('action.next')}
                   </Button>
                 )}
                 {hasPartialSuccess && (
@@ -623,7 +630,7 @@ export default function OcrStep() {
                       data-testid="ocr-proceed-partial-idle"
                       onClick={handleProceed}
                     >
-                      성공한 {counts.success}장으로 다음 단계
+                      {t('ocr.proceed.successCount', { 0: counts.success })}
                     </Button>
                   </span>
                 )}
@@ -634,7 +641,7 @@ export default function OcrStep() {
                     onClick={() => void handleRun(idleFileIds)}
                     icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
                   >
-                    남은 {idleFileIds.length}장 텍스트 인식
+                    {t('ocr.proceed.idle', { 0: idleFileIds.length })}
                   </Button>
                 )}
                 {hasFailures && !retryPickerOpen && (
@@ -648,8 +655,8 @@ export default function OcrStep() {
                           onClick={handleProceed}
                         >
                           {counts.success > 0
-                            ? `성공한 ${counts.success}장으로 다음 단계`
-                            : '텍스트 인식 없이 다음 단계'}
+                            ? t('ocr.proceed.successCount', { 0: counts.success })
+                            : t('ocr.proceed.withoutOcr')}
                         </Button>
                       </span>
                     )}
@@ -660,7 +667,7 @@ export default function OcrStep() {
                       onClick={openRetryPicker}
                       icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden />}
                     >
-                      실패 항목 재시도 ({counts.error})
+                      {t('ocr.retry.open', { 0: counts.error })}
                     </Button>
                   </>
                 )}
@@ -673,7 +680,7 @@ export default function OcrStep() {
                       onClick={() => setRetryPickerOpen(false)}
                       icon={<X className="h-3.5 w-3.5" aria-hidden />}
                     >
-                      취소
+                      {t('action.cancel')}
                     </Button>
                     <Button
                       size="sm"
@@ -682,7 +689,7 @@ export default function OcrStep() {
                       disabled={selectedRetryCount === 0}
                       icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden />}
                     >
-                      선택한 {selectedRetryCount}개 다시 시작
+                      {t('ocr.retry.start', { 0: selectedRetryCount })}
                     </Button>
                   </>
                 )}
@@ -759,8 +766,7 @@ export default function OcrStep() {
               >
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
                 <p>
-                  전체 {counts.total}장 텍스트 인식을 완료했습니다. 이미지를 확인한 뒤 ‘다음 단계’로
-                  진행하세요.
+                  {t('ocr.completeBanner', { 0: counts.total })}
                 </p>
               </div>
             )}
@@ -773,11 +779,11 @@ export default function OcrStep() {
         <button
           type="button"
           data-testid="back-to-top"
-          aria-label="맨 위로"
+          aria-label={t('ocr.backToTop')}
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-4 z-30 inline-flex h-9 items-center gap-1 rounded-full border border-slate-200 bg-white/95 px-3 text-[11.5px] font-bold text-slate-600 shadow-lg shadow-slate-900/10 backdrop-blur transition-colors hover:border-blue-200 hover:text-blue-600 md:bottom-6 md:right-6"
         >
-          <ArrowUp className="h-3.5 w-3.5" aria-hidden /> 맨 위로
+          <ArrowUp className="h-3.5 w-3.5" aria-hidden /> {t('ocr.backToTop')}
         </button>
       )}
 
@@ -792,7 +798,7 @@ export default function OcrStep() {
               className="flex-1"
               onClick={cancelKeyEdit}
             >
-              취소
+              {t('action.cancel')}
             </Button>
             <Button
               size="lg"
@@ -802,7 +808,7 @@ export default function OcrStep() {
               icon={<Sparkles className="h-5 w-5" aria-hidden />}
               className="flex-1"
             >
-              {ko.actions.runOcr}
+              {t('action.runOcr')}
             </Button>
           </>
         ) : (
@@ -810,7 +816,7 @@ export default function OcrStep() {
             <Button
               variant="secondary"
               size="lg"
-              aria-label="이전 단계"
+              aria-label={t('action.prevStep')}
               data-testid="ocr-prev-button-mobile"
               className="w-12 shrink-0 p-0"
               disabled={busy}
@@ -829,7 +835,7 @@ export default function OcrStep() {
                   icon={<SkipForward className="h-5 w-5 shrink-0" aria-hidden />}
                   className="shrink-0 px-3.5"
                 >
-                  건너뛰기
+                  {t('action.skip')}
                 </Button>
                 <Button
                   size="lg"
@@ -839,7 +845,7 @@ export default function OcrStep() {
                   icon={<Sparkles className="h-5 w-5 shrink-0" aria-hidden />}
                   className="min-w-0 flex-1"
                 >
-                  {ko.actions.runOcr}
+                  {t('action.runOcr')}
                 </Button>
               </>
             ) : busy ? (
@@ -850,7 +856,7 @@ export default function OcrStep() {
                 disabled
                 className="min-w-0 flex-1 tabular-nums"
               >
-                인식 중… {doneCount} / {counts.total}
+                {t('ocr.progress.running', { 0: doneCount, 1: counts.total })}
               </Button>
             ) : hasIdle ? (
               <>
@@ -861,7 +867,7 @@ export default function OcrStep() {
                   onClick={handleProceed}
                   className="shrink-0 px-3.5"
                 >
-                  다음 단계
+                  {t('action.next')}
                 </Button>
                 <Button
                   size="lg"
@@ -870,7 +876,7 @@ export default function OcrStep() {
                   icon={<Sparkles className="h-5 w-5 shrink-0" aria-hidden />}
                   className="min-w-0 flex-1"
                 >
-                  남은 {idleFileIds.length}장 인식
+                  {t('ocr.proceed.idleMobile', { 0: idleFileIds.length })}
                 </Button>
               </>
             ) : (
@@ -880,7 +886,7 @@ export default function OcrStep() {
                 onClick={handleProceed}
                 className="min-w-0 flex-1"
               >
-                다음 단계
+                {t('action.next')}
                 <ArrowRight className="h-5 w-5 shrink-0" aria-hidden />
               </Button>
             )}

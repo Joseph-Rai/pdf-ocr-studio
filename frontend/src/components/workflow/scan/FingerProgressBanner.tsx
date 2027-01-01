@@ -1,4 +1,5 @@
 import { AlertCircle, Check, Loader2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '../../../utils/cn';
 
 /**
@@ -37,15 +38,16 @@ export interface FingerProgressBannerProps {
  *   화면 문구는 친근한 표현만 쓰고 기술 용어(모델 · 형식 · 용량 등)는 노출하지 않는다.
  */
 export default function FingerProgressBanner({ state, onCancel }: FingerProgressBannerProps) {
+  const { t } = useTranslation();
   if (!state) return null;
   const prepareStage: FingerPrepareStage =
     state.kind === 'preparing' ? (state.stage ?? 'checking') : 'checking';
   const preparingTitle =
     prepareStage === 'downloading'
-      ? '처음 준비 중…'
+      ? t('scan.finger.preparingFirst')
       : prepareStage === 'initializing'
-        ? '지우기 도구 불러오는 중…'
-        : '지우기 도구 준비 중…';
+        ? t('scan.finger.loadingTool')
+        : t('scan.finger.preparingTool');
 
   return (
     <div
@@ -88,7 +90,7 @@ export default function FingerProgressBanner({ state, onCancel }: FingerProgress
                   data-testid="finger-progress-banner-sub"
                   className="whitespace-nowrap text-[11px] leading-4 text-slate-300"
                 >
-                  다음부턴 훨씬 빨라요
+                  {t('scan.finger.fasterNext')}
                 </p>
               )}
             </>
@@ -98,13 +100,13 @@ export default function FingerProgressBanner({ state, onCancel }: FingerProgress
                 data-testid="finger-progress-banner-text"
                 className="whitespace-nowrap text-[12.5px] font-semibold leading-5"
               >
-                자연스럽게 지우는 중…
+                {t('scan.finger.erasing')}
               </p>
               <p
                 data-testid="finger-progress-banner-sub"
                 className="whitespace-nowrap text-[11px] leading-4 text-slate-300"
               >
-                잠시만 기다려 주세요 · 화면은 그대로 쓸 수 있어요
+                {t('scan.finger.waitNote')}
               </p>
             </>
           ) : (
@@ -120,11 +122,11 @@ export default function FingerProgressBanner({ state, onCancel }: FingerProgress
           <button
             type="button"
             data-testid="finger-progress-banner-cancel"
-            aria-label="지우기 준비 취소"
+            aria-label={t('scan.finger.cancelAria')}
             onClick={onCancel}
             className="pointer-events-auto ml-1 inline-flex h-6 shrink-0 items-center rounded-full bg-white/10 px-2.5 text-[11px] font-semibold text-slate-100 transition-colors hover:bg-white/20 active:scale-[0.97]"
           >
-            취소
+            {t('action.cancel')}
           </button>
         )}
       </div>
@@ -133,7 +135,7 @@ export default function FingerProgressBanner({ state, onCancel }: FingerProgress
           data-testid="finger-progress-banner-track"
           data-indeterminate="true"
           role="progressbar"
-          aria-label="지우기 도구 준비 진행률"
+          aria-label={t('scan.finger.progressAria')}
           aria-valuemin={0}
           aria-valuemax={100}
           className="h-[3px] w-full bg-white/10"

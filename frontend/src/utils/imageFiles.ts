@@ -1,3 +1,5 @@
+import i18n from '../i18n';
+
 export const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/bmp';
 export const PDF_ACCEPT = 'application/pdf,.pdf';
 /** Image → PDF: 일반 이미지와 스캔 PDF 를 함께 첨부할 수 있다 */
@@ -16,7 +18,7 @@ export function readImageSize(url: string): Promise<{ width: number; height: num
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
-    image.onerror = () => reject(new Error('이미지를 읽을 수 없습니다.'));
+    image.onerror = () => reject(new Error(i18n.t('upload.error.readImage')));
     image.src = url;
   });
 }
@@ -75,7 +77,7 @@ export async function prepareFiles(
     for (const file of incoming) {
       if (isImageFile(file)) continue;
       if (!isPdfFile(file)) {
-        errors.push(`${file.name}: 이미지 파일(PNG · JPG · WEBP) 또는 스캔 PDF만 첨부할 수 있습니다.`);
+        errors.push(i18n.t('upload.error.unsupported', { 0: file.name }));
         continue;
       }
       try {
@@ -83,7 +85,7 @@ export async function prepareFiles(
         pdfPageCounts.set(file, pageCount);
         totalPdfPages += pageCount;
       } catch {
-        errors.push(`${file.name}: PDF를 열 수 없습니다. 손상되었거나 암호가 걸린 파일일 수 있습니다.`);
+        errors.push(i18n.t('upload.error.pdfOpen', { 0: file.name }));
       }
     }
     if (totalPdfPages > 0) onProgress?.(0, totalPdfPages);
@@ -107,7 +109,7 @@ export async function prepareFiles(
           });
         } catch {
           URL.revokeObjectURL(previewUrl);
-          errors.push(`${file.name}: 이미지를 열 수 없습니다.`);
+          errors.push(i18n.t('upload.error.imageOpen', { 0: file.name }));
         }
         continue;
       }
@@ -141,7 +143,7 @@ export async function prepareFiles(
       } catch {
         pdfPagesDone += pageCount;
         onProgress?.(pdfPagesDone, totalPdfPages);
-        errors.push(`${file.name}: PDF 페이지를 이미지로 불러오지 못했습니다.`);
+        errors.push(i18n.t('upload.error.pdfPage', { 0: file.name }));
       }
     }
     return { ready, errors };
@@ -152,14 +154,14 @@ export async function prepareFiles(
   const pdfs: Array<{ file: File; pageCount: number }> = [];
   for (const file of incoming) {
     if (!isPdfFile(file)) {
-      errors.push(`${file.name}: PDF 파일만 첨부할 수 있습니다.`);
+      errors.push(i18n.t('upload.error.pdfOnly', { 0: file.name }));
       continue;
     }
     try {
       const pageCount = await getPdfPageCount(file);
       pdfs.push({ file, pageCount });
     } catch {
-      errors.push(`${file.name}: PDF를 열 수 없습니다. 손상되었거나 암호가 걸린 파일일 수 있습니다.`);
+      errors.push(i18n.t('upload.error.pdfOpen', { 0: file.name }));
     }
   }
 
@@ -196,7 +198,7 @@ export async function prepareFiles(
     } catch {
       done += pdf.pageCount;
       onProgress?.(done, totalPages);
-      errors.push(`${pdf.file.name}: 페이지를 이미지로 불러오지 못했습니다.`);
+      errors.push(i18n.t('upload.error.pdfPageLoad', { 0: pdf.file.name }));
     }
   }
 

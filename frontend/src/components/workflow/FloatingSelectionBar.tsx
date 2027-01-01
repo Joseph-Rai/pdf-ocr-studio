@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '../../utils/cn';
 
 export interface FloatingSelectionAction {
@@ -41,12 +42,13 @@ export default function FloatingSelectionBar({
   actions,
   raisedOnMobile = false,
 }: FloatingSelectionBarProps) {
+  const { t } = useTranslation();
   if (selectedCount <= 0) return null;
   return (
     <div
       data-testid="floating-selection-bar"
       role="toolbar"
-      aria-label="선택 작업"
+      aria-label={t('select.actionsAria')}
       className={cn(
         'fixed inset-x-0 z-40 border-t border-white/10 bg-slate-900/88 px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-white shadow-[0_-10px_30px_-8px_rgba(15,23,42,0.55)] backdrop-blur-md md:bottom-0 md:px-5',
         raisedOnMobile ? 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))]' : 'bottom-0',
@@ -56,8 +58,8 @@ export default function FloatingSelectionBar({
         <button
           type="button"
           data-testid="selection-close-button"
-          aria-label="선택 전체 해제"
-          title="선택 전체 해제"
+          aria-label={t('select.clearAll')}
+          title={t('select.clearAll')}
           onClick={onClose}
           className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/90 transition-colors hover:bg-white/20 active:scale-95"
         >
@@ -67,7 +69,7 @@ export default function FloatingSelectionBar({
           data-testid="selection-count"
           className="shrink-0 whitespace-nowrap text-[12.5px] font-bold tabular-nums"
         >
-          {selectedCount}장 선택
+          {t('select.count', { 0: selectedCount })}
         </span>
         <button
           type="button"
@@ -75,7 +77,7 @@ export default function FloatingSelectionBar({
           onClick={onSelectAll}
           className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg bg-white/10 px-2 text-[11.5px] font-semibold text-white/90 transition-colors hover:bg-white/20"
         >
-          전체 선택
+          {t('select.selectAll')}
         </button>
         <div className="ml-auto flex min-w-0 items-center gap-1">
           {actions.map((action) => (

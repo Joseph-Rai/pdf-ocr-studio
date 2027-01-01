@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { EllipsisVertical, Share, ShieldCheck, Smartphone, SquarePlus, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import Button from '../ui/Button';
 import { useModalHistoryBack } from '../../hooks/useModalHistoryBack';
 import { usePwaInstallStore } from '../../store/usePwaInstallStore';
@@ -37,6 +38,7 @@ function StepRow({ order, icon, children }: { order: number; icon?: ReactNode; c
  * - 화면 문구에는 기술 용어를 쓰지 않는다.
  */
 export default function PwaInstallModal({ onClose }: PwaInstallModalProps) {
+  const { t } = useTranslation();
   const platform = usePwaInstallStore((state) => state.platform);
   const canPrompt = usePwaInstallStore((state) => state.canPrompt);
   const promptInstall = usePwaInstallStore((state) => state.promptInstall);
@@ -87,7 +89,7 @@ export default function PwaInstallModal({ onClose }: PwaInstallModalProps) {
       data-testid="pwa-install-modal"
       role="dialog"
       aria-modal="true"
-      aria-label="홈 화면에 추가 안내"
+      aria-label={t('pwa.modalAria')}
       className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/60 backdrop-blur-sm sm:items-center sm:p-6"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
@@ -109,11 +111,11 @@ export default function PwaInstallModal({ onClose }: PwaInstallModalProps) {
             <p className="text-[16px] font-bold leading-tight tracking-tight text-slate-900">
               PDF OCR Studio
             </p>
-            <p className="mt-1 text-[12.5px] font-semibold text-blue-600">홈 화면에 추가</p>
+            <p className="mt-1 text-[12.5px] font-semibold text-blue-600">{t('pwa.title')}</p>
           </div>
           <button
             type="button"
-            aria-label="닫기"
+            aria-label={t('action.close')}
             data-testid="pwa-install-close-x"
             onClick={onClose}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition-colors hover:bg-slate-200 hover:text-slate-900 active:scale-95"
@@ -130,7 +132,7 @@ export default function PwaInstallModal({ onClose }: PwaInstallModalProps) {
           >
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" aria-hidden />
             <span className="break-keep">
-              스토어 없이 브라우저에서 바로가기처럼 추가돼요.
+              {t('pwa.reassurance')}
             </span>
           </p>
 
@@ -145,12 +147,12 @@ export default function PwaInstallModal({ onClose }: PwaInstallModalProps) {
                   onClick={() => void handlePrompt()}
                   icon={<Smartphone className="h-4 w-4" aria-hidden />}
                 >
-                  홈 화면에 추가
+                  {t('pwa.title')}
                 </Button>
                 <p className="mt-2.5 break-keep text-center text-[11.5px] leading-relaxed text-slate-500">
                   {platform === 'desktop'
-                    ? '버튼을 누르면 확인 창이 떠요. 창이 안 뜨면 주소창 오른쪽의 추가 아이콘이나 브라우저 메뉴에서 ‘홈 화면에 추가’를 선택해 주세요.'
-                    : '버튼을 누르면 확인 창이 떠요. 창이 안 뜨면 브라우저 메뉴(⋮)에서 ‘홈 화면에 추가’를 선택해 주세요.'}
+                    ? t('pwa.promptDesktopHint')
+                    : t('pwa.promptMobileHint')}
                 </p>
               </>
             )}
@@ -161,13 +163,13 @@ export default function PwaInstallModal({ onClose }: PwaInstallModalProps) {
                   order={1}
                   icon={<EllipsisVertical className="h-4 w-4 shrink-0 text-slate-500" aria-hidden />}
                 >
-                  브라우저 메뉴(⋮) 누르기
+                  {t('pwa.stepAndroid1')}
                 </StepRow>
                 <StepRow
                   order={2}
                   icon={<SquarePlus className="h-4 w-4 shrink-0 text-blue-600" aria-hidden />}
                 >
-                  ‘홈 화면에 추가’ 선택
+                  {t('pwa.stepAdd')}
                 </StepRow>
               </ol>
             )}
@@ -179,20 +181,20 @@ export default function PwaInstallModal({ onClose }: PwaInstallModalProps) {
                     order={1}
                     icon={<Share className="h-4 w-4 shrink-0 text-blue-600" aria-hidden />}
                   >
-                    하단 공유 버튼(□↑) 누르기
+                    {t('pwa.stepIos1')}
                   </StepRow>
                   <StepRow
                     order={2}
                     icon={<SquarePlus className="h-4 w-4 shrink-0 text-blue-600" aria-hidden />}
                   >
-                    ‘홈 화면에 추가’ 선택
+                    {t('pwa.stepAdd')}
                   </StepRow>
                 </ol>
                 <p
                   data-testid="pwa-install-ios-note"
                   className="mt-2.5 break-keep text-center text-[11.5px] leading-relaxed text-slate-500"
                 >
-                  한 번 추가해 두면 오프라인 캐시도 오래 유지돼요.
+                  {t('pwa.iosNote')}
                 </p>
               </>
             )}
@@ -202,8 +204,7 @@ export default function PwaInstallModal({ onClose }: PwaInstallModalProps) {
                 data-testid="pwa-install-desktop-hint"
                 className="rounded-xl border border-slate-200/80 bg-white px-3.5 py-3 break-keep text-[13px] leading-relaxed text-slate-700"
               >
-                주소창 오른쪽의 추가 아이콘을 누르거나, 브라우저 메뉴에서 ‘홈 화면에 추가’를
-                선택해 주세요.
+                {t('pwa.desktopHint')}
               </p>
             )}
           </div>
@@ -218,7 +219,7 @@ export default function PwaInstallModal({ onClose }: PwaInstallModalProps) {
             data-testid="pwa-install-close"
             onClick={onClose}
           >
-            닫기
+            {t('action.close')}
           </Button>
         </div>
       </div>

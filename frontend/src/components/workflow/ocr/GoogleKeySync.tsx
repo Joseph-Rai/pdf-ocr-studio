@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { CheckCircle2, Loader2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { useGoogleAuthStore } from '../../../store/useGoogleAuthStore';
 import { usePdfWorkflowStore } from '../../../store/usePdfWorkflowStore';
 import { preloadGisScript } from '../../../utils/googleDrive';
@@ -38,6 +39,7 @@ export function GoogleDriveLogo({ className }: { className?: string }) {
  * - 연동 후에는 `✓ 계정 연동됨` 배지와 작은 보조 링크(`키 삭제` · `연결 해제`)만 둔다.
  */
 export default function GoogleKeySync({ onKeyReady }: { onKeyReady?: () => void } = {}) {
+  const { t } = useTranslation();
   const accessToken = useGoogleAuthStore((state) => state.accessToken);
   const isConnecting = useGoogleAuthStore((state) => state.isConnecting);
   const isSyncing = useGoogleAuthStore((state) => state.isSyncing);
@@ -86,7 +88,7 @@ export default function GoogleKeySync({ onKeyReady }: { onKeyReady?: () => void 
       {/* 저장 방식 세그먼트 라디오 — API 키 입력창 위 */}
       <div
         role="radiogroup"
-        aria-label="API 키 저장 방식"
+        aria-label={t('ocr.keySync.groupAria')}
         data-testid="gdrive-key-radio"
         className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
       >
@@ -105,7 +107,7 @@ export default function GoogleKeySync({ onKeyReady }: { onKeyReady?: () => void 
               : 'text-slate-500 hover:text-slate-700',
           )}
         >
-          임시 (미저장)
+          {t('ocr.keySync.memory')}
         </button>
         <button
           type="button"
@@ -139,7 +141,7 @@ export default function GoogleKeySync({ onKeyReady }: { onKeyReady?: () => void 
             className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11.5px] font-semibold text-emerald-700 ring-1 ring-emerald-200"
           >
             <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            계정 연동됨
+            {t('ocr.keySync.linked')}
           </span>
           <span className="ml-auto inline-flex items-center gap-2.5 text-[11px]">
             {syncedKeyExists && (
@@ -150,7 +152,7 @@ export default function GoogleKeySync({ onKeyReady }: { onKeyReady?: () => void 
                 onClick={() => void deleteSyncedApiKey()}
                 className="text-slate-400 underline-offset-2 transition-colors hover:text-slate-600 hover:underline disabled:opacity-50"
               >
-                키 삭제
+                {t('ocr.keySync.deleteKey')}
               </button>
             )}
             <button
@@ -160,15 +162,13 @@ export default function GoogleKeySync({ onKeyReady }: { onKeyReady?: () => void 
               onClick={() => void handleDisconnect()}
               className="text-slate-400 underline-offset-2 transition-colors hover:text-slate-600 hover:underline disabled:opacity-50"
             >
-              연결 해제
+              {t('ocr.keySync.disconnect')}
             </button>
           </span>
         </div>
       ) : (
         <p className="mt-2 break-keep px-0.5 text-[11px] leading-relaxed text-slate-500">
-          {driveSelected
-            ? 'Google 계정을 연동하면 내 Drive의 앱 전용 폴더(권한 1개)에 키를 저장해 다른 기기에서도 불러옵니다.'
-            : 'Google Drive를 선택하면 내 Drive의 앱 전용 폴더(권한 1개)에 키를 저장해 다른 기기에서도 불러올 수 있어요.'}
+          {driveSelected ? t('ocr.keySync.driveHint') : t('ocr.keySync.memoryHint')}
         </p>
       )}
 

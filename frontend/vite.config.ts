@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { springPropertiesI18n } from './vite-plugins/springPropertiesPlugin';
 
 // onnxruntime-web 번들(ort.wasm.bundle.min.mjs · ort.webgpu.bundle.min.mjs) 안의
 // `new URL("ort-wasm-simd-threaded*.wasm", import.meta.url)` 은 Vite 가 정적 에셋으로 판단해
@@ -39,6 +40,8 @@ const ortWasmCdnFallback = (): Plugin => ({
 // 별도 복사 없이 8080 하나로 서빙된다.
 export default defineConfig({
   plugins: [
+    // Spring `messages_*.properties` → i18next 리소스(빌드 · 개발 시점 파싱, HMR 지원)
+    springPropertiesI18n(),
     ortWasmCdnFallback(),
     react(),
     tailwindcss(),

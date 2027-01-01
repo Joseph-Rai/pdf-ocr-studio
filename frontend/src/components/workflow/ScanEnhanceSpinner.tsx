@@ -1,13 +1,10 @@
 import { AlertCircle, Sparkles } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '../../utils/cn';
 
 export type ScanEnhanceSpinnerStatus = 'pending' | 'processing' | 'error';
 
-const STATUS_LABEL: Record<ScanEnhanceSpinnerStatus, string> = {
-  pending: '대기',
-  processing: '보정 중',
-  error: '실패',
-};
+
 
 type SpinnerSize = 'sm' | 'md' | 'lg';
 
@@ -54,13 +51,15 @@ export default function ScanEnhanceSpinner({
   size?: SpinnerSize;
   className?: string;
 }) {
+  const { t } = useTranslation();
   const style = SIZE_STYLES[size];
+  const statusLabel = t(`model.status.${status}`);
   return (
     <span
       data-testid="scan-spinner"
       data-status={status}
       role="img"
-      aria-label={`스캔 보정 ${STATUS_LABEL[status]}`}
+      aria-label={t('model.spinnerAria', { 0: statusLabel })}
       className={cn('inline-flex flex-col items-center gap-1.5', className)}
     >
       <span
@@ -109,7 +108,7 @@ export default function ScanEnhanceSpinner({
           status === 'error' && 'bg-red-600 text-white',
         )}
       >
-        {STATUS_LABEL[status]}
+        {statusLabel}
       </span>
     </span>
   );

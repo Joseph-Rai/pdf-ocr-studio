@@ -6,9 +6,11 @@ import {
   type RefObject,
 } from 'react';
 import { Brush, Eraser, Info, Loader2, RotateCcw, Sparkles, Undo2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import i18n from '../../../i18n';
 import { cn } from '../../../utils/cn';
 import type { DocCorners, ScanFilterMode } from '../../../utils/docScan';
-import { FILTER_LABEL, type ActiveBrushMode, type BrushMode } from './ScanControlPanel';
+import type { ActiveBrushMode, BrushMode } from './ScanControlPanel';
 
 export const CORNER_KEYS: Array<keyof DocCorners> = ['tl', 'tr', 'br', 'bl'];
 
@@ -81,12 +83,9 @@ function drawCornerLoupe(
   ctx.restore();
 }
 
-const CORNER_LABEL: Record<keyof DocCorners, string> = {
-  tl: '왼쪽 위',
-  tr: '오른쪽 위',
-  br: '오른쪽 아래',
-  bl: '왼쪽 아래',
-};
+function cornerLabel(key: keyof DocCorners): string {
+  return i18n.t(`scan.preview.corner.${key}`);
+}
 
 export interface ScanPreviewCanvasProps {
   detection: { detected: boolean; confidence: number } | null;
@@ -196,6 +195,7 @@ export default function ScanPreviewCanvas({
   onCornerPointerMove,
   onCornerPointerUp,
 }: ScanPreviewCanvasProps) {
+  const { t } = useTranslation();
   const brushOn = brushMode !== 'none';
   const showBrushBar = !adjustingCorners;
   const stageRef = useRef<HTMLDivElement>(null);
@@ -301,12 +301,12 @@ export default function ScanPreviewCanvas({
           <button
             type="button"
             data-testid="enhance-reset"
-            title="모든 보정을 지우고 첨부 원본(카메라 촬영본은 사각 스캔본)으로 되돌립니다"
+            title={t('scan.preview.resetTitle')}
             onClick={onResetOriginal}
             className="absolute right-2 top-2 z-20 inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-2.5 text-[11.5px] font-semibold text-slate-600 shadow-sm backdrop-blur-sm transition-colors hover:border-slate-300 hover:bg-white hover:text-slate-800"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden />
-            원본 되돌리기
+            {t('scan.preview.reset')}
           </button>
         )}
         <canvas
@@ -328,7 +328,7 @@ export default function ScanPreviewCanvas({
         />
         {adjustingCorners && (
           <span className="pointer-events-none absolute left-2 top-2 z-20 rounded-full bg-slate-900/80 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm">
-            {uvdocActive ? '모서리 조정 중 · 곡면을 편 이미지' : '모서리 조정 중 · 원본 이미지'}
+            {uvdocActive ? t('scan.preview.adjustingUvdoc') : t('scan.preview.adjustingOriginal')}
           </span>
         )}
         {uvdocRunning && !adjustingCorners && (
@@ -337,7 +337,7 @@ export default function ScanPreviewCanvas({
             className="pointer-events-none absolute left-2 top-2 z-20 inline-flex items-center gap-1.5 rounded-full bg-indigo-600/90 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm"
           >
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-            곡면 펴는 중…
+            {t('scan.preview.dewarping')}
           </span>
         )}
         {adjustingCorners &&
@@ -346,7 +346,7 @@ export default function ScanPreviewCanvas({
               key={key}
               type="button"
               data-testid={`corner-handle-${key}`}
-              aria-label={`${CORNER_LABEL[key]} 모서리 맞추기`}
+              aria-label={t('scan.preview.cornerHandleAria', { 0: cornerLabel(key) })}
               onPointerDown={handleLoupePointerDown(key)}
               onPointerMove={handleLoupePointerMove}
               onPointerUp={handleLoupePointerUp}
@@ -399,28 +399,28 @@ export default function ScanPreviewCanvas({
               data-has-mask={hasMask ? 'true' : 'false'}
               data-finger-busy={fingerBusy ? 'true' : 'false'}
               role="toolbar"
-              aria-label="손가락 지우기 도구"
+              aria-label={t('scan.preview.toolAria')}
               className="mx-auto flex w-max max-w-full flex-nowrap items-center gap-0.5 whitespace-nowrap rounded-full border border-white/10 bg-slate-900/90 p-1.5 shadow-lg shadow-slate-900/25 backdrop-blur-md sm:gap-1"
             >
               {/* ✨ 자동 — 테두리 피부톤으로 손가락 마스크를 바로 잡아 준다 */}
               <button
                 type="button"
                 data-testid="canvas-auto-detect"
-                aria-label="손가락 자동 감지"
-                title="손가락 자동 감지"
+                aria-label={t('scan.preview.autoAria')}
+                title={t('scan.preview.autoAria')}
                 disabled={fingerBusy}
                 onClick={onAutoDetectFinger}
                 className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 text-[11px] font-semibold text-slate-100 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:px-2.5 sm:text-[12px]"
               >
                 <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                자동
+                {t('scan.preview.auto')}
               </button>
               <button
                 type="button"
                 data-testid="canvas-brush-toggle"
                 aria-pressed={brushMode === 'add'}
-                aria-label="브러쉬로 지울 영역 칠하기"
-                title="브러쉬로 지울 영역 칠하기"
+                aria-label={t('scan.preview.brushAria')}
+                title={t('scan.preview.brushAria')}
                 disabled={fingerBusy}
                 onClick={() => onBrushModeToggle('add')}
                 className={cn(
@@ -431,14 +431,14 @@ export default function ScanPreviewCanvas({
                 )}
               >
                 <Brush className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                브러쉬
+                {t('scan.preview.brush')}
               </button>
               <button
                 type="button"
                 data-testid="canvas-eraser-toggle"
                 aria-pressed={brushMode === 'erase'}
-                aria-label="지우개로 마스크 지우기"
-                title="지우개로 마스크 지우기"
+                aria-label={t('scan.preview.eraserAria')}
+                title={t('scan.preview.eraserAria')}
                 disabled={fingerBusy}
                 onClick={() => onBrushModeToggle('erase')}
                 className={cn(
@@ -449,14 +449,14 @@ export default function ScanPreviewCanvas({
                 )}
               >
                 <Eraser className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                지우개
+                {t('scan.preview.eraser')}
               </button>
               {/* 모바일(sm 미만)에서는 아이콘만 — 5개 버튼이 한 줄에 여유롭게 들어가도록 */}
               <button
                 type="button"
                 data-testid="canvas-brush-undo"
-                aria-label="되돌리기"
-                title="마스크 되돌리기"
+                aria-label={t('scan.preview.undoAria')}
+                title={t('scan.preview.undoTitle')}
                 disabled={undoDepth === 0 || fingerBusy}
                 onClick={onUndo}
                 className={cn(
@@ -467,7 +467,7 @@ export default function ScanPreviewCanvas({
                 )}
               >
                 <Undo2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span className="hidden sm:inline">되돌리기</span>
+                <span className="hidden sm:inline">{t('scan.preview.undoAria')}</span>
               </button>
               {/* 지울 영역이 잡히면 오른쪽에 화이트 pill `지우기`가 쏙 등장 — 다크 글래스 툴바 위에서 선명하게 대비된다 */}
               {hasMask && (
@@ -475,9 +475,9 @@ export default function ScanPreviewCanvas({
                   type="button"
                   data-testid="floating-erase-button"
                   data-busy={fingerBusy ? 'true' : 'false'}
-                  aria-label="선택 영역 지우기"
+                  aria-label={t('scan.preview.eraseAria')}
                   aria-busy={fingerBusy}
-                  title="선택한 손가락 영역을 주변 배경에 맞춰 지웁니다"
+                  title={t('scan.preview.eraseTitle')}
                   disabled={fingerBusy}
                   onClick={onApplyInpaint}
                   className="ml-0.5 inline-flex h-8 min-w-[68px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full bg-white px-2.5 text-[11px] font-bold text-slate-900 shadow-sm ring-1 ring-black/5 transition-transform hover:bg-slate-100 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-85 sm:ml-1 sm:h-9 sm:min-w-[76px] sm:px-3 sm:text-[12px]"
@@ -487,7 +487,7 @@ export default function ScanPreviewCanvas({
                   ) : (
                     <Eraser className="h-3.5 w-3.5 shrink-0" aria-hidden />
                   )}
-                  <span>지우기</span>
+                  <span>{t('scan.preview.erase')}</span>
                 </button>
               )}
             </div>
@@ -496,10 +496,10 @@ export default function ScanPreviewCanvas({
             <div
               data-testid="canvas-brush-size-pill"
               role="group"
-              aria-label="브러시 크기"
+              aria-label={t('scan.preview.brushSize')}
               className="mx-auto mt-2 flex w-max max-w-full items-center gap-2 whitespace-nowrap rounded-full border border-white/10 bg-slate-900/90 px-3 py-1.5 shadow-lg shadow-slate-900/25 backdrop-blur-md"
             >
-              <span className="text-[11px] font-semibold text-slate-300">크기</span>
+              <span className="text-[11px] font-semibold text-slate-300">{t('scan.preview.size')}</span>
               <span
                 data-testid="brush-size-value"
                 className="w-5 text-right text-[11.5px] font-bold tabular-nums text-white"
@@ -513,7 +513,7 @@ export default function ScanPreviewCanvas({
                 step={2}
                 value={brushSize}
                 data-testid="brush-size"
-                aria-label="브러시 크기"
+                aria-label={t('scan.preview.brushSize')}
                 onChange={(event) => onBrushSizeChange(Number(event.target.value))}
                 className="h-1.5 w-[132px] min-w-0 flex-1 accent-rose-500 sm:w-[168px]"
               />
@@ -525,17 +525,17 @@ export default function ScanPreviewCanvas({
         <span data-testid="enhance-preview-meta">
           {adjustingCorners
             ? uvdocActive
-              ? '곡면을 편 이미지 · 모서리 조정'
-              : '원본 이미지 · 모서리 조정'
+              ? t('scan.preview.cornerModeUvdoc')
+              : t('scan.preview.cornerModeOriginal')
             : [
-                FILTER_LABEL[filterMode],
-                removeShadow ? '그림자 제거' : null,
+                i18n.t(`alert.filter.${filterMode}`),
+                removeShadow ? t('scan.preview.stageShadow') : null,
                 uvdocActive
                   ? perspectiveOn
-                    ? '곡면 펴기 · 기울기 보정'
-                    : '곡면 펴기'
+                    ? t('scan.preview.stageUvdocPerspective')
+                    : t('scan.preview.stageUvdoc')
                   : perspectiveOn
-                    ? '기울기 보정'
+                    ? t('scan.preview.stagePerspective')
                     : null,
               ]
                 .filter(Boolean)
@@ -544,10 +544,10 @@ export default function ScanPreviewCanvas({
         <span className="inline-flex items-center gap-1 break-keep text-right">
           <Info className="h-3 w-3 shrink-0" aria-hidden />
           {adjustingCorners
-            ? '파란 핸들 4개를 문서 모서리에 맞추거나 자동 인식을 누른 뒤 기울기 보정 적용을 누르세요'
+            ? t('scan.preview.hintCorners')
             : brushOn
-              ? '사진을 드래그해 붉은 마스크를 칠하거나 지우세요'
-              : '손가락은 붉은 마스크로 확인하세요 · 칠하려면 사진 아래 브러쉬를 켜세요'}
+              ? t('scan.preview.hintBrush')
+              : t('scan.preview.hintFinger')}
         </span>
       </div>
     </div>

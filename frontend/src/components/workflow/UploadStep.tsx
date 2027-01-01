@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
   ArrowLeft,
@@ -32,7 +33,6 @@ import {
 import { useScanQueueStore } from '../../store/useScanQueueStore';
 import { usePwaInstallStore } from '../../store/usePwaInstallStore';
 import { useWakeLock } from '../../hooks/useWakeLock';
-import { ko } from '../../i18n/ko';
 import { confirmBatchEnhance, confirmRestoreOriginals, openScanDefaultsModal } from '../../utils/alerts';
 import { cropCameraCaptureToA4 } from '../../utils/cameraScan';
 import { finalizeFileNamePart, sanitizeFileNamePart } from '../../utils/format';
@@ -41,6 +41,7 @@ import { IMAGE_AND_PDF_ACCEPT, PDF_ACCEPT } from '../../utils/imageFiles';
 
 export default function UploadStep() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const {
     mode,
     files,
@@ -158,8 +159,11 @@ export default function UploadStep() {
       : 0;
   const convertButtonLabel =
     convertRunning && convertProgress
-      ? `${convertProgress.done} / ${convertProgress.total}장 변환 중…`
-      : '이미지로 변환';
+      ? t('upload.convertButtonProgress', {
+          0: convertProgress.done,
+          1: convertProgress.total,
+        })
+      : t('upload.convertButton');
   // Image → PDF: 첨부한 스캔 PDF 페이지를 이미지로 불러오는 진행률
   const importTotal = importProgress?.total ?? 0;
   const importPercent =
@@ -177,9 +181,9 @@ export default function UploadStep() {
   const restoreDisabledReason = !isImageMode
     ? undefined
     : scanQueueRunning
-      ? '스캔 보정이 진행 중일 때는 되돌릴 수 없습니다'
+      ? t('upload.restoreBlockedScan')
       : selectedCorrectedCount === 0
-        ? '선택한 이미지 중 보정된 장이 없습니다'
+        ? t('upload.restoreBlockedNone')
         : undefined;
   const handleOpenScanSettings = async () => {
     const choice = await openScanDefaultsModal(defaultOptions);
@@ -280,7 +284,7 @@ export default function UploadStep() {
       navigate('/complete');
     } catch (caught) {
       setConvertError(
-        caught instanceof Error ? caught.message : '이미지 변환 중 오류가 발생했습니다.',
+        caught instanceof Error ? caught.message : t('upload.convertError'),
       );
     } finally {
       setConvertRunning(false);
@@ -385,11 +389,9 @@ export default function UploadStep() {
         {/* 스텝 제목 */}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">파일 첨부</h1>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">{t('upload.title')}</h1>
             <p className="mt-1 break-keep text-[13px] text-slate-500 md:text-sm">
-              {isImageMode
-                ? 'PDF로 합칠 이미지나 스캔 PDF를 불러오세요. 순서는 아래에서 바꿀 수 있습니다.'
-                : '이미지로 변환할 PDF 파일을 불러오세요. 페이지별로 이미지가 만들어집니다.'}
+              {isImageMode ? t('upload.subtitle.image') : t('upload.subtitle.pdf')}
             </p>
           </div>
           <button
@@ -403,9 +405,9 @@ export default function UploadStep() {
             ) : (
               <FileText className="h-3.5 w-3.5 text-blue-600" aria-hidden />
             )}
-            {ko.mode[mode]}
+            {mode === 'image-to-pdf' ? 'Image → PDF' : 'PDF → Image'}
             <span className="text-slate-300">·</span>
-            <span className="text-blue-600">변경</span>
+            <span className="text-blue-600">{t('upload.changeMode')}</span>
           </button>
         </div>
 
@@ -418,7 +420,7 @@ export default function UploadStep() {
               <Button
                 variant="secondary"
                 size="sm"
-                aria-label="이전 단계"
+                aria-label={t('action.prevStep')}
                 data-testid="upload-prev-button"
                 className="w-9 shrink-0 p-0"
                 disabled={convertRunning}
@@ -433,17 +435,19 @@ export default function UploadStep() {
             >
               {files.length === 0
                 ? isImageMode
-                  ? '이미지 또는 스캔 PDF를 첨부해 주세요'
-                  : 'PDF를 첨부해 주세요'
-                : `${isImageMode ? '이미지' : '페이지'} ${files.length}장 첨부됨`}
+                  ? t('upload.summaryEmptyImage')
+                  : t('upload.summaryEmptyPdf')
+                : isImageMode
+                  ? t('upload.summaryImageCount', { 0: files.length })
+                  : t('upload.summaryPageCount', { 0: files.length })}
             </p>
             {files.length > 0 && (
               <div className="flex w-full items-center gap-1.5 md:ml-auto md:w-auto md:gap-2">
                 <Button
                   variant="outline"
                   size="sm"
-                  aria-label="파일 추가"
-                  title="파일 추가"
+                  aria-label={t('upload.addFiles')}
+                  title={t('upload.addFiles')}
                   data-testid="upload-add-files"
                   loading={busy}
                   disabled={convertRunning}
@@ -451,28 +455,28 @@ export default function UploadStep() {
                   icon={<FolderOpen className="h-3.5 w-3.5" aria-hidden />}
                   className="flex-1 md:flex-none"
                 >
-                  파일 추가
+                  {t('upload.addFiles')}
                 </Button>
                 {isImageMode && (
                   <Button
                     variant="accent"
                     size="sm"
-                    aria-label="카메라 스캔"
-                    title="카메라 스캔"
+                    aria-label={t('upload.camera')}
+                    title={t('upload.camera')}
                     data-testid="upload-camera-button"
                     onClick={openCamera}
                     icon={<Camera className="h-3.5 w-3.5" aria-hidden />}
                     className="flex-1 md:flex-none"
                   >
-                    카메라 스캔
+                    {t('upload.camera')}
                   </Button>
                 )}
                 {isImageMode && (
                   <Button
                     variant="outline"
                     size="sm"
-                    aria-label="스캔 설정"
-                    title="스캔 설정"
+                    aria-label={t('upload.scanSettings')}
+                    title={t('upload.scanSettings')}
                     data-testid="upload-scan-settings"
                     onClick={() => void handleOpenScanSettings()}
                     className="w-9 shrink-0 p-0"
@@ -503,7 +507,7 @@ export default function UploadStep() {
                   onClick={goNext}
                   className="shrink-0"
                 >
-                  다음 단계
+                  {t('action.next')}
                   <ArrowRight className="h-4 w-4" aria-hidden />
                 </Button>
               )}
@@ -536,12 +540,16 @@ export default function UploadStep() {
               <div className="flex items-center gap-2.5 px-3.5 py-2.5">
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
                 <span data-testid="import-progress-label" className="min-w-0 flex-1 truncate tabular-nums">
-                  스캔 PDF 페이지 불러오는 중… {importProgress.done} / {importTotal}장 ({importPercent}%)
+                  {t('upload.importProgress', {
+                    0: importProgress.done,
+                    1: importTotal,
+                    2: importPercent,
+                  })}
                 </span>
               </div>
               <div
                 role="progressbar"
-                aria-label="PDF 페이지 불러오기 진행률"
+                aria-label={t('upload.importProgressAria')}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={importPercent}
@@ -566,8 +574,8 @@ export default function UploadStep() {
               <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
               <span className="min-w-0 truncate">
                 {importProgress && importProgress.total > 0
-                  ? `페이지 불러오는 중… ${importProgress.done} / ${importProgress.total}`
-                  : '페이지 불러오는 중…'}
+                  ? t('upload.pageLoading', { 0: importProgress.done, 1: importProgress.total })
+                  : t('upload.pageLoadingShort')}
               </span>
             </div>
           )}
@@ -585,12 +593,16 @@ export default function UploadStep() {
               <div className="flex items-center gap-2.5 px-3.5 py-2.5">
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
                 <span data-testid="convert-progress-label" className="min-w-0 flex-1 truncate tabular-nums">
-                  변환 중… {convertProgress.done} / {convertProgress.total}장 ({convertPercent}%)
+                  {t('upload.convertProgress', {
+                    0: convertProgress.done,
+                    1: convertProgress.total,
+                    2: convertPercent,
+                  })}
                 </span>
               </div>
               <div
                 role="progressbar"
-                aria-label="이미지 변환 진행률"
+                aria-label={t('upload.convertProgressAria')}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={convertPercent}
@@ -607,7 +619,7 @@ export default function UploadStep() {
                   data-testid="convert-app-only-notice"
                   className="border-t border-blue-100 px-3.5 py-1.5 text-[11px] text-slate-500"
                 >
-                  변환 중엔 다른 앱으로 이동하지 말아 주세요.
+                  {t('upload.appOnlyNotice')}
                 </p>
               )}
             </div>
@@ -629,7 +641,7 @@ export default function UploadStep() {
               </div>
               <button
                 type="button"
-                aria-label="오류 닫기"
+                aria-label={t('upload.errorClose')}
                 onClick={() => setErrors([])}
                 className="rounded-md p-0.5 text-red-400 hover:bg-red-100 hover:text-red-600"
               >
@@ -666,7 +678,7 @@ export default function UploadStep() {
               <p className="min-w-0 flex-1 break-words">{convertError}</p>
               <button
                 type="button"
-                aria-label="오류 닫기"
+                aria-label={t('upload.errorClose')}
                 onClick={() => setConvertError(null)}
                 className="rounded-md p-0.5 text-red-400 hover:bg-red-100 hover:text-red-600"
               >
@@ -680,7 +692,7 @@ export default function UploadStep() {
             <div className="mt-5 md:mt-7">
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                  {isImageMode ? '첨부된 이미지' : '변환할 페이지'}
+                  {isImageMode ? t('upload.listImages') : t('upload.listPages')}
                   <span
                     data-testid="tile-count"
                     className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-600"
@@ -745,33 +757,33 @@ export default function UploadStep() {
           actions={[
             {
               key: 'enhance',
-              label: '보정',
+              label: t('upload.sel.enhance'),
               testId: 'selection-enhance',
               tone: 'primary',
               disabled: scanQueueRunning || selectedImageCount === 0,
               title:
                 selectedImageCount === 0
-                  ? '보정할 이미지를 선택해 주세요'
+                  ? t('upload.sel.enhancePick')
                   : scanQueueRunning
-                    ? '스캔 보정이 진행 중입니다'
-                    : `선택 ${selectedImageCount}장 보정`,
+                    ? t('upload.sel.enhanceRunning')
+                    : t('upload.sel.enhanceCount', { 0: selectedImageCount }),
               onClick: () => void handleEnhanceSelected(),
             },
             {
               key: 'original',
-              label: '원본',
+              label: t('upload.sel.original'),
               testId: 'selection-restore-original',
               disabled: !canRestoreSelected,
-              title: restoreDisabledReason ?? '선택한 보정 이미지를 원본으로 되돌립니다',
+              title: restoreDisabledReason ?? t('upload.sel.restoreTitle'),
               onClick: () => void handleRestoreSelected(),
             },
             {
               key: 'delete',
-              label: '삭제',
+              label: t('upload.sel.delete'),
               testId: 'selection-delete',
               tone: 'danger',
               disabled: convertRunning,
-              title: convertRunning ? '변환이 진행 중입니다' : undefined,
+              title: convertRunning ? t('upload.sel.deleteConverting') : undefined,
               onClick: removeSelected,
             },
           ]}
@@ -781,7 +793,7 @@ export default function UploadStep() {
           <Button
             variant="secondary"
             size="lg"
-            aria-label="이전 단계"
+            aria-label={t('action.prevStep')}
             data-testid="upload-prev-button-mobile"
             className="w-12 shrink-0 p-0"
             disabled={convertRunning}
@@ -809,7 +821,7 @@ export default function UploadStep() {
               onClick={goNext}
               className="flex-1"
             >
-              다음 단계
+              {t('action.next')}
               <ArrowRight className="h-5 w-5" aria-hidden />
             </Button>
           )}

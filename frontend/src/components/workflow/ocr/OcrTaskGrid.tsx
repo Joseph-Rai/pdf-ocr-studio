@@ -1,4 +1,6 @@
 import { Check, FileText } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import i18n from '../../../i18n';
 import TextRecognitionSpinner from '../TextRecognitionSpinner';
 import { cn } from '../../../utils/cn';
 import type { OcrErrorInfo } from '../../../utils/ocrError';
@@ -14,31 +16,19 @@ import type { WorkflowFile } from '../../../store/usePdfWorkflowStore';
  */
 export type OcrTileStatus = TaskStatus | 'idle';
 
-const TASK_STATUS_LABEL: Record<OcrTileStatus, string> = {
-  idle: '인식 전',
-  queued: '대기 중',
-  running: '인식 중',
-  success: '인식 완료',
-  error: '실패',
-};
+function taskStatusLabel(status: OcrTileStatus): string {
+  return i18n.t(`ocr.status.${status}`);
+}
 
 export type OcrFilter = 'all' | TaskStatus;
 
-const FILTERS: Array<{ key: OcrFilter; label: string; activeClass: string }> = [
-  { key: 'all', label: '전체', activeClass: 'border-blue-600 bg-blue-600 text-white' },
-  { key: 'running', label: '진행 중', activeClass: 'border-emerald-600 bg-emerald-600 text-white' },
-  { key: 'queued', label: '대기', activeClass: 'border-slate-500 bg-slate-500 text-white' },
-  { key: 'success', label: '완료', activeClass: 'border-emerald-600 bg-emerald-600 text-white' },
-  { key: 'error', label: '실패', activeClass: 'border-red-600 bg-red-600 text-white' },
+const FILTERS: Array<{ key: OcrFilter; activeClass: string }> = [
+  { key: 'all', activeClass: 'border-blue-600 bg-blue-600 text-white' },
+  { key: 'running', activeClass: 'border-emerald-600 bg-emerald-600 text-white' },
+  { key: 'queued', activeClass: 'border-slate-500 bg-slate-500 text-white' },
+  { key: 'success', activeClass: 'border-emerald-600 bg-emerald-600 text-white' },
+  { key: 'error', activeClass: 'border-red-600 bg-red-600 text-white' },
 ];
-
-const FILTER_LABEL: Record<OcrFilter, string> = {
-  all: '전체',
-  running: '진행 중',
-  queued: '대기',
-  success: '완료',
-  error: '실패',
-};
 
 /** 타일 커버에 짧게 보여 주는 오류 문구 (예: `429 · 요청 한도 초과`, `네트워크 오류`) */
 export function shortErrorText(info: OcrErrorInfo): string {
@@ -47,7 +37,7 @@ export function shortErrorText(info: OcrErrorInfo): string {
 
 /** 타일 커버 title 속성에 넣는 원문 진단 (PC에서 마우스를 올렸을 때만 보인다) */
 export function errorTitle(info: OcrErrorInfo): string {
-  return `${shortErrorText(info)}\n${info.message}\n해결: ${info.hint}`;
+  return i18n.t('ocr.errorTitle', { 0: shortErrorText(info), 1: info.message, 2: info.hint });
 }
 
 export interface OcrTaskView {
@@ -69,6 +59,7 @@ export interface OcrFilterBarProps {
 
 /** 상태 필터 칩 — 1,000장 중 실패·진행 중 항목만 바로 추려 본다 */
 export function OcrFilterBar({ filter, filterCounts, onFilterChange }: OcrFilterBarProps) {
+  const { t } = useTranslation();
   return (
     <div
       data-testid="ocr-filter-bar"
@@ -92,7 +83,7 @@ export function OcrFilterBar({ filter, filterCounts, onFilterChange }: OcrFilter
                 : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50',
             )}
           >
-            {item.label}
+            {t(`ocr.filter.${item.key}`)}
             <span
               className={cn('tabular-nums', selectedFilter ? 'text-white/85' : 'text-slate-400')}
             >
@@ -124,6 +115,7 @@ export default function OcrTaskGrid({
   onShowAll,
   onOpenText,
 }: OcrTaskGridProps) {
+  const { t } = useTranslation();
   return (
     <>
       {/* 라이브 바둑판 그리드 (상태 필터 적용) */}
@@ -149,8 +141,16 @@ export default function OcrTaskGrid({
                 disabled={!isError}
                 aria-label={
                   isError && task.error
-                    ? `${task.order}번 ${task.fileName} — ${shortErrorText(task.error)}. 눌러서 다시 시도할 항목 선택`
-                    : `${task.order}번 ${task.fileName} — ${TASK_STATUS_LABEL[task.status]}`
+                    ? t('ocr.tile.ariaError', {
+                        0: task.order,
+                        1: task.fileName,
+                        2: shortErrorText(task.error),
+                      })
+                    : t('ocr.tile.ariaStatus', {
+                        0: task.order,
+                        1: task.fileName,
+                        2: taskStatusLabel(task.status),
+                      })
                 }
                 onClick={() => {
                   if (!isError) return;
@@ -200,7 +200,7 @@ export default function OcrTaskGrid({
                             : 'bg-white/90 text-slate-600',
                         )}
                       >
-                        {task.status === 'running' ? '인식 중…' : '대기 중'}
+                        {task.status === 'running' ? t('ocr.tile.runningShort') : t('ocr.tile.queuedShort')}
                       </span>
                     </div>
                   )}
@@ -245,7 +245,7 @@ export default function OcrTaskGrid({
                   {/* 재시도 회차 (2회 이상 시도한 경우) — 우하단 T 버튼과 겹치지 않게 왼쪽에 둔다 */}
                   {task.attempt > 1 && task.status !== 'queued' && (
                     <span className="absolute bottom-1.5 left-1.5 rounded bg-slate-900/75 px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
-                      {task.attempt}회차
+                      {t('ocr.tile.attempt', { 0: task.attempt })}
                     </span>
                   )}
                 </div>
@@ -266,8 +266,8 @@ export default function OcrTaskGrid({
                 <button
                   type="button"
                   data-testid="ocr-text-button"
-                  aria-label={`${task.order}번 ${task.fileName} 인식된 텍스트 보기`}
-                  title="인식된 텍스트 보기"
+                  aria-label={t('ocr.tile.textAria', { 0: task.order, 1: task.fileName })}
+                  title={t('ocr.tile.textTitle')}
                   onClick={(event) => {
                     event.stopPropagation();
                     onOpenText(task.fileId);
@@ -290,13 +290,13 @@ export default function OcrTaskGrid({
           data-testid="ocr-filter-empty"
           className="mt-3 rounded-xl border border-dashed border-slate-200 bg-white/70 px-4 py-8 text-center text-[13px] text-slate-500"
         >
-          ‘{FILTER_LABEL[filter]}’ 상태인 항목이 없습니다.{' '}
+          {t('ocr.filter.empty', { 0: t(`ocr.filter.${filter}`) })}{' '}
           <button
             type="button"
             onClick={onShowAll}
             className="font-semibold text-blue-600 underline underline-offset-2"
           >
-            전체 보기
+            {t('ocr.filter.showAll')}
           </button>
         </div>
       )}

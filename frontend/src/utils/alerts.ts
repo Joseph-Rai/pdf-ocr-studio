@@ -8,6 +8,7 @@
  */
 import Swal, { type SweetAlertOptions } from 'sweetalert2';
 import 'sweetalert2/dist/sweetalert2.min.css';
+import i18n from '../i18n';
 import type { ScanFilterMode } from './docScan';
 import { finalizeFileNamePart } from './format';
 
@@ -36,8 +37,8 @@ interface EnhanceToggleDef {
   /** input name · data-testid 접미사 (내부 식별자 — 화면에 보이지 않음) */
   slug: 'perspective' | 'uvdoc' | 'finger' | 'shadow';
   step: string;
-  label: string;
-  description: string;
+  labelKey: string;
+  descriptionKey: string;
 }
 
 const ENHANCE_TOGGLES: EnhanceToggleDef[] = [
@@ -45,37 +46,37 @@ const ENHANCE_TOGGLES: EnhanceToggleDef[] = [
     key: 'usePerspective',
     slug: 'perspective',
     step: '①',
-    label: '기울기 보정 (테두리 자르기)',
-    description: '기울어진 문서의 모서리를 찾아 배경을 잘라 냅니다',
+    labelKey: 'alert.enhance.perspective.label',
+    descriptionKey: 'alert.enhance.perspective.desc',
   },
   {
     key: 'useUvdoc',
     slug: 'uvdoc',
     step: '②',
-    label: '곡면 펴기',
-    description: '휘어진 책 페이지와 기울기를 반듯하게 폅니다',
+    labelKey: 'alert.enhance.uvdoc.label',
+    descriptionKey: 'alert.enhance.uvdoc.desc',
   },
   {
     key: 'removeFinger',
     slug: 'finger',
     step: '③',
-    label: '손가락 자동 제거',
-    description: '가장자리에 잡힌 손가락을 자동으로 지웁니다',
+    labelKey: 'alert.enhance.finger.label',
+    descriptionKey: 'alert.enhance.finger.desc',
   },
   {
     key: 'removeShadow',
     slug: 'shadow',
     step: '④',
-    label: '그림자 제거',
-    description: '어두운 그늘과 조명을 밝고 균일하게 폅니다',
+    labelKey: 'alert.enhance.shadow.label',
+    descriptionKey: 'alert.enhance.shadow.desc',
   },
 ];
 
-const FILTER_ITEMS: Array<{ value: BatchFilterOption; label: string; recommended?: boolean }> = [
-  { value: 'original', label: '원본' },
-  { value: 'color', label: '컬러', recommended: true },
-  { value: 'gray', label: '그레이' },
-  { value: 'bw', label: '흑백' },
+const FILTER_ITEMS: Array<{ value: BatchFilterOption; labelKey: string; recommended?: boolean }> = [
+  { value: 'original', labelKey: 'alert.filter.original' },
+  { value: 'color', labelKey: 'alert.filter.color', recommended: true },
+  { value: 'gray', labelKey: 'alert.filter.gray' },
+  { value: 'bw', labelKey: 'alert.filter.bw' },
 ];
 
 const POPUP_CLASS =
@@ -112,10 +113,10 @@ export async function confirmReloadWarning(): Promise<boolean> {
     ...BASE_OPTIONS,
     icon: 'warning',
     iconColor: '#f59e0b',
-    title: '새로고침하시겠습니까?',
-    text: '새로고침하면 진행 중인 작업이 모두 사라집니다. 계속할까요?',
-    confirmButtonText: '새로고침',
-    cancelButtonText: '계속 작업하기',
+    title: i18n.t('alert.reload.title'),
+    text: i18n.t('alert.reload.text'),
+    confirmButtonText: i18n.t('alert.reload.confirm'),
+    cancelButtonText: i18n.t('alert.reload.cancel'),
     showCancelButton: true,
     focusCancel: true,
   });
@@ -132,10 +133,10 @@ export async function confirmCancelBatch(remainingCount: number): Promise<boolea
     ...BASE_OPTIONS,
     icon: 'warning',
     iconColor: '#f59e0b',
-    title: '스캔 보정을 취소할까요?',
-    html: `<p class="break-keep">남은 <strong class="font-semibold text-slate-700">${safeCount}장</strong>의 작업이 취소됩니다.<br/>지금 처리 중인 한 장은 마무리될 수 있습니다.</p>`,
-    confirmButtonText: '작업 취소',
-    cancelButtonText: '계속 진행',
+    title: i18n.t('alert.cancelBatch.title'),
+    html: i18n.t('alert.cancelBatch.html', { 0: safeCount }),
+    confirmButtonText: i18n.t('alert.cancelBatch.confirm'),
+    cancelButtonText: i18n.t('alert.cancelBatch.cancel'),
     showCancelButton: true,
     focusCancel: true,
   });
@@ -152,10 +153,10 @@ export async function confirmRestoreOriginals(count: number): Promise<boolean> {
     ...BASE_OPTIONS,
     icon: 'question',
     iconColor: '#4f46e5',
-    title: '원본으로 되돌릴까요?',
-    html: `<p class="break-keep">선택한 <strong class="font-semibold text-slate-700">${safeCount}장</strong>의 보정을 모두 지우고<br/>첨부한 원본(카메라 촬영본은 사각 스캔본)으로 되돌립니다.</p>`,
-    confirmButtonText: '원본 되돌리기',
-    cancelButtonText: '취소',
+    title: i18n.t('alert.restore.title'),
+    html: i18n.t('alert.restore.html', { 0: safeCount }),
+    confirmButtonText: i18n.t('alert.restore.confirm'),
+    cancelButtonText: i18n.t('action.cancel'),
     showCancelButton: true,
     focusCancel: true,
   });
@@ -169,9 +170,9 @@ function toggleOptionHtml(prefix: string, option: EnhanceToggleDef, checked: boo
       <span class="min-w-0 flex-1">
         <span class="flex flex-wrap items-center gap-x-1 gap-y-0.5 break-keep text-[12.5px] font-semibold leading-snug text-slate-800">
           <span class="text-[11px] font-bold text-slate-400" aria-hidden="true">${option.step}</span>
-          <span>${option.label}</span>
+          <span>${i18n.t(option.labelKey)}</span>
         </span>
-        <span class="mt-0.5 block break-keep text-[11px] leading-snug text-slate-500">${option.description}</span>
+        <span class="mt-0.5 block break-keep text-[11px] leading-snug text-slate-500">${i18n.t(option.descriptionKey)}</span>
       </span>
     </label>`;
 }
@@ -179,15 +180,15 @@ function toggleOptionHtml(prefix: string, option: EnhanceToggleDef, checked: boo
 function filterOptionHtml(
   prefix: string,
   value: BatchFilterOption,
-  label: string,
+  labelKey: string,
   checked: boolean,
   recommended = false,
 ): string {
   return `
     <label class="relative flex cursor-pointer select-none items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-1.5 py-2 text-center text-[12px] font-semibold text-slate-600 transition-colors hover:border-blue-200 has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50 has-[:checked]:text-blue-700">
       <input type="radio" name="${prefix}-filter" value="${value}"${checked ? ' checked' : ''} class="sr-only" data-testid="${prefix}-filter-${value}" />
-      <span class="whitespace-nowrap">${label}</span>
-      ${recommended ? '<span class="rounded bg-blue-600 px-1 py-0.5 text-[9.5px] font-bold text-white">추천</span>' : ''}
+      <span class="whitespace-nowrap">${i18n.t(labelKey)}</span>
+      ${recommended ? `<span class="rounded bg-blue-600 px-1 py-0.5 text-[9.5px] font-bold text-white">${i18n.t('alert.recommended')}</span>` : ''}
     </label>`;
 }
 
@@ -196,20 +197,20 @@ function buildEnhanceFieldsHtml(prefix: string, initial: BatchEnhanceChoice): st
   return `
         <fieldset class="mt-3.5">
           <legend class="mb-1.5 break-keep text-[12px] font-semibold text-slate-700">
-            보정 단계 <span class="font-normal text-slate-400">(위에서부터 순서대로 적용)</span>
+            ${i18n.t('alert.enhance.steps')} <span class="font-normal text-slate-400">${i18n.t('alert.enhance.stepsHint')}</span>
           </legend>
           <div class="space-y-1.5">
             ${ENHANCE_TOGGLES.map((option) => toggleOptionHtml(prefix, option, initial[option.key])).join('')}
           </div>
         </fieldset>
         <fieldset class="mt-3">
-          <legend class="mb-1.5 text-[12px] font-semibold text-slate-700">스캔 필터</legend>
+          <legend class="mb-1.5 text-[12px] font-semibold text-slate-700">${i18n.t('alert.enhance.filterTitle')}</legend>
           <div class="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             ${FILTER_ITEMS.map((item) =>
-              filterOptionHtml(prefix, item.value, item.label, initial.filter === item.value, item.recommended),
+              filterOptionHtml(prefix, item.value, item.labelKey, initial.filter === item.value, item.recommended),
             ).join('')}
           </div>
-          <p class="mt-1.5 break-keep text-[11px] leading-snug text-slate-500">‘원본’은 색감·명암 필터 없이 원본 색감을 유지합니다 (선택한 기울기·곡면·손가락·그림자 보정은 그대로 적용).</p>
+          <p class="mt-1.5 break-keep text-[11px] leading-snug text-slate-500">${i18n.t('alert.enhance.filterNote')}</p>
         </fieldset>`;
 }
 
@@ -243,18 +244,10 @@ export async function openScanDefaultsModal(
   const initial: BatchEnhanceChoice = { ...DEFAULT_BATCH_ENHANCE_CHOICE, ...currentDefaults };
   const result = await Swal.fire<BatchEnhanceChoice>({
     ...BASE_OPTIONS,
-    title: '스캔 설정',
-    html: `
-      <div class="text-left">
-        <p class="break-keep text-[13px] leading-relaxed text-slate-600">
-          카메라로 촬영하면 문서 테두리를 따라 <strong class="font-semibold text-slate-800">사각 스캔본</strong>으로 추가한 뒤<br/>
-          아래 설정으로 <strong class="font-semibold text-slate-800">자동 보정</strong>됩니다.<br/>
-          파일로 추가한 이미지는 원본 그대로 추가됩니다.
-        </p>
-        ${buildEnhanceFieldsHtml('scan-default', initial)}
-      </div>`,
-    confirmButtonText: '저장',
-    cancelButtonText: '취소',
+    title: i18n.t('alert.scanDefaults.title'),
+    html: i18n.t('alert.scanDefaults.html', { 0: buildEnhanceFieldsHtml('scan-default', initial) }),
+    confirmButtonText: i18n.t('alert.scanDefaults.confirm'),
+    cancelButtonText: i18n.t('action.cancel'),
     showCancelButton: true,
     focusConfirm: false,
     preConfirm: () => readEnhanceChoice('scan-default', initial),
@@ -284,17 +277,13 @@ export async function confirmBatchEnhance(
     ...BASE_OPTIONS,
     icon: 'question',
     iconColor: '#4f46e5',
-    title: '스캔 보정',
-    html: `
-      <div class="text-left">
-        <p class="break-keep text-[13px] leading-relaxed text-slate-600">
-          이미지 <strong class="font-semibold text-slate-800">${safeCount}장</strong>을 한 장씩 순서대로 보정합니다.<br/>
-          적용할 항목을 확인한 뒤 시작하세요. 페이지를 이동해도 작업이 계속 진행됩니다.
-        </p>
-        ${buildEnhanceFieldsHtml('scan-batch', initial)}
-      </div>`,
-    confirmButtonText: '시작',
-    cancelButtonText: '취소',
+    title: i18n.t('alert.batch.title'),
+    html: i18n.t('alert.batch.html', {
+      0: safeCount,
+      1: buildEnhanceFieldsHtml('scan-batch', initial),
+    }),
+    confirmButtonText: i18n.t('alert.batch.confirm'),
+    cancelButtonText: i18n.t('action.cancel'),
     showCancelButton: true,
     focusConfirm: false,
     preConfirm: () => readEnhanceChoice('scan-batch', initial),
@@ -318,20 +307,15 @@ export type OriginalRecomputeReason = 'perspective' | 'uvdoc' | 'corners';
 export async function confirmResetInpaintForOriginal(
   reason: OriginalRecomputeReason = 'perspective',
 ): Promise<boolean> {
-  const lead =
-    reason === 'uvdoc'
-      ? '곡면 펴기를 바꾸면 원본에서 다시 계산해야 해서 <strong class="font-semibold text-slate-700">지운 손가락이 다시 나타납니다.</strong>'
-      : reason === 'perspective'
-        ? '기울기 보정을 끄면 잘라 낸 바깥 영역까지 원본에서 다시 꺼내야 해서 <strong class="font-semibold text-slate-700">지운 손가락이 다시 나타납니다.</strong>'
-        : '모서리를 바꾸면 원본에서 다시 계산해야 해서 <strong class="font-semibold text-slate-700">지운 손가락이 다시 나타납니다.</strong>';
+  const lead = i18n.t(`alert.recompute.${reason}`);
   const result = await Swal.fire({
     ...BASE_OPTIONS,
     icon: 'warning',
     iconColor: '#f59e0b',
-    title: '원본에서 다시 계산할까요?',
-    html: `<p class="break-keep">${lead}<br/>원본에서 다시 계산하면 지운 손가락을 다시 지워야 합니다. 계속할까요?</p>`,
-    confirmButtonText: '계속',
-    cancelButtonText: '취소',
+    title: i18n.t('alert.recompute.title'),
+    html: i18n.t('alert.recompute.html', { 0: lead }),
+    confirmButtonText: i18n.t('alert.recompute.confirm'),
+    cancelButtonText: i18n.t('action.cancel'),
     showCancelButton: true,
     focusCancel: true,
   });
@@ -346,25 +330,25 @@ export async function promptZipFileName(defaultBase: string): Promise<string | n
   const fallback = finalizeFileNamePart(defaultBase, 'images', '.zip');
   const result = await Swal.fire<string>({
     ...BASE_OPTIONS,
-    title: 'ZIP 파일명',
-    html: `<p class="break-keep">저장할 ZIP 파일 이름을 입력하세요.</p>`,
+    title: i18n.t('alert.zip.title'),
+    html: i18n.t('alert.zip.html'),
     input: 'text',
     inputValue: fallback,
-    inputPlaceholder: '예: 스캔파일',
+    inputPlaceholder: i18n.t('alert.zip.placeholder'),
     inputAttributes: {
-      'aria-label': 'ZIP 파일명',
+      'aria-label': i18n.t('alert.zip.title'),
       'data-testid': 'zip-filename-input',
       maxlength: '80',
       autocapitalize: 'off',
       autocomplete: 'off',
       spellcheck: 'false',
     },
-    confirmButtonText: '다운로드',
-    cancelButtonText: '취소',
+    confirmButtonText: i18n.t('action.download'),
+    cancelButtonText: i18n.t('action.cancel'),
     showCancelButton: true,
     focusConfirm: false,
     inputValidator: (value) =>
-      finalizeFileNamePart(value ?? '', '', '.zip') ? null : '파일명을 입력해 주세요.',
+      finalizeFileNamePart(value ?? '', '', '.zip') ? null : i18n.t('alert.zip.required'),
     preConfirm: (value) => finalizeFileNamePart(value ?? '', fallback, '.zip'),
   });
   if (!result.isConfirmed || !result.value) return null;
@@ -384,7 +368,7 @@ export async function showErrorAlert(title: string, text: string): Promise<void>
     iconColor: '#dc2626',
     title,
     text,
-    confirmButtonText: '확인',
+    confirmButtonText: i18n.t('alert.ok'),
     showCancelButton: false,
   });
 }

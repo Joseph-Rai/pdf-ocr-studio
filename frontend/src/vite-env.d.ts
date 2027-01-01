@@ -10,3 +10,9 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+/** `messages_*.properties` 를 파싱한 i18next 리소스 (vite-plugins/springPropertiesPlugin.ts) */
+declare module 'virtual:i18n-messages' {
+  const messages: Record<string, Record<string, string>>;
+  export default messages;
+}

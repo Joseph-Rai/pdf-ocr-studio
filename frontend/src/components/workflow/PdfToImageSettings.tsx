@@ -1,11 +1,14 @@
+import { useTranslation } from 'react-i18next';
 import SegmentedControl, { type SegmentedOption } from '../ui/SegmentedControl';
 import type { OutputFormat, WorkflowFile } from '../../store/usePdfWorkflowStore';
 import { baseName } from '../../utils/format';
 
-export const FORMAT_OPTIONS: Array<SegmentedOption<OutputFormat>> = [
-  { value: 'png', label: 'PNG', hint: '무손실' },
-  { value: 'jpg', label: 'JPG', hint: '용량 작음' },
-];
+export function formatOptions(t: (key: string) => string): Array<SegmentedOption<OutputFormat>> {
+  return [
+    { value: 'png', label: 'PNG', hint: t('pdf2img.lossless') },
+    { value: 'jpg', label: 'JPG', hint: t('pdf2img.smallSize') },
+  ];
+}
 
 export const SCALE_OPTIONS: Array<SegmentedOption<'1' | '2'>> = [
   { value: '1', label: '1x', hint: '108 DPI' },
@@ -53,27 +56,28 @@ export default function PdfToImageSettings({
   onFileNameBlur,
   disabled = false,
 }: PdfToImageSettingsProps) {
+  const { t } = useTranslation();
   return (
     <section
       data-testid="pdf-to-image-settings"
-      aria-label="이미지 변환 설정"
+      aria-label={t('pdf2img.settingsAria')}
       className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3 md:mt-5 md:p-4"
     >
       <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.25fr)] md:items-end md:gap-4">
         <div>
-          <p className="mb-1.5 text-[12px] font-semibold text-slate-700">출력 포맷</p>
+          <p className="mb-1.5 text-[12px] font-semibold text-slate-700">{t('pdf2img.format')}</p>
           <SegmentedControl
-            ariaLabel="출력 포맷"
-            options={FORMAT_OPTIONS}
+            ariaLabel={t('pdf2img.format')}
+            options={formatOptions(t)}
             value={format}
             onChange={onFormatChange}
             disabled={disabled}
           />
         </div>
         <div>
-          <p className="mb-1.5 text-[12px] font-semibold text-slate-700">해상도 · 배율</p>
+          <p className="mb-1.5 text-[12px] font-semibold text-slate-700">{t('pdf2img.resolution')}</p>
           <SegmentedControl
-            ariaLabel="해상도 · 배율"
+            ariaLabel={t('pdf2img.resolution')}
             options={SCALE_OPTIONS}
             value={scale === 2 ? '2' : '1'}
             onChange={(value) => onScaleChange(value === '2' ? 2 : 1)}
@@ -82,7 +86,7 @@ export default function PdfToImageSettings({
         </div>
         <div className="sm:col-span-2 md:col-span-1">
           <label htmlFor="pdf-to-image-filename" className="mb-1.5 block text-[12px] font-semibold text-slate-700">
-            저장 파일명
+            {t('pdf2img.fileName')}
           </label>
           <div className="flex items-stretch overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/20">
             <input

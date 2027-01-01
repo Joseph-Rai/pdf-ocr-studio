@@ -1,3 +1,5 @@
+import i18n from '../i18n';
+
 /** 파일 크기를 사람이 읽기 쉬운 문자열로 바꾼다. (예: 1.2 MB) */
 export function formatBytes(bytes: number, decimals = 1): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -12,10 +14,10 @@ export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '-';
   if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`;
   const seconds = ms / 1000;
-  if (seconds < 60) return `${seconds.toFixed(2)}초`;
+  if (seconds < 60) return i18n.t('format.seconds', { 0: seconds.toFixed(2) });
   const minutes = Math.floor(seconds / 60);
   const rest = Math.round(seconds % 60);
-  return `${minutes}분 ${rest}초`;
+  return i18n.t('format.minutesSeconds', { 0: minutes, 1: rest });
 }
 
 /** 확장자를 제외한 파일 이름을 돌려준다. */

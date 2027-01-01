@@ -4,7 +4,7 @@ import StepIndicator from '../components/ui/StepIndicator';
 import ScanQueueProgressBar from '../components/workflow/ScanQueueProgressBar';
 import PwaInstallModal from '../components/workflow/PwaInstallModal';
 import useUnsavedWorkGuard from '../hooks/useUnsavedWorkGuard';
-import { stepFromPath } from '../i18n/ko';
+import { stepFromPath } from '../i18n/steps';
 import { usePwaInstallStore } from '../store/usePwaInstallStore';
 
 /**

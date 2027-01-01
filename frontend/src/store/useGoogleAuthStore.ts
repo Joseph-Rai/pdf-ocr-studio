@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import i18n from '../i18n';
 import { usePdfWorkflowStore } from './usePdfWorkflowStore';
 import {
   clearDriveFolderCache,
@@ -29,19 +30,18 @@ import {
 const CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '').trim();
 const TOKEN_REFRESH_MARGIN_MS = 60_000;
 
-const NOT_CONFIGURED_MESSAGE = 'Google 키 저장 기능이 아직 설정되지 않았어요.';
-const INSUFFICIENT_SCOPE_MESSAGE =
-  'Google Drive 권한 체크박스가 선택되지 않았어요. 다시 연결할 때 권한에 체크해 주세요.';
+const NOT_CONFIGURED_MESSAGE = () => i18n.t('drive.notConfigured');
+const INSUFFICIENT_SCOPE_MESSAGE = () => i18n.t('drive.insufficientScope');
 
 /** Drive REST 실패(HTTP 상태 · Google `reason`)를 원인별로 구체적인 안내 문구로 바꾼다. */
 function describeDriveHttpError(error: GoogleDriveError): string {
   const { reason, status } = error;
-  if (reason === 'insufficientPermissions') return INSUFFICIENT_SCOPE_MESSAGE;
+  if (reason === 'insufficientPermissions') return INSUFFICIENT_SCOPE_MESSAGE();
   if (reason === 'accessNotConfigured') {
-    return 'Google Drive API가 아직 활성화되지 않았어요. Cloud 콘솔에서 설정을 확인해 주세요.';
+    return i18n.t('drive.accessNotConfigured');
   }
   if (reason === 'storageQuotaExceeded' || reason === 'quotaExceeded') {
-    return 'Google Drive 저장 공간이 부족해요. 용량을 비운 뒤 다시 시도해 주세요.';
+    return i18n.t('drive.storageQuota');
   }
   if (
     reason === 'rateLimitExceeded' ||
@@ -49,13 +49,13 @@ function describeDriveHttpError(error: GoogleDriveError): string {
     reason === 'dailyLimitExceeded' ||
     status === 429
   ) {
-    return '요청이 잠시 몰렸어요. 몇 초 뒤 다시 시도해 주세요.';
+    return i18n.t('drive.rateLimited');
   }
-  if (status === 403) return INSUFFICIENT_SCOPE_MESSAGE;
+  if (status === 403) return INSUFFICIENT_SCOPE_MESSAGE();
   if (typeof status === 'number') {
-    return `Google Drive 요청에 실패했어요 (${status}). 잠시 후 다시 시도해 주세요.`;
+    return i18n.t('drive.httpFailed', { 0: status });
   }
-  return 'Google Drive 작업을 마치지 못했어요. 잠시 후 다시 시도해 주세요.';
+  return i18n.t('drive.generic');
 }
 
 /** 실패 원인을 화면에 보여 줄 쉬운 한국어로 바꾼다(기술 용어 · 토큰 노출 금지). */
@@ -63,35 +63,35 @@ export function describeGoogleError(error: unknown): string {
   if (error instanceof GoogleDriveError) {
     switch (error.code) {
       case 'NOT_CONFIGURED':
-        return NOT_CONFIGURED_MESSAGE;
+        return NOT_CONFIGURED_MESSAGE();
       case 'INSUFFICIENT_SCOPE':
-        return INSUFFICIENT_SCOPE_MESSAGE;
+        return INSUFFICIENT_SCOPE_MESSAGE();
       case 'GIS_LOAD_FAILED':
       case 'GIS_UNAVAILABLE':
-        return 'Google 연결을 불러오지 못했어요. 인터넷 연결이나 광고 차단을 확인한 뒤 다시 시도해 주세요.';
+        return i18n.t('drive.gisLoadFailed');
       case 'popup_closed':
-        return 'Google 연결 창을 닫아서 연결이 취소되었어요.';
+        return i18n.t('drive.popupClosed');
       case 'popup_failed_to_open':
-        return '팝업이 차단되었어요. 브라우저에서 팝업을 허용한 뒤 다시 시도해 주세요.';
+        return i18n.t('drive.popupBlocked');
       case 'access_denied':
-        return 'Google 연결 권한이 허용되지 않았어요.';
+        return i18n.t('drive.accessDenied');
       case 'UNAUTHORIZED':
-        return 'Google 연결이 만료되었어요. 다시 연결해 주세요.';
+        return i18n.t('drive.expired');
       case 'NETWORK_ERROR':
-        return 'Google Drive에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.';
+        return i18n.t('drive.networkError');
       case 'INVALID_RESPONSE':
-        return 'Google Drive에서 응답을 읽지 못했어요. 잠시 후 다시 시도해 주세요.';
+        return i18n.t('drive.invalidResponse');
       case 'BUSY':
-        return '다른 저장 작업이 진행 중이에요. 잠시 후 다시 시도해 주세요.';
+        return i18n.t('drive.busy');
       case 'HTTP_ERROR':
         return describeDriveHttpError(error);
       default:
         return typeof error.status === 'number'
           ? describeDriveHttpError(error)
-          : 'Google Drive 작업을 마치지 못했어요. 잠시 후 다시 시도해 주세요.';
+          : i18n.t('drive.generic');
     }
   }
-  return 'Google Drive 작업을 마치지 못했어요. 잠시 후 다시 시도해 주세요.';
+  return i18n.t('drive.generic');
 }
 
 export interface GoogleAuthState {
@@ -241,7 +241,7 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
 
     connectAndSyncApiKey: async () => {
       if (!CLIENT_ID) {
-        set({ error: NOT_CONFIGURED_MESSAGE, keyStorageMode: 'memory' });
+        set({ error: NOT_CONFIGURED_MESSAGE(), keyStorageMode: 'memory' });
         return;
       }
       if (get().isConnecting || get().isSyncing) return;
@@ -282,11 +282,11 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
     saveApiKey: async (key) => {
       const value = (key ?? usePdfWorkflowStore.getState().ocrApiKey).trim();
       if (!value) {
-        set({ error: '저장할 API 키가 없어요. 키를 먼저 입력해 주세요.' });
+        set({ error: i18n.t('drive.noKey') });
         return false;
       }
       if (!CLIENT_ID) {
-        set({ error: NOT_CONFIGURED_MESSAGE });
+        set({ error: NOT_CONFIGURED_MESSAGE() });
         return false;
       }
       if (get().isSyncing) return false;
@@ -305,7 +305,7 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
 
     deleteSyncedApiKey: async () => {
       if (!CLIENT_ID) {
-        set({ error: NOT_CONFIGURED_MESSAGE });
+        set({ error: NOT_CONFIGURED_MESSAGE() });
         return false;
       }
       if (get().isSyncing) return false;
@@ -340,7 +340,7 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
     },
 
     uploadFile: async (blob, filename, mimeType) => {
-      if (!CLIENT_ID) throw new GoogleDriveError('NOT_CONFIGURED', NOT_CONFIGURED_MESSAGE);
+      if (!CLIENT_ID) throw new GoogleDriveError('NOT_CONFIGURED', NOT_CONFIGURED_MESSAGE());
       if (get().isSyncing) throw new GoogleDriveError('BUSY', describeGoogleError(new GoogleDriveError('BUSY')));
       set({ isSyncing: true, error: null });
       try {

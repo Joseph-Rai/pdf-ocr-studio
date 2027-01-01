@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from 'react';
 import { Camera, FolderOpen, Info, UploadCloud } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import Button from '../../ui/Button';
 import ImageTile from './ImageTile';
 import ImageZoomModal from './ImageZoomModal';
@@ -53,6 +54,7 @@ export default function ImageGrid({
   onRemove,
   gridTestId = 'upload-grid',
 }: ImageGridProps) {
+  const { t } = useTranslation();
   // --- 데스크톱 1초 호버 원본 미리보기 (마우스 호버 환경 전용) ---
   const [hoverPreview, setHoverPreview] = useState<{ file: WorkflowFile; anchorRect: DOMRect } | null>(
     null,
@@ -193,8 +195,8 @@ export default function ImageGrid({
       </div>
       <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-400 md:text-xs">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-        <span className="md:hidden">길게 눌러 선택 · 선택 후 다시 길게 눌러 여러 장 이동</span>
-        <span className="hidden md:inline">드래그해 순서 변경 · 체크로 여러 장 선택 후 묶음 이동</span>
+        <span className="md:hidden">{t('upload.grid.hintMobile')}</span>
+        <span className="hidden md:inline">{t('upload.grid.hintDesktop')}</span>
       </p>
 
       {/* 드래그 중 손가락을 따라다니는 스택 카드 프리뷰 */}
@@ -223,7 +225,7 @@ export default function ImageGrid({
             ))}
           </span>
           <span className="whitespace-nowrap rounded-full bg-blue-600 px-2 py-0.5 text-[11px] font-bold text-white">
-            {dragState.ids.length}장 이동 중
+            {t('upload.grid.movingCount', { 0: dragState.ids.length })}
           </span>
         </div>
       )}
@@ -265,6 +267,7 @@ export function ImageDropZone({
   onPick,
   onOpenCamera,
 }: ImageDropZoneProps) {
+  const { t } = useTranslation();
   const [dragActive, setDragActive] = useState(false);
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -300,10 +303,10 @@ export function ImageDropZone({
             <UploadCloud className="h-6 w-6 md:h-7 md:w-7" aria-hidden />
           </span>
           <p className="mt-3 text-[15px] font-semibold text-slate-800 md:mt-4 md:text-lg">
-            {isImageMode ? '이미지나 스캔 PDF를 여기에 놓으세요' : 'PDF를 여기에 끌어다 놓으세요'}
+            {isImageMode ? t('upload.dropzone.dropImage') : t('upload.dropzone.dropPdf')}
           </p>
           <p className="mt-1 text-[11px] text-slate-500 md:text-sm">
-            {isImageMode ? '이미지(PNG · JPG · WEBP) 또는 스캔 PDF · 여러 장 선택 가능' : 'PDF 파일 · 여러 개 선택 가능'}
+            {isImageMode ? t('upload.dropzone.hintImage') : t('upload.dropzone.hintPdf')}
           </p>
           <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2 md:mt-5">
             <Button
@@ -312,7 +315,7 @@ export function ImageDropZone({
               onClick={() => inputRef.current?.click()}
               icon={<FolderOpen className="h-4 w-4" aria-hidden />}
             >
-              파일 추가
+              {t('upload.addFiles')}
             </Button>
             {isImageMode && (
               <Button
@@ -321,7 +324,7 @@ export function ImageDropZone({
                 onClick={onOpenCamera}
                 icon={<Camera className="h-4 w-4" aria-hidden />}
               >
-                카메라 스캔
+                {t('upload.camera')}
               </Button>
             )}
           </div>
@@ -344,7 +347,7 @@ export function ImageDropZone({
             <UploadCloud className="h-4 w-4" aria-hidden />
           </span>
           <p className="min-w-0 flex-1 break-keep text-[12px] text-slate-500 md:text-[13px]">
-            {isImageMode ? '이미지 · 스캔 PDF를 끌어다 놓아도 추가됩니다' : 'PDF 파일을 끌어다 놓아도 추가됩니다'}
+            {isImageMode ? t('upload.dropzone.dropHintImage') : t('upload.dropzone.dropHintPdf')}
           </p>
         </div>
       )}

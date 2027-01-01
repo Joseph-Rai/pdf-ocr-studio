@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { prepareFiles, readImageSize } from '../utils/imageFiles';
 import type { OcrLine } from '../utils/ocr';
 import type { ScanFilterMode } from '../utils/docScan';
+import i18n from '../i18n';
 
 export type WorkflowMode = 'image-to-pdf' | 'pdf-to-image';
 
@@ -287,7 +288,7 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
 
   attachFiles: async (incoming, onProgress) => {
     const mode = get().mode;
-    if (!mode) return { added: 0, errors: ['먼저 작업 유형을 선택해 주세요.'] };
+    if (!mode) return { added: 0, errors: [i18n.t('store.selectModeFirst')] };
     const { ready, errors } = await prepareFiles(incoming, mode, onProgress);
     if (ready.length > 0) {
       set((state) => ({ files: [...state.files, ...ready] }));

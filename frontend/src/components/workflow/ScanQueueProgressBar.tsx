@@ -9,6 +9,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import ModelProgressBar from './ModelProgressBar';
 import { useScanQueueStore } from '../../store/useScanQueueStore';
 import { confirmCancelBatch } from '../../utils/alerts';
@@ -29,6 +30,7 @@ const SUCCESS_TOAST_MS = 2500;
  * - 취소됨: 짧은 안내 배너(닫기 가능)
  */
 export default function ScanQueueProgressBar() {
+  const { t } = useTranslation();
   const orderedIds = useScanQueueStore((state) => state.orderedIds);
   const itemsById = useScanQueueStore((state) => state.itemsById);
   const isRunning = useScanQueueStore((state) => state.isRunning);
@@ -105,23 +107,27 @@ export default function ScanQueueProgressBar() {
   const doneMessage =
     completedCount > 0 && failedCount === 0
       ? fingerRequested && fingerDetectedCount === 0
-        ? '손가락은 감지되지 않아 따로 지우지 않았습니다. 손가락이 보이면 타일의 보정에서 브러시로 직접 칠해 주세요.'
-        : '보정된 이미지로 타일이 교체되었습니다.'
+        ? t('scanq.fingerNone')
+        : t('scanq.doneReplaced')
       : completedCount > 0
-        ? `보정한 ${completedCount}장은 타일이 교체되고, ${failedCount}장은 원본 그대로 남았습니다.`
-        : '보정하지 못한 이미지는 원본 그대로 남았습니다.';
+        ? t('scanq.partialDone', { 0: completedCount, 1: failedCount })
+        : t('scanq.noneDone');
 
   const titleText = processing
-    ? `스캔 보정 중 (${safeCurrentIndex} / ${total} · ${percent}%)`
+    ? t('scanq.running', { 0: safeCurrentIndex, 1: total, 2: percent })
     : cancelling
-      ? '스캔 보정 취소 중…'
+      ? t('scanq.canceling')
       : isRunning
-        ? '보정 기능 준비 중…'
+        ? t('scanq.preparing')
         : isCanceled
-          ? `스캔 보정 취소됨 (완료 ${completedCount} · 취소 ${canceledCount} · 실패 ${failedCount})`
+          ? t('scanq.canceled', {
+              0: completedCount,
+              1: canceledCount,
+              2: failedCount,
+            })
           : failedCount > 0
-            ? `스캔 보정 완료 (성공 ${completedCount} · 실패 ${failedCount})`
-            : `스캔 보정 완료 (성공 ${completedCount})`;
+            ? t('scanq.doneFailed', { 0: completedCount, 1: failedCount })
+            : t('scanq.doneOk', { 0: completedCount });
 
   const isSuccessToast = state === 'success';
 
@@ -205,7 +211,7 @@ export default function ScanQueueProgressBar() {
                   className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11.5px] font-semibold text-slate-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                 >
                   <X className="h-3 w-3" aria-hidden />
-                  취소
+                  {t('action.cancel')}
                 </button>
               )}
               {!isRunning && failedCount > 0 && (
@@ -217,7 +223,7 @@ export default function ScanQueueProgressBar() {
                     className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-blue-600 px-2.5 text-[11.5px] font-semibold text-white shadow-sm transition-colors hover:bg-blue-700"
                   >
                     <RotateCcw className="h-3 w-3" aria-hidden />
-                    실패한 {failedItemsCount}장 다시 시도
+                    {t('scanq.retryFailed', { 0: failedItemsCount })}
                   </button>
                   <button
                     type="button"
@@ -225,7 +231,7 @@ export default function ScanQueueProgressBar() {
                     onClick={dismissBar}
                     className="inline-flex h-7 shrink-0 items-center rounded-lg border border-slate-200 bg-white px-2 text-[11.5px] font-semibold text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-800"
                   >
-                    닫기
+                    {t('action.close')}
                   </button>
                 </>
               )}
@@ -236,7 +242,7 @@ export default function ScanQueueProgressBar() {
                   onClick={dismissBar}
                   className="inline-flex h-7 shrink-0 items-center rounded-lg border border-slate-200 bg-white px-2.5 text-[11.5px] font-semibold text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-800"
                 >
-                  닫기
+                  {t('action.close')}
                 </button>
               )}
             </div>
@@ -260,7 +266,7 @@ export default function ScanQueueProgressBar() {
             {(isRunning || isCanceled) && (
               <div
                 role="progressbar"
-                aria-label="스캔 보정 진행률"
+                aria-label={t('scanq.progressAria')}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={percent}

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
   ArrowLeft,
@@ -29,7 +30,6 @@ import {
   type WorkflowFile,
 } from '../../store/usePdfWorkflowStore';
 import { useScanQueueStore, type ScanQueueItem } from '../../store/useScanQueueStore';
-import { ko } from '../../i18n/ko';
 import { confirmRestoreOriginals } from '../../utils/alerts';
 import {
   fileStamp,
@@ -37,23 +37,37 @@ import {
   sanitizeFileNamePart,
 } from '../../utils/format';
 
-const PAPER_OPTIONS: Array<SegmentedOption<PaperSize>> = [
-  { value: 'a4', label: 'A4' },
-  { value: 'letter', label: 'Letter' },
-  { value: 'original', label: '원본 비율' },
-];
+function paperOptions(t: (key: string) => string): Array<SegmentedOption<PaperSize>> {
+  return [
+    { value: 'a4', label: 'A4' },
+    { value: 'letter', label: 'Letter' },
+    { value: 'original', label: t('merge.paper.original') },
+  ];
+}
 
-const ORIENTATION_OPTIONS: Array<SegmentedOption<Orientation>> = [
-  { value: 'portrait', label: '세로', icon: <RectangleVertical className="h-4 w-4" aria-hidden /> },
-  { value: 'landscape', label: '가로', icon: <RectangleHorizontal className="h-4 w-4" aria-hidden /> },
-  { value: 'auto', label: '자동', icon: <Sparkles className="h-4 w-4" aria-hidden /> },
-];
+function orientationOptions(t: (key: string) => string): Array<SegmentedOption<Orientation>> {
+  return [
+    {
+      value: 'portrait',
+      label: t('merge.orientation.portrait'),
+      icon: <RectangleVertical className="h-4 w-4" aria-hidden />,
+    },
+    {
+      value: 'landscape',
+      label: t('merge.orientation.landscape'),
+      icon: <RectangleHorizontal className="h-4 w-4" aria-hidden />,
+    },
+    { value: 'auto', label: t('merge.orientation.auto'), icon: <Sparkles className="h-4 w-4" aria-hidden /> },
+  ];
+}
 
-const MARGIN_OPTIONS: Array<SegmentedOption<MarginOption>> = [
-  { value: 'none', label: '없음' },
-  { value: 'narrow', label: '좁게' },
-  { value: 'normal', label: '보통' },
-];
+function marginOptions(t: (key: string) => string): Array<SegmentedOption<MarginOption>> {
+  return [
+    { value: 'none', label: t('merge.margin.none') },
+    { value: 'narrow', label: t('merge.margin.narrow') },
+    { value: 'normal', label: t('merge.margin.normal') },
+  ];
+}
 
 /** 변환 설정 화면의 바둑판은 일괄 스캔 보정 배지를 표시하지 않는다. */
 const NO_BATCH_ITEMS: Record<string, ScanQueueItem> = {};
@@ -87,6 +101,7 @@ function InlineError({ message }: { message: string }) {
 
 export default function MergeStep() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const {
     mode,
     files,
@@ -159,11 +174,11 @@ export default function MergeStep() {
     : 0;
   const canRestoreSelected = isImageMode && selectedCorrectedCount > 0 && !scanQueueRunning && !restoring;
   const restoreDisabledReason = !isImageMode
-    ? 'PDF 페이지는 되돌릴 원본이 없습니다'
+    ? t('merge.restoreNoOriginalPdf')
     : scanQueueRunning
-      ? '스캔 보정이 진행 중일 때는 되돌릴 수 없습니다'
+      ? t('upload.restoreBlockedScan')
       : selectedCorrectedCount === 0
-        ? '선택한 이미지 중 보정된 장이 없습니다'
+        ? t('upload.restoreBlockedNone')
         : undefined;
 
   const openEnhanceForTile = (file: WorkflowFile) => {
@@ -236,7 +251,7 @@ export default function MergeStep() {
     if (running) return;
     setRunning(true);
     setError(null);
-    setProgress('PDF를 만드는 중…');
+    setProgress(t('merge.building'));
     const started = performance.now();
     try {
       const { buildPdfFromImages, loadOcrFont } = await import('../../utils/pdfEngine');
@@ -261,7 +276,7 @@ export default function MergeStep() {
       });
       navigate('/complete');
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'PDF를 만드는 중 오류가 발생했습니다.');
+      setError(caught instanceof Error ? caught.message : t('merge.errorBuild'));
     } finally {
       setRunning(false);
       setProgress('');
@@ -274,7 +289,7 @@ export default function MergeStep() {
         <div>
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
             <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">
-              PDF 합치기
+              {t('merge.title')}
             </h1>
             <span
               data-testid="ocr-status-badge"
@@ -283,19 +298,18 @@ export default function MergeStep() {
               {ocrActive ? (
                 <>
                   <Sparkles className="h-3.5 w-3.5 text-blue-600" aria-hidden />
-                  텍스트 인식 적용 · {ocrPages.length}페이지
+                  {t('merge.ocrApplied', { 0: ocrPages.length })}
                 </>
               ) : (
                 <>
                   <ScanLine className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                  텍스트 인식 건너뜀
+                  {t('merge.ocrSkipped')}
                 </>
               )}
             </span>
           </div>
           <p className="mt-1 break-keep text-[13px] text-slate-500 md:text-sm">
-            최종 페이지 순서와 용지 설정을 확인하고 내보낼 파일명을 지정한 뒤 하나의 PDF로 합칩니다.
-            아래 썸네일을 드래그하면 순서가 바로 바뀝니다.
+            {t('merge.subtitle')}
           </p>
         </div>
 
@@ -307,7 +321,7 @@ export default function MergeStep() {
               <Button
                 variant="secondary"
                 size="sm"
-                aria-label="이전 단계"
+                aria-label={t('action.prevStep')}
                 data-testid="merge-prev-button"
                 className="w-9 shrink-0 p-0"
                 disabled={running}
@@ -317,7 +331,7 @@ export default function MergeStep() {
               </Button>
             </span>
             <p className="min-w-0 flex-1 truncate text-[12px] font-semibold text-slate-600 md:text-[13px]">
-              {files.length}장 → PDF 1개
+              {t('merge.summaryCount', { 0: files.length })}
               <span className="hidden text-slate-400 sm:inline"> · {outputName}</span>
             </p>
             <span className="hidden shrink-0 md:contents">
@@ -329,7 +343,7 @@ export default function MergeStep() {
                 icon={<Layers className="h-3.5 w-3.5" aria-hidden />}
                 className="shrink-0"
               >
-                {running ? 'PDF 만드는 중…' : ko.actions.merge}
+                {running ? t('merge.building') : t('action.merge')}
               </Button>
             </span>
           </div>
@@ -338,7 +352,7 @@ export default function MergeStep() {
         {/* 변환 설정 — 페이지 바둑판보다 위에 두어 스크롤 없이 바로 조정한다 */}
         <section
           data-testid="merge-settings-card"
-          aria-label="PDF 변환 설정"
+          aria-label={t('merge.settingsAria')}
           className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:mt-5 md:p-5"
         >
           <div className="grid gap-4 md:grid-cols-2 md:gap-5 xl:grid-cols-[minmax(0,1.3fr)_repeat(3,minmax(0,1fr))]">
@@ -347,7 +361,7 @@ export default function MergeStep() {
                 htmlFor="export-filename"
                 className="mb-2 block text-[13px] font-semibold text-slate-700"
               >
-                내보내기 파일명
+                {t('merge.fileName')}
               </label>
               <div className="flex items-stretch overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/20">
                 <input
@@ -374,37 +388,35 @@ export default function MergeStep() {
                 </span>
               </div>
               <p className="mt-2 break-keep text-[11px] leading-relaxed text-slate-400">
-                파일은 브라우저 기본 다운로드 경로로 저장됩니다.
+                {t('merge.fileNameHint')}
               </p>
             </div>
-            <SettingBlock label="용지 크기">
+            <SettingBlock label={t('merge.paperSize')}>
               <SegmentedControl
-                ariaLabel="용지 크기"
-                options={PAPER_OPTIONS}
+                ariaLabel={t('merge.paperSize')}
+                options={paperOptions(t)}
                 value={pdfOptions.paper}
                 onChange={(paper) => setPdfOptions({ paper })}
               />
             </SettingBlock>
             <SettingBlock
-              label="방향"
+              label={t('merge.orientation')}
               hint={
-                pdfOptions.paper === 'original'
-                  ? '원본 비율에서는 이미지 방향을 그대로 따릅니다.'
-                  : undefined
+                pdfOptions.paper === 'original' ? t('merge.orientationHintOriginal') : undefined
               }
             >
               <SegmentedControl
-                ariaLabel="방향"
-                options={ORIENTATION_OPTIONS}
+                ariaLabel={t('merge.orientation')}
+                options={orientationOptions(t)}
                 value={pdfOptions.orientation}
                 onChange={(orientation) => setPdfOptions({ orientation })}
                 disabled={pdfOptions.paper === 'original'}
               />
             </SettingBlock>
-            <SettingBlock label="여백">
+            <SettingBlock label={t('merge.margin')}>
               <SegmentedControl
-                ariaLabel="여백"
-                options={MARGIN_OPTIONS}
+                ariaLabel={t('merge.margin')}
+                options={marginOptions(t)}
                 value={pdfOptions.margin}
                 onChange={(margin) => setPdfOptions({ margin })}
               />
@@ -417,23 +429,25 @@ export default function MergeStep() {
             className="mt-4 hidden flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-3.5 py-2.5 text-[11px] text-slate-500 md:flex md:text-xs"
           >
             <span>
-              결과 파일{' '}
-              <strong className="font-semibold text-slate-800">{files.length}장 → PDF 1개</strong>
+              {t('merge.summaryFile')}{' '}
+              <strong className="font-semibold text-slate-800">
+                {t('merge.summaryCount', { 0: files.length })}
+              </strong>
             </span>
             <span className="text-slate-300">|</span>
             <span className="min-w-0">
-              저장 이름{' '}
+              {t('merge.summarySaveName')}{' '}
               <strong className="break-all font-semibold text-slate-700" title={outputName}>
                 {outputName}
               </strong>
             </span>
             <span className="text-slate-300">|</span>
             <span>
-              텍스트 인식{' '}
+              {t('merge.summaryOcr')}{' '}
               <strong
                 className={ocrActive ? 'font-semibold text-blue-600' : 'font-medium text-slate-500'}
               >
-                {ocrActive ? '적용됨' : '건너뜀'}
+                {ocrActive ? t('merge.applied') : t('merge.skipped')}
               </strong>
             </span>
           </div>
@@ -444,12 +458,12 @@ export default function MergeStep() {
           <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:p-6">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-semibold text-slate-800">페이지 순서</h2>
+                <h2 className="text-sm font-semibold text-slate-800">{t('merge.pages')}</h2>
                 <span
                   data-testid="merge-preview-count"
                   className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-600"
                 >
-                  총 {files.length}페이지
+                  {t('merge.pagesTotal', { 0: files.length })}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -479,31 +493,39 @@ export default function MergeStep() {
             />
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-3.5 py-2.5 text-[11px] text-slate-500 md:text-xs">
               <span>
-                <strong className="font-semibold text-slate-700">{files.length}장</strong>의 이미지
+                <strong className="font-semibold text-slate-700">
+                  {t('merge.metaImageCount', { 0: files.length })}
+                </strong>
               </span>
               <span className="text-slate-300">|</span>
               <span>
-                용지{' '}
                 <strong className="font-semibold text-slate-700">
-                  {pdfOptions.paper === 'a4'
-                    ? 'A4'
-                    : pdfOptions.paper === 'letter'
-                      ? 'Letter'
-                      : '원본 비율'}
+                  {t('merge.metaPaper', {
+                    0:
+                      pdfOptions.paper === 'a4'
+                        ? 'A4'
+                        : pdfOptions.paper === 'letter'
+                          ? 'Letter'
+                          : t('merge.paper.original'),
+                  })}
                 </strong>
               </span>
               <span className="text-slate-300">|</span>
               <span>
                 {pdfOptions.paper === 'original'
-                  ? '이미지 방향 그대로'
+                  ? t('merge.metaOrientationOriginal')
                   : pdfOptions.orientation === 'portrait'
-                    ? '세로'
+                    ? t('merge.orientation.portrait')
                     : pdfOptions.orientation === 'landscape'
-                      ? '가로'
-                      : '방향 자동'}
+                      ? t('merge.orientation.landscape')
+                      : t('merge.metaOrientationAuto')}
               </span>
               <span className="text-slate-300">|</span>
-              <span>여백 {pdfOptions.margin === 'none' ? '없음' : pdfOptions.margin === 'narrow' ? '좁게' : '보통'}</span>
+              <span>
+                {t('merge.metaMargin', {
+                  0: t(`merge.margin.${pdfOptions.margin}`),
+                })}
+              </span>
             </div>
             {error && <InlineError message={error} />}
             {running && progress && (
@@ -539,26 +561,26 @@ export default function MergeStep() {
           actions={[
             {
               key: 'enhance',
-              label: '보정',
+              label: t('upload.sel.enhance'),
               testId: 'selection-enhance',
               tone: 'primary',
               disabled: scanQueueRunning,
               title: scanQueueRunning
-                ? '스캔 보정이 진행 중입니다'
-                : '선택한 이미지 보정',
+                ? t('upload.sel.enhanceRunning')
+                : t('merge.sel.enhancePick'),
               onClick: handleEnhanceSelected,
             },
             {
               key: 'original',
-              label: '원본',
+              label: t('upload.sel.original'),
               testId: 'selection-restore-original',
               disabled: !canRestoreSelected,
-              title: restoreDisabledReason ?? '선택한 보정 이미지를 원본으로 되돌립니다',
+              title: restoreDisabledReason ?? t('upload.sel.restoreTitle'),
               onClick: () => void handleRestoreSelected(),
             },
             {
               key: 'delete',
-              label: '삭제',
+              label: t('upload.sel.delete'),
               testId: 'selection-delete',
               tone: 'danger',
               onClick: removeSelected,
@@ -570,7 +592,7 @@ export default function MergeStep() {
           <Button
             variant="secondary"
             size="lg"
-            aria-label="이전 단계"
+            aria-label={t('action.prevStep')}
             data-testid="merge-prev-button-mobile"
             className="w-12 shrink-0 p-0"
             disabled={running}
@@ -585,7 +607,7 @@ export default function MergeStep() {
             onClick={() => void handleBuildPdf()}
             className="flex-1"
           >
-            {running ? 'PDF 만드는 중…' : ko.actions.merge}
+            {running ? t('merge.building') : t('action.merge')}
           </Button>
         </MobileActionBar>
       )}

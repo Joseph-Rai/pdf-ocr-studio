@@ -10,6 +10,8 @@ import {
 } from 'lucide-react';
 import Button from '../../ui/Button';
 import ModelProgressBar from '../ModelProgressBar';
+import { useTranslation } from 'react-i18next';
+import i18n from '../../../i18n';
 import { cn } from '../../../utils/cn';
 import type { ScanFilterMode } from '../../../utils/docScan';
 import type { ModelProgress } from '../../../utils/modelLoader';
@@ -19,19 +21,17 @@ import { UVDOC_MODEL_SIZE_BYTES } from '../../../utils/uvdoc';
 export type BrushMode = 'none' | 'add' | 'erase';
 export type ActiveBrushMode = Exclude<BrushMode, 'none'>;
 
-export const FILTER_OPTIONS: Array<{ mode: ScanFilterMode; label: string; recommended?: boolean }> = [
-  { mode: 'original', label: '원본' },
-  { mode: 'color', label: '컬러', recommended: true },
-  { mode: 'gray', label: '그레이' },
-  { mode: 'bw', label: '흑백' },
+export const FILTER_OPTIONS: Array<{ mode: ScanFilterMode; recommended?: boolean }> = [
+  { mode: 'original' },
+  { mode: 'color', recommended: true },
+  { mode: 'gray' },
+  { mode: 'bw' },
 ];
 
-export const FILTER_LABEL: Record<ScanFilterMode, string> = {
-  original: '원본',
-  color: '컬러',
-  gray: '그레이',
-  bw: '흑백',
-};
+/** 필터 이름 — `alert.filter.*` 메시지 키에서 가져온다. */
+export function filterLabel(mode: ScanFilterMode): string {
+  return i18n.t(`alert.filter.${mode}`);
+}
 
 function Switch({
   checked,
@@ -137,6 +137,7 @@ export default function ScanControlPanel({
   filterMode,
   onFilterModeChange,
 }: ScanControlPanelProps) {
+  const { t } = useTranslation();
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <section
@@ -146,30 +147,30 @@ export default function ScanControlPanel({
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex items-center gap-1.5 text-[13px] font-bold text-slate-800">
             <ScanLine className="h-4 w-4 text-blue-600" aria-hidden />
-            기울기 보정
+            {t('scan.panel.perspective')}
           </h3>
           <Switch
             checked={perspectiveOn}
             onChange={onPerspectiveChange}
             testId="toggle-perspective"
-            label="기울기 보정"
+            label={t('scan.panel.perspective')}
           />
         </div>
         <div className="mt-2 flex items-center justify-between gap-2">
           <p className="break-keep text-[11.5px] text-slate-500">
             {croppedSource
-              ? '촬영할 때 문서 테두리로 이미 잘라 낸 상태입니다'
+              ? t('scan.panel.perspectiveCropped')
               : detection?.detected
-                ? '문서 모서리 자동 감지됨'
-                : '자동 감지 실패 — 기본 영역'}
+                ? t('scan.panel.perspectiveDetected')
+                : t('scan.panel.perspectiveFailed')}
           </p>
         </div>
         {adjustingCorners ? (
           <div className="mt-2.5 space-y-2">
             <p className="break-keep rounded-lg bg-blue-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-blue-700 ring-1 ring-blue-200">
               {uvdocOn
-                ? '곡면을 편 이미지 위의 파란 핸들 4개를 문서 모서리에 맞춘 뒤 적용하세요. 취소하면 변경한 모서리가 되돌아갑니다.'
-                : '원본 이미지 위의 파란 핸들 4개를 문서 모서리에 맞춘 뒤 적용하세요. 취소하면 변경한 모서리가 되돌아갑니다.'}
+                ? t('scan.panel.cornerIntroUvdoc')
+                : t('scan.panel.cornerIntroOriginal')}
             </p>
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
@@ -181,7 +182,7 @@ export default function ScanControlPanel({
                 onClick={onAutoDetectCorners}
                 icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
               >
-                자동 인식
+                {t('scan.panel.autoDetect')}
               </Button>
               <Button
                 size="sm"
@@ -189,10 +190,10 @@ export default function ScanControlPanel({
                 onClick={onApplyCorners}
                 icon={<Check className="h-3.5 w-3.5" aria-hidden />}
               >
-                기울기 보정 적용
+                {t('scan.panel.applyPerspective')}
               </Button>
               <Button variant="secondary" size="sm" data-testid="corner-cancel" onClick={onCancelCorners}>
-                취소
+                {t('action.cancel')}
               </Button>
               <button
                 type="button"
@@ -200,17 +201,17 @@ export default function ScanControlPanel({
                 onClick={onResetCorners}
                 className="ml-auto text-[11px] font-semibold text-blue-600 hover:underline"
               >
-                모서리 초기화
+                {t('scan.panel.resetCorners')}
               </button>
             </div>
             {cornerAutoStatus && (
               <p
                 data-testid="corner-auto-status"
                 role="status"
-                data-tone={cornerAutoStatus.startsWith('자동으로 찾지 못') ? 'warn' : 'ok'}
+                data-tone={cornerAutoStatus === t('scan.enhance.autoCornersFail') ? 'warn' : 'ok'}
                 className={cn(
                   'break-keep rounded-lg px-2.5 py-1.5 text-[11.5px] leading-relaxed ring-1',
-                  cornerAutoStatus.startsWith('자동으로 찾지 못')
+                  cornerAutoStatus === t('scan.enhance.autoCornersFail')
                     ? 'bg-amber-50 text-amber-700 ring-amber-200'
                     : 'bg-emerald-50 text-emerald-700 ring-emerald-200',
                 )}
@@ -228,12 +229,10 @@ export default function ScanControlPanel({
               onClick={onOpenCornerAdjust}
               icon={<Crop className="h-3.5 w-3.5" aria-hidden />}
             >
-              모서리 다시 맞추기
+              {t('scan.panel.readjustCorners')}
             </Button>
             <p className="min-w-0 flex-1 basis-40 break-keep text-[11px] leading-snug text-slate-500">
-              {uvdocOn
-                ? '자동 감지가 어긋났다면 곡면을 편 이미지 위에서 모서리를 직접 조정해 배경을 잘라냅니다.'
-                : '자동 감지가 어긋났다면 원본 위에서 모서리를 직접 조정합니다.'}
+              {uvdocOn ? t('scan.panel.cornerHintUvdoc') : t('scan.panel.cornerHintOriginal')}
             </p>
           </div>
         )}
@@ -242,8 +241,7 @@ export default function ScanControlPanel({
             data-testid="detect-hint"
             className="mt-1.5 break-keep rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-amber-700 ring-1 ring-amber-200"
           >
-            문서 모서리를 자동으로 찾지 못했습니다. 모서리 다시 맞추기를 눌러 파란 핸들 4개를 문서
-            영역에 맞춰 주세요.
+            {t('scan.panel.cornerFailBanner')}
           </p>
         )}
       </section>
@@ -255,18 +253,17 @@ export default function ScanControlPanel({
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex flex-wrap items-center gap-1.5 text-[13px] font-bold text-slate-800">
             <BookOpen className="h-4 w-4 text-indigo-600" aria-hidden />
-            곡면 펴기
+            {t('scan.panel.uvdoc')}
           </h3>
           <Switch
             checked={uvdocOn}
             onChange={onToggleUvdoc}
             testId="toggle-uvdoc"
-            label="곡면 펴기"
+            label={t('scan.panel.uvdoc')}
           />
         </div>
         <p className="mt-2 break-keep text-[11.5px] leading-relaxed text-slate-500">
-          휘어진 책 페이지와 기울기를 반듯하게 폅니다. 처음 한 번만 준비하고, 다음부터는 바로
-          적용됩니다.
+          {t('scan.panel.uvdocDesc')}
         </p>
 
         {uvdocPreparing && uvdocProgress && (
@@ -277,15 +274,13 @@ export default function ScanControlPanel({
               totalBytes={uvdocProgress.totalBytes || UVDOC_MODEL_SIZE_BYTES}
               phase={uvdocProgress.phase}
               label={modelProgressLabel('uvdoc', uvdocProgress.phase)}
-              ariaLabel="곡면 펴기 준비 진행률"
+              ariaLabel={t('scan.panel.uvdocProgressAria')}
               onCancel={() => onToggleUvdoc(false)}
             />
             <p className="break-keep text-[11px] leading-snug text-slate-500">
-              준비가 끝나면{' '}
-              <strong className="font-semibold text-slate-600">
-                곡면 펴기 → 모서리 크롭 → 손가락 지우기 → 그림자 제거·스캔 필터
-              </strong>{' '}
-              순서로 자동 적용됩니다. 취소하면 기존 보정 상태가 그대로 유지됩니다.
+              {t('scan.panel.uvdocReadyPrefix')}{' '}
+              <strong className="font-semibold text-slate-600">{t('scan.panel.uvdocPipeline')}</strong>{' '}
+              {t('scan.panel.uvdocAutoSuffix')}
             </p>
           </div>
         )}
@@ -308,10 +303,10 @@ export default function ScanControlPanel({
                 onClick={() => onToggleUvdoc(true)}
                 icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
               >
-                다시 시도
+                {t('scan.panel.retry')}
               </Button>
               <span className="break-keep text-[11px] text-red-600/80">
-                토글을 끄면 기존 보정 설정으로 그대로 돌아갑니다.
+                {t('scan.panel.uvdocOffHint')}
               </span>
             </div>
           </div>
@@ -323,17 +318,17 @@ export default function ScanControlPanel({
             className="mt-2.5 break-keep rounded-lg bg-indigo-50 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-indigo-700 ring-1 ring-indigo-200"
           >
             {uvdocRunning
-              ? '곡면 펴는 중…'
+              ? t('scan.panel.uvdocRunning')
               : uvdocElapsedMs !== null
-                ? '곡면 펴기 적용 완료'
-                : '곡면 펴기 사용 중'}
+                ? t('scan.panel.uvdocApplied')
+                : t('scan.panel.uvdocUsing')}
           </p>
         ) : (
           !uvdocPreparing &&
           !uvdocError &&
           uvdocReady && (
             <p data-testid="uvdoc-status" className="mt-2 text-[11px] text-slate-500">
-              준비 완료 · 다시 켜면 바로 적용됩니다.
+              {t('scan.panel.uvdocReadyAgain')}
             </p>
           )
         )}
@@ -343,16 +338,16 @@ export default function ScanControlPanel({
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex items-center gap-1.5 text-[13px] font-bold text-slate-800">
             <SlidersHorizontal className="h-4 w-4 text-blue-600" aria-hidden />
-            그림자 제거 · 스캔 필터
+            {t('scan.panel.filterTitle')}
           </h3>
           <Switch
             checked={removeShadow}
             onChange={onRemoveShadowChange}
             testId="toggle-shadow"
-            label="그림자 제거"
+            label={t('scan.preview.stageShadow')}
           />
         </div>
-        <div className="mt-2.5 grid grid-cols-4 gap-1.5" role="group" aria-label="스캔 필터">
+        <div className="mt-2.5 grid grid-cols-4 gap-1.5" role="group" aria-label={t('alert.enhance.filterTitle')}>
           {FILTER_OPTIONS.map((option) => (
             <button
               key={option.mode}
@@ -368,22 +363,20 @@ export default function ScanControlPanel({
                   : 'border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:text-blue-700',
               )}
             >
-              {option.label}
+              {filterLabel(option.mode)}
               {option.recommended && (
                 <span
                   data-testid="filter-recommended-badge"
                   className="pointer-events-none absolute -right-1 -top-1.5 rounded bg-blue-600 px-1 py-px text-[8.5px] font-bold leading-none text-white shadow-sm"
                 >
-                  추천
+                  {t('alert.recommended')}
                 </span>
               )}
             </button>
           ))}
         </div>
         <p className="mt-2 break-keep text-[11.5px] leading-relaxed text-slate-500">
-          어두운 그늘과 조명 차이를 밝고 균일하게 폅니다. 기본 추천은 도장과 빨간 글씨 색까지 그대로
-          살리는 ‘컬러’입니다. ‘원본’은 색감·명암 필터 없이 원본 색감을 유지합니다 (선택한 기울기·곡면·손가락·그림자
-          보정은 그대로 적용).
+          {t('scan.panel.filterDesc')}
         </p>
       </section>
 

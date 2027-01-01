@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '../../../utils/cn';
 import type { SortCriterion, SortDirection } from '../../../store/usePdfWorkflowStore';
 
@@ -9,10 +10,10 @@ export interface SortControlsProps {
   onToggleDirection: () => void;
 }
 
-const CRITERIA: Array<{ value: SortCriterion; label: string }> = [
-  { value: 'manual', label: '직접' },
-  { value: 'name', label: '이름순' },
-  { value: 'date', label: '날짜순' },
+const CRITERIA: Array<{ value: SortCriterion; labelKey: string }> = [
+  { value: 'manual', labelKey: 'sort.manual' },
+  { value: 'name', labelKey: 'sort.name' },
+  { value: 'date', labelKey: 'sort.date' },
 ];
 
 /**
@@ -26,13 +27,14 @@ export default function SortControls({
   onChangeCriterion,
   onToggleDirection,
 }: SortControlsProps) {
+  const { t } = useTranslation();
   const manual = criterion === 'manual';
   const ascending = direction === 'asc';
   return (
     <div data-testid="sort-controls" className="flex flex-wrap items-center gap-1.5">
       <div
         role="group"
-        aria-label="정렬 기준"
+        aria-label={t('sort.criteriaAria')}
         data-testid="sort-criteria"
         className="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 p-0.5"
       >
@@ -52,7 +54,7 @@ export default function SortControls({
                   : 'text-slate-500 hover:text-slate-700',
               )}
             >
-              {item.label}
+              {t(item.labelKey)}
             </button>
           );
         })}
@@ -64,17 +66,17 @@ export default function SortControls({
         disabled={manual}
         aria-label={
           manual
-            ? '정렬 방향 (정렬 기준을 고르면 사용할 수 있습니다)'
+            ? t('sort.directionAriaDisabled')
             : ascending
-              ? '오름차순 (누르면 내림차순)'
-              : '내림차순 (누르면 오름차순)'
+              ? t('sort.directionAriaAsc')
+              : t('sort.directionAriaDesc')
         }
         title={
           manual
-            ? '정렬 기준을 고르면 방향을 바꿀 수 있어요'
+            ? t('sort.directionTitleDisabled')
             : ascending
-              ? '오름차순 → 내림차순으로 바꾸기'
-              : '내림차순 → 오름차순으로 바꾸기'
+              ? t('sort.directionTitleToDesc')
+              : t('sort.directionTitleToAsc')
         }
         onClick={onToggleDirection}
         className={cn(
@@ -89,7 +91,7 @@ export default function SortControls({
         ) : (
           <ArrowDown className={cn('h-3.5 w-3.5', manual ? 'text-slate-400' : 'text-blue-600')} aria-hidden />
         )}
-        {ascending ? '오름차순' : '내림차순'}
+        {ascending ? t('sort.asc') : t('sort.desc')}
       </button>
     </div>
   );

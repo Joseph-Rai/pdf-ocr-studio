@@ -5,13 +5,14 @@
  * 쓰지 않고 동작 이름(`지우기 도구` · `곡면 펴기` · `스캔 가이드`)만 쓴다.
  */
 
+import i18n from '../i18n';
 import type { ModelLoadPhase } from './modelLoader';
 import type { OnnxModelId } from './onnxModels';
 
-const THING_LABEL: Record<OnnxModelId, string> = {
-  lama: '지우기 도구',
-  uvdoc: '곡면 펴기',
-  docaligner: '스캔 가이드',
+const THING_KEY: Record<OnnxModelId, string> = {
+  lama: 'model.thing.lama',
+  uvdoc: 'model.thing.uvdoc',
+  docaligner: 'model.thing.docaligner',
 };
 
 /**
@@ -20,20 +21,24 @@ const THING_LABEL: Record<OnnxModelId, string> = {
  *   · `running`(실제 추론) · `ready`
  */
 export function modelProgressLabel(model: OnnxModelId | undefined, phase: ModelLoadPhase): string {
-  const thing = model ? THING_LABEL[model] : '보정 기능';
+  const thing = i18n.t(model ? THING_KEY[model] : 'model.thing.generic');
   switch (phase) {
     case 'checking':
-      return `${thing} 준비 중…`;
+      return i18n.t('model.labelPreparing', { 0: thing });
     case 'downloading':
     case 'verifying':
     case 'caching':
-      return '처음 준비 중…';
+      return i18n.t('model.labelFirstPreparing');
     case 'initializing':
-      return `${thing} 불러오는 중…`;
+      return i18n.t('model.labelLoading', { 0: thing });
     case 'running':
-      return model === 'lama' ? '손가락을 지우는 중…' : model === 'uvdoc' ? '곡면을 펴는 중…' : `${thing} 확인 중…`;
+      return model === 'lama'
+        ? i18n.t('model.labelErasingFinger')
+        : model === 'uvdoc'
+          ? i18n.t('model.labelFlattening')
+          : i18n.t('model.labelChecking', { 0: thing });
     case 'ready':
     default:
-      return `${thing} 준비 완료`;
+      return i18n.t('model.labelReady', { 0: thing });
   }
 }

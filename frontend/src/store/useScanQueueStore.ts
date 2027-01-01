@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import i18n from '../i18n';
 import { usePdfWorkflowStore, type WorkflowFile } from './usePdfWorkflowStore';
 import {
   applyScanFilter,
@@ -216,7 +217,7 @@ function fileToCanvas(file: File, maxSide: number): Promise<HTMLCanvasElement> {
       try {
         const naturalW = image.naturalWidth;
         const naturalH = image.naturalHeight;
-        if (!naturalW || !naturalH) throw new Error('이미지 크기를 확인할 수 없습니다.');
+        if (!naturalW || !naturalH) throw new Error(i18n.t('scan.enhance.loadSize'));
         const scale = Math.min(1, maxSide / Math.max(naturalW, naturalH));
         const width = Math.max(1, Math.round(naturalW * scale));
         const height = Math.max(1, Math.round(naturalH * scale));
@@ -224,7 +225,7 @@ function fileToCanvas(file: File, maxSide: number): Promise<HTMLCanvasElement> {
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) throw new Error('브라우저 캔버스를 사용할 수 없습니다.');
+        if (!ctx) throw new Error(i18n.t('scan.enhance.noCanvas'));
         ctx.drawImage(image, 0, 0, width, height);
         release();
         resolve(canvas);
@@ -235,7 +236,7 @@ function fileToCanvas(file: File, maxSide: number): Promise<HTMLCanvasElement> {
     };
     image.onerror = () => {
       release();
-      reject(new Error('이미지를 불러오지 못했습니다.'));
+      reject(new Error(i18n.t('scan.enhance.loadFailed')));
     };
     image.src = url;
   });
@@ -246,7 +247,7 @@ function canvasToJpegBlob(canvas: HTMLCanvasElement): Promise<Blob> {
     canvas.toBlob(
       (blob) => {
         if (blob) resolve(blob);
-        else reject(new Error('보정 결과를 저장하지 못했습니다.'));
+        else reject(new Error(i18n.t('scan.enhance.saveFailed')));
       },
       'image/jpeg',
       0.92,
@@ -268,8 +269,8 @@ async function processScanQueueItem(
 ): Promise<{ provider: UvdocProvider | null; fingerMaskPixels: number | null }> {
   const workflow = usePdfWorkflowStore.getState();
   const target = workflow.files.find((file) => file.id === itemId);
-  if (!target) throw new Error('목록에서 파일이 사라졌습니다.');
-  if (target.kind !== 'image') throw new Error('이미지 파일만 일괄 보정할 수 있습니다.');
+  if (!target) throw new Error(i18n.t('scanq.fileGone'));
+  if (target.kind !== 'image') throw new Error(i18n.t('scanq.onlyImages'));
 
   // 입력은 항상 최초 컬러 원본 — 보정본(file)이 아니라 originalFile 에서 다시 시작한다.
   const sourceFile = target.originalFile ?? target.file;
@@ -347,7 +348,7 @@ async function processScanQueueItem(
             },
             signal,
           );
-          if (signal?.aborted) throw new DOMException('스캔 보정이 취소되었습니다.', 'AbortError');
+          if (signal?.aborted) throw new DOMException(i18n.t('scanq.canceledShort'), 'AbortError');
           cleanedCanvas = result.canvas;
           inpainted = true;
           // 인페인팅 결과로 교체한 뒤 기존 기하 보정 캔버스는 즉시 메모리 해제
@@ -384,13 +385,17 @@ async function processScanQueueItem(
     //    즉시 열려 재추론(LaMa · UVDoc · DocAligner) 0회 · 필터만 바꿀 때도 이 캔버스에 필터만 다시 입힌다.
     const baseName = sourceFile.name.replace(/\.[^.]+$/, '') || 'scan';
     const baseBlob = await canvasToJpegBlob(geomCanvas);
-    const baseFile = new File([baseBlob], `${baseName}_기본본.jpg`, { type: 'image/jpeg' });
+    const baseFile = new File([baseBlob], `${baseName}_${i18n.t('scan.enhance.baseSuffix')}.jpg`, {
+      type: 'image/jpeg',
+    });
     filteredCanvas = applyScanFilter(geomCanvas, {
       mode: options.filter,
       removeShadow: options.removeShadow,
     });
     const blob = await canvasToJpegBlob(filteredCanvas);
-    const enhanced = new File([blob], `${baseName}_보정.jpg`, { type: 'image/jpeg' });
+    const enhanced = new File([blob], `${baseName}_${i18n.t('scan.enhance.enhancedSuffix')}.jpg`, {
+      type: 'image/jpeg',
+    });
     const replaced = await usePdfWorkflowStore.getState().replaceFile(itemId, enhanced, {
       baseFile,
       lastScanOptions: {
@@ -401,7 +406,7 @@ async function processScanQueueItem(
         inpainted,
       },
     });
-    if (!replaced) throw new Error('목록에서 파일이 사라졌습니다.');
+    if (!replaced) throw new Error(i18n.t('scanq.fileGone'));
     return { provider, fingerMaskPixels };
   } finally {
     // 완료 즉시 중간 캔버스 메모리 해제
@@ -491,7 +496,7 @@ async function runLoop(): Promise<void> {
         if (abortController === controller) abortController = null;
         store.setState({ modelProgress: null });
         if (cancelRequested || isAbortError(error)) break;
-        failPendingItems('곡면 펴기 기능을 준비하지 못했습니다.');
+        failPendingItems(i18n.t('scanq.uvdocPrepareFailed'));
         break;
       }
       if (abortController === controller) abortController = null;
@@ -567,7 +572,7 @@ async function runLoop(): Promise<void> {
         break;
       }
       const message =
-        error instanceof Error && error.message ? error.message : '스캔 보정에 실패했습니다.';
+        error instanceof Error && error.message ? error.message : i18n.t('scanq.enhanceFailed');
       store.setState((s) => {
         const existing = s.itemsById[nextId] ?? item;
         return {

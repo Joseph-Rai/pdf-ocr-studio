@@ -1,4 +1,6 @@
 import { Loader2, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import i18n from '../../i18n';
 import type { ModelLoadPhase } from '../../utils/modelLoader';
 import { cn } from '../../utils/cn';
 
@@ -23,14 +25,15 @@ export function formatModelMegabytes(bytes: number): string {
   return (safe / (1024 * 1024)).toFixed(1);
 }
 
-const PHASE_LABEL: Record<ModelLoadPhase, string | null> = {
+/** 진행 단계별 짧은 안내 문구 — 메시지 키(`model.phase*`)로 가져온다. */
+const PHASE_LABEL_KEY: Record<ModelLoadPhase, string | null> = {
   checking: null,
-  downloading: '다음부턴 훨씬 빨라요',
-  verifying: '거의 다 됐어요…',
-  caching: '마지막 정리 중…',
-  initializing: '거의 다 됐어요…',
-  running: '처리하고 있어요…',
-  ready: '준비 완료',
+  downloading: 'model.phaseDownloading',
+  verifying: 'model.phaseAlmost',
+  caching: 'model.phaseFinishing',
+  initializing: 'model.phaseAlmost',
+  running: 'model.phaseProcessing',
+  ready: 'model.phaseReady',
 };
 
 /**
@@ -45,11 +48,13 @@ export default function ModelProgressBar({
   onCancel,
   className,
   testId = 'model-progress',
-  label = '보정 기능 준비 중…',
-  ariaLabel = '보정 기능 준비 진행률',
+  label = i18n.t('model.preparing'),
+  ariaLabel = i18n.t('model.preparingAria'),
 }: ModelProgressBarProps) {
+  const { t } = useTranslation();
   const clamped = Math.max(0, Math.min(100, Math.round(Number.isFinite(percent) ? percent : 0)));
-  const phaseLabel = PHASE_LABEL[phase];
+  const phaseLabelKey = PHASE_LABEL_KEY[phase];
+  const phaseLabel = phaseLabelKey ? t(phaseLabelKey) : null;
   const showCancel = Boolean(onCancel) && phase !== 'ready';
   const safeLoaded = Number.isFinite(loadedBytes) && loadedBytes > 0 ? loadedBytes : 0;
   const safeTotal = Number.isFinite(totalBytes) && totalBytes > 0 ? totalBytes : 0;
@@ -98,7 +103,7 @@ export default function ModelProgressBar({
             className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11.5px] font-semibold text-slate-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
           >
             <X className="h-3 w-3" aria-hidden />
-            취소
+            {t('action.cancel')}
           </button>
         )}
       </div>

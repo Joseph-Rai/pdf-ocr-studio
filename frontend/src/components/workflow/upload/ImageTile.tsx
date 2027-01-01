@@ -1,10 +1,12 @@
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { Check, FileText, Sparkles, Trash2, ZoomIn } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '../../../utils/cn';
 import ScanEnhanceSpinner from '../ScanEnhanceSpinner';
 import { formatBytes, middleTruncate } from '../../../utils/format';
 import type { WorkflowFile } from '../../../store/usePdfWorkflowStore';
 import type { ScanQueueItem, ScanQueueItemStatus } from '../../../store/useScanQueueStore';
+import i18n from '../../../i18n';
 
 export function sourceName(file: WorkflowFile): string {
   return file.kind === 'pdf-page' ? file.sourceFileName ?? file.file.name : file.file.name;
@@ -12,27 +14,23 @@ export function sourceName(file: WorkflowFile): string {
 
 export function fileLabel(file: WorkflowFile): string {
   return file.kind === 'pdf-page'
-    ? `${sourceName(file)} ${file.pageNumber ?? 1}페이지`
+    ? i18n.t('tile.pdfPageLabel', { 0: sourceName(file), 1: file.pageNumber ?? 1 })
     : file.file.name;
 }
 
 function fileMeta(file: WorkflowFile): string {
   if (file.kind === 'pdf-page') {
     const total = file.sourcePageCount ? ` / ${file.sourcePageCount}` : '';
-    return `원본 p.${file.pageNumber ?? 1}${total}`;
+    return `${i18n.t('tile.originalPage', { 0: file.pageNumber ?? 1 })}${total}`;
   }
   const parts: string[] = [formatBytes(file.file.size)];
   if (file.width && file.height) parts.push(`${file.width}×${file.height}`);
   return parts.join(' · ');
 }
 
-const BATCH_STATUS_LABEL: Record<ScanQueueItemStatus, string> = {
-  pending: '대기',
-  processing: '보정 중',
-  done: '보정 완료',
-  error: '실패',
-  canceled: '취소됨',
-};
+function batchStatusLabel(status: ScanQueueItemStatus): string {
+  return i18n.t(`tile.status.${status}`);
+}
 
 export interface ImageTileProps {
   file: WorkflowFile;
@@ -78,6 +76,7 @@ export default function ImageTile({
   onHoverStart,
   onHoverCancel,
 }: ImageTileProps) {
+  const { t } = useTranslation();
   const isPdfPage = file.kind === 'pdf-page';
   // 대기 · 보정 중 · 실패는 타일 전체를 덮는 커버 + ✨ 스피너, 완료 · 취소됨은 작은 배지만
   const batchCovered =
@@ -147,7 +146,7 @@ export default function ImageTile({
               data-finger-pixels={
                 batchItem.fingerMaskPixels != null ? String(batchItem.fingerMaskPixels) : ''
               }
-              title={batchItem.errorMessage ?? BATCH_STATUS_LABEL[batchItem.status]}
+              title={batchItem.errorMessage ?? batchStatusLabel(batchItem.status)}
               className={cn(
                 'absolute inset-0 flex items-center justify-center backdrop-blur-[1px]',
                 batchItem.status === 'error' ? 'bg-red-950/50' : 'bg-slate-900/45',
@@ -163,8 +162,8 @@ export default function ImageTile({
           <span
             data-testid="order-badge"
             data-page-index={index + 1}
-            aria-label={`${index + 1}페이지`}
-            title={`${index + 1}페이지`}
+            aria-label={t('tile.pageBadge', { 0: index + 1 })}
+            title={t('tile.pageBadge', { 0: index + 1 })}
             className="absolute left-1.5 top-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-slate-800/75 px-1.5 text-[10px] font-semibold leading-none tracking-tight text-white shadow-sm ring-1 ring-white/60 backdrop-blur-[2px]"
           >
             p.{index + 1}
@@ -172,7 +171,7 @@ export default function ImageTile({
           {/* 선택 체크 */}
           <button
             type="button"
-            aria-label={selected ? `${fileLabel(file)} 선택 해제` : `${fileLabel(file)} 선택`}
+            aria-label={selected ? t('tile.deselect', { 0: fileLabel(file) }) : t('tile.select', { 0: fileLabel(file) })}
             aria-pressed={selected}
             data-tile-action
             onPointerDown={(event) => event.stopPropagation()}
@@ -193,7 +192,7 @@ export default function ImageTile({
           {onEnhance && isImageMode && !isPdfPage && (
             <button
               type="button"
-              aria-label={`${fileLabel(file)} 스캔 보정`}
+              aria-label={t('tile.enhanceAria', { 0: fileLabel(file) })}
               data-testid="tile-enhance"
               data-tile-action
               onPointerDown={(event) => event.stopPropagation()}
@@ -204,7 +203,7 @@ export default function ImageTile({
               className="absolute bottom-1.5 left-1.5 inline-flex h-6 items-center gap-1 rounded-full border border-slate-200 bg-white/95 px-2 text-[10.5px] font-semibold text-blue-700 shadow-sm transition-colors hover:border-blue-300 hover:bg-blue-50"
             >
               <Sparkles className="h-3 w-3" aria-hidden />
-              보정
+              {t('tile.enhance')}
             </button>
           )}
           {/* 일괄 스캔 보정 완료 · 취소됨 작은 배지 (커버 없음) */}
@@ -215,7 +214,7 @@ export default function ImageTile({
               data-finger-pixels={
                 batchItem.fingerMaskPixels != null ? String(batchItem.fingerMaskPixels) : ''
               }
-              title={batchItem.errorMessage ?? BATCH_STATUS_LABEL[batchItem.status]}
+              title={batchItem.errorMessage ?? batchStatusLabel(batchItem.status)}
               className={cn(
                 'absolute left-1/2 top-1.5 z-10 inline-flex h-5 -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-[10px] font-bold shadow-sm ring-1',
                 batchItem.status === 'done' && 'bg-emerald-50/95 text-emerald-700 ring-emerald-200',
@@ -225,15 +224,15 @@ export default function ImageTile({
               {batchItem.status === 'done' && (
                 <Check className="h-2.5 w-2.5" strokeWidth={3} aria-hidden />
               )}
-              {BATCH_STATUS_LABEL[batchItem.status]}
+              {batchStatusLabel(batchItem.status)}
             </span>
           )}
           {/* 모바일 전용 확대 아이콘 — 탭 영역 32×32px, 웹(데스크톱)은 1초 호버 미리보기가 메인 */}
           {onZoom && (
             <button
               type="button"
-              aria-label={`${fileLabel(file)} 크게 보기`}
-              title="크게 보기"
+              aria-label={t('tile.zoomAria', { 0: fileLabel(file) })}
+              title={t('tile.zoom')}
               data-testid="tile-zoom-button"
               data-tile-action
               onPointerDown={(event) => event.stopPropagation()}
@@ -268,8 +267,8 @@ export default function ImageTile({
           </div>
           <button
             type="button"
-            aria-label="삭제"
-            title="삭제"
+            aria-label={t('tile.delete')}
+            title={t('tile.delete')}
             data-testid="tile-delete-button"
             data-tile-action
             onPointerDown={(event) => event.stopPropagation()}

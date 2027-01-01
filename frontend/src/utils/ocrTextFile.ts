@@ -1,3 +1,4 @@
+import i18n from '../i18n';
 import { downloadBlob } from './download';
 import { baseName } from './format';
 
@@ -15,6 +16,8 @@ export function ocrTxtFileName(sourceName: string, fallback = 'ocr-text'): strin
 
 /** 완료 화면의 페이지별 인식 텍스트를 페이지 구분선(`--- 1페이지 ---`)과 함께 하나의 `.txt` 본문으로 합친다. */
 export function buildCombinedOcrText(pages: { text: string }[]): string {
-  const sections = pages.map((page, index) => `--- ${index + 1}페이지 ---\n${page.text.trim()}`);
+  const sections = pages.map(
+    (page, index) => `${i18n.t('ocr.txtPageDivider', { 0: index + 1 })}\n${page.text.trim()}`,
+  );
   return `${sections.join('\n\n')}\n`;
 }
