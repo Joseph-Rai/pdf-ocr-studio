@@ -1,11 +1,9 @@
-import { Check, CheckCircle2, Download, FileSearch, Info, Languages, Plus, ShieldCheck } from 'lucide-react';
+import { Check, FileSearch, Info, Languages, Plus, ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../../utils/cn';
 import {
   LOCAL_OCR_MAX_SELECTED,
   localOcrLangLabel,
-  localOcrLangSizeMb,
-  localOcrLangsLabel,
   type LocalOcrLangCode,
 } from '../../../utils/localOcrLanguages';
 
@@ -16,11 +14,6 @@ export interface LocalOcrPanelProps {
   cards: readonly LocalOcrLangCode[];
   onToggleLang: (code: LocalOcrLangCode) => void;
   onOpenPicker: () => void;
-  /**
-   * 선택한 언어별 데이터가 이미 기기에 저장돼 있는지.
-   * `null` = 확인 중, `false` = 처음 내려받아야 함(안내 표시), `true` = 저장된 데이터 사용.
-   */
-  langReady: Record<string, boolean> | null;
   /** 방금 막힌 선택의 이유 — `max`: 이미 2개 선택됨, `min`: 마지막 1개는 해제 불가 */
   notice: 'max' | 'min' | null;
 }
@@ -30,23 +23,20 @@ export interface LocalOcrPanelProps {
  * - 앱 UI 언어와 별개인 **인식 대상 언어** 체크카드(처음엔 한국어 · 영어 + `+ 언어 추가`)
  * - 카드를 눌러 최대 2개까지 함께 선택 (이미 2개면 나머지 카드는 흐려지고, 탭하면 안내)
  * - `+ 언어 추가` → 하단 시트(`LanguagePickerSheet`)에서 전체 언어를 골라 카드로 추가
- * - 처음 쓰는 언어일 때만 보이는 1회 다운로드 안내
  * - 브라우저 안에서만 처리된다는 안내 + Searchable PDF 안내
+ *
+ * 처음 쓰는 언어의 인식 데이터 다운로드 진행은 정적 안내 박스 대신, `텍스트 인식` 을 누른 뒤
+ * 중앙 진행 팝업(`OcrToolPrepareModal`)으로 보여 준다 — 카드 화면은 깔끔하게 유지한다.
  */
 export default function LocalOcrPanel({
   langs,
   cards,
   onToggleLang,
   onOpenPicker,
-  langReady,
   notice,
 }: LocalOcrPanelProps) {
   const { t } = useTranslation();
   const full = langs.length >= LOCAL_OCR_MAX_SELECTED;
-
-  /** 아직 기기에 없는 선택 언어 — 처음 한 번만 내려받는다는 안내를 보여 준다. */
-  const missing = langReady ? langs.filter((code) => langReady[code] === false) : [];
-  const allReady = Boolean(langReady) && missing.length === 0;
 
   return (
     <section
@@ -142,36 +132,6 @@ export default function LocalOcrPanel({
           <span className="min-w-0">
             {notice === 'max' ? t('ocr.local.limitNotice') : t('ocr.local.minNotice')}
           </span>
-        </p>
-      )}
-
-      {/* 처음 쓰는 언어일 때만 보이는 1회 다운로드 안내 */}
-      {missing.length > 0 && (
-        <div data-testid="ocr-local-download-note" className="mt-3 space-y-2">
-          {missing.map((code) => (
-            <p
-              key={code}
-              data-testid={`ocr-local-download-note-${code}`}
-              className="flex items-start gap-2 break-keep rounded-xl border border-blue-100 bg-blue-50/70 px-3.5 py-2.5 text-[12px] leading-relaxed text-slate-700 md:text-[13px]"
-            >
-              <Download className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" aria-hidden />
-              <span className="min-w-0">
-                {t('ocr.local.downloadNote', {
-                  0: localOcrLangLabel(code, t),
-                  1: `${localOcrLangSizeMb(code)}MB`,
-                })}
-              </span>
-            </p>
-          ))}
-        </div>
-      )}
-      {allReady && (
-        <p
-          data-testid="ocr-local-cached-note"
-          className="mt-3 flex items-start gap-2 break-keep text-[12px] leading-relaxed text-emerald-700 md:text-[13px]"
-        >
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
-          <span className="min-w-0">{t('ocr.local.cachedNote', { 0: localOcrLangsLabel(langs, t) })}</span>
         </p>
       )}
 

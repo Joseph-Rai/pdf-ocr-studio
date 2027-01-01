@@ -19,6 +19,7 @@ import StickyActionBar from './StickyActionBar';
 import OcrSettingsBar, { OcrRunBar } from './ocr/OcrSettingsBar';
 import OcrRetryPicker from './ocr/OcrRetryPicker';
 import OcrTextModal from './ocr/OcrTextModal';
+import OcrToolPrepareModal from './ocr/OcrToolPrepareModal';
 import OcrTaskGrid, { OcrFilterBar, type OcrFilter, type OcrTaskView } from './ocr/OcrTaskGrid';
 import OcrEngineCards from './ocr/OcrEngineCards';
 import LocalOcrPanel from './ocr/LocalOcrPanel';
@@ -38,7 +39,6 @@ import {
   createLocalOcrTask,
   disposeLocalOcrWorker,
   getLocalOcrConcurrency,
-  isLocalOcrLangReady,
   type LocalOcrProgress,
   type LocalOcrQueuedTask,
 } from '../../utils/localOcr';
@@ -118,8 +118,6 @@ export default function OcrStep() {
   } | null>(null);
   /** 무료 인식 진행 상태(언어 데이터 준비 · 인식 %) */
   const [localProgress, setLocalProgress] = useState<LocalOcrProgress | null>(null);
-  /** 선택한 대상 언어별 데이터가 이미 저장돼 있는지 — null: 확인 중 */
-  const [langReady, setLangReady] = useState<Record<string, boolean> | null>(null);
   /** 체크카드 선택이 막혔을 때의 가벼운 안내 (`max` · `min`) */
   const [langNotice, setLangNotice] = useState<'max' | 'min' | null>(null);
   const langNoticeTimerRef = useRef<number | null>(null);
@@ -290,24 +288,6 @@ export default function OcrStep() {
   useEffect(() => {
     if (!busy) setLocalProgress(null);
   }, [busy]);
-  // 무료 인식을 고른 동안 선택한 언어 데이터가 이미 저장돼 있는지 확인한다(처음 받는 언어에만 안내 표시).
-  useEffect(() => {
-    if (ocrEngine !== 'free') return;
-    let alive = true;
-    setLangReady(null);
-    void Promise.all(
-      ocrLangs.map(async (code) => [code, await isLocalOcrLangReady(code)] as const),
-    ).then((entries) => {
-      if (!alive) return;
-      const next: Record<string, boolean> = {};
-      for (const [code, ready] of entries) next[code] = ready;
-      setLangReady(next);
-    });
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `langCombo` 가 선택 조합의 변화를 대신한다.
-  }, [ocrEngine, langCombo, busy]);
   // 방식 카드를 눌렀을 때 카드 아래 설정 패널로 부드럽게 내려간다(실행 전 화면).
   useEffect(() => {
     if (!scrollToPanelRef.current) return;
@@ -1010,7 +990,6 @@ export default function OcrStep() {
                 showLangNotice(null);
                 setLangSheetOpen(true);
               }}
-              langReady={langReady}
               notice={langNotice}
             />
           </div>
@@ -1210,6 +1189,11 @@ export default function OcrStep() {
           }
           onClose={() => setTextModalFileId(null)}
         />
+      )}
+
+      {/* 처음 쓰는 언어의 인식 데이터를 내려받는 동안만 중앙 진행 팝업 — 캐시돼 있으면 뜨지 않는다 */}
+      {busy && ocrEngine === 'free' && localProgress?.phase === 'downloading' && (
+        <OcrToolPrepareModal percent={localProgress.percent} langsLabel={langLabel} />
       )}
     </>
   );
