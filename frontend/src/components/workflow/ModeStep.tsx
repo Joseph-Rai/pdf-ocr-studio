@@ -19,23 +19,37 @@ import { trackEvent } from '../../utils/analytics';
 
 interface ModeCardProps {
   mode: WorkflowMode;
-  title: string;
+  title: ReactNode;
   description: string;
   features: string[];
   icon: ReactNode;
+  /** 카드마다 포인트 색을 달리해 `Image → PDF`(블루)와 `PDF → Image`(레드)가 한눈에 갈리게 한다. */
+  accent: 'blue' | 'red';
   onSelect: (mode: WorkflowMode) => void;
 }
 
-function ModeCard({ mode, title, description, features, icon, onSelect }: ModeCardProps) {
+const CARD_ACCENT = {
+  blue: {
+    hover: 'hover:border-blue-300 hover:shadow-blue-600/10',
+    icon: 'bg-blue-50 text-blue-600 ring-blue-100 group-hover:bg-blue-600 group-hover:text-white',
+  },
+  red: {
+    hover: 'hover:border-red-300 hover:shadow-red-600/10',
+    icon: 'bg-red-50 text-red-600 ring-red-100 group-hover:bg-red-600 group-hover:text-white',
+  },
+} as const;
+
+function ModeCard({ mode, title, description, features, icon, accent, onSelect }: ModeCardProps) {
   const { t } = useTranslation();
+  const tone = CARD_ACCENT[accent];
   return (
     <button
       type="button"
       onClick={() => onSelect(mode)}
-      className="group relative flex flex-col rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm shadow-slate-200/60 transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-xl hover:shadow-blue-600/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 md:p-7"
+      className={`group relative flex flex-col rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm shadow-slate-200/60 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 md:p-7 ${tone.hover}`}
     >
       <div className="flex items-start justify-between">
-        <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 ring-1 ring-blue-100 transition-colors duration-200 group-hover:bg-blue-600 group-hover:text-white md:h-16 md:w-16">
+        <span className={`flex h-12 w-12 items-center justify-center rounded-2xl ring-1 transition-colors duration-200 md:h-16 md:w-16 ${tone.icon}`}>
           {icon}
         </span>
       </div>
@@ -121,7 +135,13 @@ export default function ModeStep() {
       <div className="mt-6 grid grid-cols-1 gap-3.5 md:mt-12 md:grid-cols-2 md:gap-6">
         <ModeCard
           mode="image-to-pdf"
-          title="Image → PDF"
+          title={
+            <>
+              <span className="text-slate-900">Image</span>{' '}
+              <span className="mx-0.5 font-bold text-slate-400">→</span>{' '}
+              <span className="text-red-600">PDF</span>
+            </>
+          }
           description={t('mode.imageToPdf.description')}
           features={[
             t('mode.imageToPdf.feature1'),
@@ -130,11 +150,18 @@ export default function ModeStep() {
             t('mode.imageToPdf.feature4'),
           ]}
           icon={<Images className="h-6 w-6 md:h-8 md:w-8" aria-hidden />}
+          accent="blue"
           onSelect={handleSelect}
         />
         <ModeCard
           mode="pdf-to-image"
-          title="PDF → Image"
+          title={
+            <>
+              <span className="text-red-600">PDF</span>{' '}
+              <span className="mx-0.5 font-bold text-slate-400">→</span>{' '}
+              <span className="text-slate-900">Image</span>
+            </>
+          }
           description={t('mode.pdfToImage.description')}
           features={[
             t('mode.pdfToImage.feature1'),
@@ -143,6 +170,7 @@ export default function ModeStep() {
             t('mode.pdfToImage.feature4'),
           ]}
           icon={<FileImage className="h-6 w-6 md:h-8 md:w-8" aria-hidden />}
+          accent="red"
           onSelect={handleSelect}
         />
       </div>
