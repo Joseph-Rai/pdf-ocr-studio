@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { CircleHelp, Eye, GripVertical, Minus, MoveDiagonal2, Plus, Trash2 } from 'lucide-react';
@@ -33,6 +34,8 @@ import { cn } from '../../../utils/cn';
  *   선택한 박스의 왼쪽 손잡이를 잡으면 기다리지 않고 바로 끌 수 있다. 꾹 누르기로 이동 모드에
  *   들어갈 때는 포커스를 풀고 글자 선택을 지워 Android 의 `모두 선택` 같은 길게 누르기 메뉴를 막는다.
  * - 이동 모드에 들어간 뒤에만 스크롤을 잠근다(`touch-action: none` + `touchmove`/`pointermove` 막기).
+ * - 스테이지의 빈 곳(배경 이미지 · 박스 바깥 여백)을 클릭·탭하면 선택을 풀고 포커스된 입력칸도 blur 한다.
+ *   박스 · 손잡이 · 컨트롤 바 · 버튼 · 입력칸은 건드리지 않고, `원문 보기` · 핀치 줌 · 드래그 직후에도 풀지 않는다.
  */
 
 const ZOOM_STEPS = [100, 150, 200, 300, 400] as const;
@@ -257,8 +260,11 @@ export default function OcrOverlayEditor({
   dragStateRef.current = dragState;
   /** 꾹 누르기 대기 중인 타이머 */
   const longPressRef = useRef<LongPressGuard | null>(null);
-  /** 방금 드래그가 끝나 뒤따르는 클릭/포커스로 글자 편집이 시작되지 않게 하는 시각(ms) */
+  /** 방금 드래그 · 핀치가 끝나 뒤따르는 클릭/포커스로 글자 편집이 시작되거나 선택이 풀리지 않게 하는 시각(ms) */
   const suppressClickUntilRef = useRef(0);
+  /** 마지막 포인터 누름이 박스 · 버튼 위에서 시작됐는지 — 선택 직후 컨트롤 바가 끼어들어
+   *  손을 뗀 자리가 배경으로 밀려도 빈 곳 클릭으로 오인해 선택을 풀지 않는다 */
+  const pointerDownOnBoxRef = useRef<{ onBox: boolean; at: number } | null>(null);
   /** 새로 추가한 박스 — 다음 렌더 뒤에 포커스를 준다 */
   const pendingFocusIdRef = useRef<string | null>(null);
   const addedSeqRef = useRef(0);
@@ -812,6 +818,37 @@ export default function OcrOverlayEditor({
     setSelectedId(null);
   };
 
+  /**
+   * 스테이지의 빈 곳(배경 이미지 · 박스 바깥 여백)을 클릭·탭하면 선택을 풀고 입력칸 포커스도 뺀다.
+   * - 박스 · 손잡이 · 컨트롤 바 · 버튼 · 입력칸 위의 클릭은 그대로 둔다.
+   * - `원문 보기`(peek) 중에는 절대 풀지 않는다(누르는 동안 박스는 pointer-events-none 이라
+   *   빈 곳으로 보이지만 선택 · 커서를 유지해야 한다).
+   * - 핀치 줌 · 드래그 직후의 따라오는 클릭은 `suppressClickUntilRef` 로 걸러 선택을 유지한다.
+   */
+  const handleStageClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (peekingRef.current || pinchRef.current || dragStateRef.current) return;
+    if (Date.now() < suppressClickUntilRef.current) return;
+    // 누름이 박스 · 버튼 위에서 시작됐는데 그 사이 컨트롤 바가 생겨 손 뗀 자리가 배경으로 밀린 클릭 — 선택 유지
+    const down = pointerDownOnBoxRef.current;
+    pointerDownOnBoxRef.current = null;
+    if (down && down.onBox && Date.now() - down.at < 1500) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (
+      target.closest(
+        '[data-testid="ocr-overlay-box-wrap"], [data-testid="ocr-overlay-box"], [data-testid="ocr-overlay-drag-handle"], [data-testid="ocr-overlay-resize-handle"], [data-testid="ocr-overlay-controls"], button, input',
+      )
+    ) {
+      return;
+    }
+    disarmLongPress();
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement && active.dataset.boxId) {
+      active.blur();
+    }
+    if (selectedId !== null) setSelectedId(null);
+  };
+
   return (
     <div
       data-testid="ocr-overlay-editor"
@@ -990,6 +1027,20 @@ export default function OcrOverlayEditor({
       <div
         ref={stageRef}
         data-testid="ocr-overlay-stage"
+        onPointerDown={(event) => {
+          const target = event.target;
+          pointerDownOnBoxRef.current = {
+            onBox:
+              target instanceof Element &&
+              Boolean(
+                target.closest(
+                  '[data-testid="ocr-overlay-box-wrap"], [data-testid="ocr-overlay-box"], [data-testid="ocr-overlay-drag-handle"], [data-testid="ocr-overlay-resize-handle"], [data-testid="ocr-overlay-controls"], button, input',
+                ),
+              ),
+            at: Date.now(),
+          };
+        }}
+        onClick={handleStageClick}
         // 한 손가락 스크롤은 그대로 두고, 두 손가락 핀치는 편집기가 가로채 배율을 바꾼다.
         // 이동 모드일 때만 touch-action: none 으로 스크롤을 잠근다.
         style={{ touchAction: dragState ? 'none' : 'pan-x pan-y' }}
@@ -1003,6 +1054,7 @@ export default function OcrOverlayEditor({
         >
           <img
             ref={imgRef}
+            data-testid="ocr-overlay-image"
             src={imageUrl}
             alt={t('ocr.overlay.imageAlt')}
             onLoad={() => setImgTick((tick) => tick + 1)}
