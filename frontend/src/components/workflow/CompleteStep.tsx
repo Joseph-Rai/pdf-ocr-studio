@@ -28,6 +28,7 @@ import { ko } from '../../i18n/ko';
 import { cn } from '../../utils/cn';
 import { promptZipFileName } from '../../utils/alerts';
 import { downloadBlob } from '../../utils/download';
+import { buildCombinedOcrText, downloadTextFile, ocrTxtFileName } from '../../utils/ocrTextFile';
 import { GoogleDriveError } from '../../utils/googleDrive';
 import { baseName, formatBytes, formatDuration, middleTruncate } from '../../utils/format';
 import { useDownloadFeedback, type DownloadFeedbackState } from '../../hooks/useDownloadFeedback';
@@ -194,6 +195,12 @@ export default function CompleteStep() {
   const handleRestart = () => {
     reset();
     navigate('/');
+  };
+
+  /** 인식된 텍스트 전체를 페이지 구분선과 함께 `{결과이름}.txt`(UTF-8)로 저장한다. */
+  const handleDownloadOcrTxt = () => {
+    if (!result || result.ocrPages.length === 0) return;
+    downloadTextFile(buildCombinedOcrText(result.ocrPages), ocrTxtFileName(result.fileName));
   };
 
   /**
@@ -520,26 +527,39 @@ export default function CompleteStep() {
 
             {result.ocrApplied && result.ocrPages.length > 0 && (
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:p-5">
-                <button
-                  type="button"
-                  data-testid="done-ocr-toggle"
-                  aria-expanded={ocrOpen}
-                  aria-controls="done-ocr-text-panel"
-                  onClick={() => setOcrOpen((prev) => !prev)}
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md text-left text-sm font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
-                >
-                  인식된 텍스트 보기
-                  <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-blue-600">
-                    {ocrOpen ? '접기' : '펼치기'}
-                    <ChevronDown
-                      className={cn(
-                        'h-3.5 w-3.5 transition-transform duration-200',
-                        ocrOpen && 'rotate-180',
-                      )}
-                      aria-hidden
-                    />
-                  </span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="done-ocr-toggle"
+                    aria-expanded={ocrOpen}
+                    aria-controls="done-ocr-text-panel"
+                    onClick={() => setOcrOpen((prev) => !prev)}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md text-left text-sm font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                  >
+                    인식된 텍스트 보기
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-blue-600">
+                      {ocrOpen ? '접기' : '펼치기'}
+                      <ChevronDown
+                        className={cn(
+                          'h-3.5 w-3.5 transition-transform duration-200',
+                          ocrOpen && 'rotate-180',
+                        )}
+                        aria-hidden
+                      />
+                    </span>
+                  </button>
+                  <Button
+                    variant="soft"
+                    size="sm"
+                    data-testid="done-ocr-txt-download"
+                    onClick={handleDownloadOcrTxt}
+                    icon={<Download className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+                    className="shrink-0"
+                    title="인식된 텍스트 전체를 .txt 파일로 저장"
+                  >
+                    TXT 저장
+                  </Button>
+                </div>
                 <div
                   id="done-ocr-text-panel"
                   data-testid="done-ocr-text-panel"

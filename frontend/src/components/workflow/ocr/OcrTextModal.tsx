@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, FileText, X } from 'lucide-react';
+import { Check, Copy, Download, FileText, X } from 'lucide-react';
 import Button from '../../ui/Button';
 import { useModalHistoryBack } from '../../../hooks/useModalHistoryBack';
+import { downloadTextFile, ocrTxtFileName } from '../../../utils/ocrTextFile';
 
 export interface OcrTextModalProps {
   /** 1-based 표시 순서 */
@@ -38,7 +39,7 @@ function legacyCopy(value: string): boolean {
  * 3단계 텍스트 인식 화면에서 타일 우하단 `T` 버튼으로 여는 인식 텍스트 미리보기 모달.
  *
  * - 어두운 반투명 배경 + 흰 카드(모바일은 하단 시트형으로 올라와 버튼이 엄지 영역에 붙는다).
- * - 헤더: 페이지 번호 · 파일명, 본문: 줄바꿈 보존 스크롤 영역, 푸터: `닫기` · `복사`.
+ * - 헤더: 페이지 번호 · 파일명, 본문: 줄바꿈 보존 스크롤 영역, 푸터: `닫기` · `복사` · `TXT 저장`.
  * - 바깥 배경 탭 · `ESC` · 우상단 `×` · 모바일 뒤로가기(`popstate`)로 닫힌다.
  */
 export default function OcrTextModal({ order, fileName, text, onClose }: OcrTextModalProps) {
@@ -92,6 +93,12 @@ export default function OcrTextModal({ order, fileName, text, onClose }: OcrText
       copyTimerRef.current = null;
       setCopyState('idle');
     }, 2000);
+  };
+
+  /** 이 페이지의 인식 텍스트를 `{원본이름}.txt`(UTF-8)로 저장한다. */
+  const handleDownloadTxt = () => {
+    if (!hasText) return;
+    downloadTextFile(text, ocrTxtFileName(fileName, 'ocr-text'));
   };
 
   if (typeof document === 'undefined') return null;
@@ -157,7 +164,7 @@ export default function OcrTextModal({ order, fileName, text, onClose }: OcrText
           )}
         </div>
 
-        {/* 푸터: 닫기 · 복사 (모바일 하단 안전 여백 포함) */}
+        {/* 푸터: 닫기 · 복사 · TXT 저장 (모바일 하단 안전 여백 포함) */}
         <div className="flex items-center gap-2 border-t border-slate-200 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
           <Button
             variant="secondary"
@@ -180,9 +187,21 @@ export default function OcrTextModal({ order, fileName, text, onClose }: OcrText
                 <Copy className="h-4 w-4" aria-hidden />
               )
             }
-            className="flex-1"
+            className="min-w-0 flex-1"
           >
             {copyState === 'ok' ? '복사됨' : copyState === 'fail' ? '복사 실패' : '복사'}
+          </Button>
+          <Button
+            variant="secondary"
+            size="md"
+            data-testid="ocr-text-txt-download"
+            disabled={!hasText}
+            onClick={handleDownloadTxt}
+            icon={<Download className="h-4 w-4 shrink-0" aria-hidden />}
+            className="min-w-0 flex-1 px-2"
+            title="인식된 텍스트를 .txt 파일로 저장"
+          >
+            TXT 저장
           </Button>
         </div>
       </div>

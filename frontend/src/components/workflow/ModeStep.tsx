@@ -1,5 +1,16 @@
 import type { ReactNode } from 'react';
-import { ArrowRight, FileImage, Images, ShieldCheck, Smartphone, Sparkles, WifiOff, Zap } from 'lucide-react';
+import {
+  ArrowRight,
+  ChevronDown,
+  FileImage,
+  Images,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  UserX,
+  WifiOff,
+  Zap,
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { usePdfWorkflowStore, type WorkflowMode } from '../../store/usePdfWorkflowStore';
 import { usePwaInstallStore } from '../../store/usePwaInstallStore';
@@ -66,7 +77,61 @@ const TRUST_ITEMS = [
   {
     icon: Zap,
     title: '무료 · 워터마크 없음',
-    description: '로그인 없이 바로 사용할 수 있습니다',
+    description: '개수 · 용량 제한 없음',
+  },
+  {
+    icon: UserX,
+    title: '로그인 · 설치 없음',
+    description: '회원가입 없이 바로 사용',
+  },
+];
+
+/** 검색 유입용 3단계 안내 — `index.html` 의 HowTo JSON-LD 와 같은 문구를 쓴다. */
+const LANDING_STEPS = [
+  {
+    title: '파일 첨부',
+    description: '이미지 · 스캔 PDF를 고르거나 카메라로 문서를 촬영합니다.',
+  },
+  {
+    title: '텍스트 인식',
+    description: '인쇄체와 손글씨를 자동으로 인식합니다. 텍스트 인식은 선택 사항입니다.',
+  },
+  {
+    title: '변환 · 저장',
+    description: '검색 가능한 PDF, 이미지 ZIP, .txt 파일로 다운로드하거나 Google Drive에 저장합니다.',
+  },
+];
+
+/** 자주 묻는 질문 6문항 — `index.html` 의 FAQPage JSON-LD 와 문구가 한 글자도 다르지 않아야 한다. */
+const LANDING_FAQ = [
+  {
+    question: '정말 무료이고 개수·용량 제한이 없나요?',
+    answer:
+      '네, 무료 · 워터마크 없음 · 회원가입 없음입니다. 단, 텍스트 인식(OCR)은 본인 Google Cloud Vision API 키로 사용하며 Google Cloud 무료 한도 내에서 무료입니다.',
+  },
+  {
+    question: '파일이 서버로 업로드되나요?',
+    answer:
+      'PDF 변환 · 병합 · 카메라 스캔 보정은 100% 브라우저 안에서만 처리됩니다. 텍스트 인식을 실행할 때만 해당 이미지가 Google Cloud Vision API로 직접 전송됩니다.',
+  },
+  {
+    question: '어떤 파일과 언어를 지원하나요?',
+    answer:
+      'PNG · JPG · WEBP 이미지와 스캔 PDF를 지원합니다. Google Cloud Vision으로 인쇄체와 손글씨 모두 한국어 · 영어 등 다국어를 자동 감지해 인식합니다.',
+  },
+  {
+    question: '휴대폰으로 찍은 기울어지거나 휘어진 문서도 되나요?',
+    answer: '네, 자동 테두리 인식 · 곡면 펴기 · 손가락 자동 제거 보정까지 모두 무료로 제공됩니다.',
+  },
+  {
+    question: '처음 실행할 때 ‘준비 중…’이 왜 잠깐 뜨나요?',
+    answer:
+      '스캔 보정 AI 모델을 브라우저 캐시에 처음 한 번 내려받기 때문입니다. 다음부터는 캐시를 재사용해 훨씬 빠르게 실행됩니다.',
+  },
+  {
+    question: '일반 PDF(이미 글자가 선택되는 PDF)도 올려도 되나요?',
+    answer:
+      '이미지 위주의 스캔 PDF에서 텍스트를 추출할 때 가장 잘 맞습니다. 일반 텍스트 PDF를 PDF → Image로 바꾸는 작업도 3단계로 바로 지원합니다.',
   },
 ];
 
@@ -116,6 +181,15 @@ export default function ModeStep() {
         />
       </div>
 
+      {/* 한 줄 포지셔닝 — 경쟁 서비스가 유료로 빼 놓은 보정을 무료로 제공한다는 점 */}
+      <p
+        data-testid="mode-positioning-line"
+        className="mt-4 flex items-center justify-center gap-1.5 break-keep px-2 text-center text-[12px] font-semibold text-slate-600 md:mt-6 md:text-[13.5px]"
+      >
+        <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-600 md:h-4 md:w-4" aria-hidden />
+        사진으로 찍은 문서의 기울기·곡면·손가락까지 자동 보정, 전부 무료.
+      </p>
+
       {/* "홈 화면에 추가" 조용한 한 줄 — 이미 앱처럼 열고 있으면 숨긴다 */}
       {!isInstalled && (
         <div className="mt-4 flex justify-center md:mt-6">
@@ -131,22 +205,97 @@ export default function ModeStep() {
         </div>
       )}
 
-      <div className="mt-5 grid grid-cols-3 gap-2 md:mt-10 md:gap-4">
+      <div
+        data-testid="mode-trust-grid"
+        className="mt-5 grid grid-cols-2 gap-2 md:mt-10 md:grid-cols-4 md:gap-4"
+      >
         {TRUST_ITEMS.map((item) => (
           <div
             key={item.title}
-            className="flex flex-col items-center gap-1 rounded-xl border border-slate-200/80 bg-white/70 px-2 py-2.5 text-center md:flex-row md:gap-3 md:px-4 md:py-3.5 md:text-left"
+            className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white/70 px-2.5 py-3 text-center md:flex-row md:gap-3 md:px-4 md:py-3.5 md:text-left"
           >
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100 md:h-9 md:w-9">
               <item.icon className="h-3.5 w-3.5 md:h-4 md:w-4" aria-hidden />
             </span>
             <div className="min-w-0 w-full">
-              <p className="truncate text-[11px] font-semibold text-slate-800 md:text-[13px]">{item.title}</p>
-              <p className="hidden truncate text-[11px] text-slate-500 md:block md:text-xs">{item.description}</p>
+              <p className="break-keep text-[11px] font-semibold leading-snug text-slate-800 md:text-[13px]">
+                {item.title}
+              </p>
+              <p className="mt-0.5 break-keep text-[10px] leading-snug text-slate-500 md:mt-0 md:text-xs">
+                {item.description}
+              </p>
             </div>
           </div>
         ))}
       </div>
+
+      {/* 검색 유입용 안내 — 첫 화면의 작업 카드·신뢰 배지 아래에 이어지는 3단계 가이드와 FAQ */}
+      <section
+        aria-labelledby="landing-guide-heading"
+        data-testid="mode-seo-guide"
+        className="mt-10 border-t border-slate-200/70 pt-8 md:mt-16 md:pt-12"
+      >
+        <div className="mx-auto max-w-2xl text-center">
+          <h2
+            id="landing-guide-heading"
+            className="text-[20px] font-bold leading-tight tracking-tight text-slate-900 md:text-[28px]"
+          >
+            무료 PDF OCR 변환, 3단계로 끝내기
+          </h2>
+          <p className="mt-2.5 break-keep text-[12.5px] leading-relaxed text-slate-500 md:mt-3 md:text-[15px]">
+            PDF OCR 변환이란 스캔 PDF나 이미지 속 글자를 인식해 복사·검색이 되는 텍스트로 바꾸는 작업입니다.
+            이미지 → PDF · PDF → 이미지 변환과 병합은 기기 안에서 처리하고, 텍스트 인식은 선택한 경우에만
+            Google Cloud Vision과 연동하며, 결과는 검색 가능한 PDF나 .txt 파일로 바로 내려받을 수 있습니다.
+          </p>
+        </div>
+
+        <ol
+          data-testid="mode-howto-steps"
+          className="mt-5 grid grid-cols-1 gap-2.5 md:mt-8 md:grid-cols-3 md:gap-4"
+        >
+          {LANDING_STEPS.map((step, index) => (
+            <li
+              key={step.title}
+              className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:flex-col md:gap-3 md:p-5"
+            >
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600 text-[13px] font-bold text-white md:h-9 md:w-9 md:text-sm">
+                {index + 1}
+              </span>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-[14px] font-bold text-slate-900 md:text-base">{step.title}</h3>
+                <p className="mt-1 break-keep text-[12px] leading-relaxed text-slate-500 md:mt-1.5 md:text-[13.5px]">
+                  {step.description}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ol>
+
+        <div className="mt-9 md:mt-14">
+          <h2 className="text-center text-[20px] font-bold leading-tight tracking-tight text-slate-900 md:text-[28px]">
+            자주 묻는 질문
+          </h2>
+          <div
+            data-testid="mode-faq"
+            className="mx-auto mt-4 max-w-3xl divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-200/60 md:mt-6"
+          >
+            {LANDING_FAQ.map((item) => (
+              <details key={item.question} className="group">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3.5 text-left text-[13.5px] font-semibold leading-snug text-slate-800 transition-colors hover:bg-slate-50 [&::-webkit-details-marker]:hidden md:px-5 md:py-4 md:text-[15px]">
+                  <span className="break-keep">{item.question}</span>
+                  <ChevronDown
+                    className="h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 group-open:rotate-180 md:h-[18px] md:w-[18px]"
+                    aria-hidden
+                  />
+                </summary>
+                <p className="break-keep px-4 pb-4 text-[12.5px] leading-relaxed text-slate-600 md:px-5 md:pb-5 md:text-[14px]">
+                  {item.answer}
+                </p>
+              </details>
+            ))}
+          </div>
+        </div>
+      </section>
     </div>
   );
 }
