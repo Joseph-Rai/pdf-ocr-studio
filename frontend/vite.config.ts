@@ -73,7 +73,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,svg,png,woff2}'],
-        globIgnores: ['**/og-image.png'],
+        // og-image · 가이드 안내 이미지(16장, 약 0.65MB)는 앱 셸 precache 에서 뺀다 — 필요할 때만 불러온다.
+        globIgnores: ['**/og-image.png', '**/guide/api-key/**'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//],
         cleanupOutdatedCaches: true,

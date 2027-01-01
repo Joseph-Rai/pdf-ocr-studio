@@ -1,6 +1,7 @@
 import type { RefObject } from 'react';
 import {
   ArrowLeft,
+  ArrowUpRight,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -184,6 +185,19 @@ export default function OcrSettingsBar({
           >
             {showKey ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
           </button>
+        </div>
+        {/* API 키 발급 가이드 — 새 탭으로 열어 첨부 이미지·작업 상태를 그대로 보존한다 */}
+        <div className="mt-1.5 flex justify-end">
+          <a
+            href="/guide/api-key"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="api-key-guide-link"
+            className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-[12px] font-semibold text-blue-600 underline-offset-4 transition-colors hover:text-blue-700 hover:underline"
+          >
+            API 키 발급 방법 보기
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          </a>
         </div>
         {/* Cloud Vision API vs Vision AI API 구분 안내 */}
         <p
