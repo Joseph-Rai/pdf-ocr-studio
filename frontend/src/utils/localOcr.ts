@@ -16,7 +16,10 @@ import {
  * - 인식 엔진은 동적 `import()` 로만 불러와(지연 로딩) 무료 인식을 쓰지 않는 사용자는 초기 번들 비용이 0 이다.
  * - 대상 언어 데이터(약 1.4~3MB)는 처음 한 번만 CDN 에서 내려받아 `Cache API(pdf-ocr-lang-v1)` 에 보관한다.
  *   → 앱 셸 PWA precache 에는 들어가지 않으며, IndexedDB · localStorage 는 쓰지 않는다.
- * - 같은 언어의 배치 실행 동안 워커 1개를 재사용하고, 언어를 바꾸거나 화면을 떠날 때 정리한다.
+ *   → 동시에 여러 워커를 만들 때도 다운로드는 단일 비행(`ensureLangData`) 약속 하나로 합쳐 한 번만 받는다.
+ * - 기기에 맞는 병렬 워커 풀(`getLocalOcrConcurrency`): 모바일(터치 기기) · 저메모리 기기는 최대 2개,
+ *   데스크톱은 최대 4개(코어 수 - 1). 실행할 장 수를 넘지 않으며, 1장이면 워커도 1개만 만든다.
+ * - 워커는 같은 언어의 배치 동안 재사용하고, 언어를 바꾸거나 화면을 떠날 때(`disposeLocalOcrWorker`) 모두 정리한다.
  * - 결과는 Google Vision 결과와 같은 `OcrPageResult` 모양(`text` + 단어별 `lines[].bbox`)으로 돌려준다.
  */
 
@@ -32,6 +35,13 @@ export type LocalOcrProgressHandler = (progress: LocalOcrProgress) => void;
 
 /** 페이지 1장 인식 최대 대기 시간 — 저사양 기기에서도 충분하도록 넉넉히 둔다. */
 export const LOCAL_OCR_TASK_TIMEOUT_MS = 180_000;
+
+/** 모바일(터치 기기) · 저메모리 기기에서 동시에 돌리는 최대 워커 수 */
+export const LOCAL_OCR_MOBILE_MAX_WORKERS = 2;
+/** 데스크톱에서 동시에 돌리는 최대 워커 수 */
+export const LOCAL_OCR_DESKTOP_MAX_WORKERS = 4;
+/** 저메모리 기기 판정 기준(GB) — `navigator.deviceMemory` 가 이 값 이하이면 모바일과 같이 제한한다. */
+export const LOCAL_OCR_LOW_MEMORY_GB = 4;
 
 /** 무료 인식 실패(네트워크 · 언어 데이터 · 엔진 초기화 등)를 구분하는 오류 */
 export class LocalOcrError extends Error {
@@ -88,16 +98,71 @@ interface TesseractPageLike {
   blocks?: TesseractBlockLike[] | null;
 }
 
-interface CreatingWorker {
-  lang: LocalOcrLangCode;
-  promise: Promise<LocalWorkerLike>;
+interface NavigatorWithDeviceMemory extends Navigator {
+  /** Chrome 계열이 알려 주는 대략적인 기기 메모리(GB). 없는 브라우저도 있다. */
+  deviceMemory?: number;
 }
 
-let activeWorker: LocalWorkerLike | null = null;
-let activeLang: LocalOcrLangCode | null = null;
-let creating: CreatingWorker | null = null;
-let activeProgressHandler: LocalOcrProgressHandler | null = null;
-/** `disposeLocalOcrWorker()` 마다 올라간다 — 늦게 끝난 생성 작업이 워커를 되살리지 않게 한다. */
+function matchesCoarsePointer(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  try {
+    return window.matchMedia('(pointer: coarse)').matches;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 이 기기에서 무료(로컬) 텍스트 인식을 몇 장까지 동시에 처리할지 정한다.
+ *
+ * - 항상 실행할 장 수(`totalTasks`)를 넘지 않는다 — 1장이면 워커도 1개만 쓴다.
+ * - 모바일(터치 기기 · 모바일 UA)이거나 메모리가 적은 기기(`deviceMemory <= 4`)는 최대 2개(코어 수 - 1, 최소 1).
+ * - 그 밖의 데스크톱은 최대 4개(코어 수 - 1, 최소 2).
+ * - 브라우저가 하드웨어 정보를 알려 주지 않으면 코어 4개로 가정한다.
+ */
+export function getLocalOcrConcurrency(totalTasks: number): number {
+  const requested =
+    typeof totalTasks === 'number' && Number.isFinite(totalTasks) ? Math.floor(totalTasks) : 1;
+  const tasks = Math.max(1, requested);
+  if (tasks === 1) return 1;
+
+  const nav = typeof navigator !== 'undefined' ? (navigator as NavigatorWithDeviceMemory) : undefined;
+  const userAgent = nav?.userAgent ?? '';
+  const isMobile = matchesCoarsePointer() || /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent);
+  const memory = nav?.deviceMemory;
+  const lowMemory = typeof memory === 'number' && Number.isFinite(memory) && memory <= LOCAL_OCR_LOW_MEMORY_GB;
+  const rawCores = nav?.hardwareConcurrency;
+  const cores = typeof rawCores === 'number' && rawCores > 0 ? Math.floor(rawCores) : 4;
+
+  const desired =
+    isMobile || lowMemory
+      ? Math.min(LOCAL_OCR_MOBILE_MAX_WORKERS, Math.max(1, cores - 1))
+      : Math.min(LOCAL_OCR_DESKTOP_MAX_WORKERS, Math.max(2, cores - 1));
+  return Math.max(1, Math.min(tasks, desired));
+}
+
+/** 풀에 속한 워커 1개 — 지금 어느 태스크가 쓰고 있는지 · 진행 콜백이 누구 것인지 함께 들고 다닌다. */
+interface PoolWorker {
+  worker: LocalWorkerLike;
+  lang: LocalOcrLangCode;
+  /** 이 워커가 지금 처리 중인 태스크의 진행 콜백 — 워커별 logger 가 자기 태스크에만 진행률을 보낸다. */
+  onProgress: LocalOcrProgressHandler | null;
+  busy: boolean;
+  alive: boolean;
+}
+
+/** 언어 데이터 다운로드 단일 비행 약속 — 동시에 여러 워커를 만들어도 내려받기는 이 약속 하나로 합쳐진다. */
+interface LangDataFlight {
+  lang: LocalOcrLangCode;
+  promise: Promise<void>;
+  controller: AbortController;
+  listeners: Set<LocalOcrProgressHandler>;
+}
+
+let pool: PoolWorker[] = [];
+let poolLang: LocalOcrLangCode | null = null;
+let langDataFlight: LangDataFlight | null = null;
+/** `disposeLocalOcrWorker()` 마다 올라간다 — 늦게 끝난 워커 생성이 풀을 되살리지 않게 한다. */
 let generation = 0;
 
 function createAbortError(): Error {
@@ -143,47 +208,6 @@ function raceAbort<T>(
   });
 }
 
-async function terminateWorker(worker: LocalWorkerLike): Promise<void> {
-  if (activeWorker === worker) {
-    activeWorker = null;
-    activeLang = null;
-  }
-  try {
-    await worker.terminate();
-  } catch {
-    // 이미 종료된 워커 정리 실패는 무시한다.
-  }
-}
-
-/**
- * 진행 중인 로컬 인식 워커를 종료하고 상태를 비운다.
- * 언어를 바꾸거나 텍스트 인식 화면을 떠날 때 호출한다.
- */
-export async function disposeLocalOcrWorker(): Promise<void> {
-  generation += 1;
-  const worker = activeWorker;
-  activeWorker = null;
-  activeLang = null;
-  creating = null;
-  activeProgressHandler = null;
-  if (worker) await terminateWorker(worker);
-}
-
-/**
- * 해당 언어 데이터가 이미 이 기기에 저장돼 있는지(또는 방금 만든 워커가 있는지).
- * 처음 받아야 하는 언어일 때만 다운로드 안내를 보여 주기 위해 쓴다.
- */
-export async function isLocalOcrLangReady(lang: LocalOcrLangCode): Promise<boolean> {
-  if (activeWorker && activeLang === lang) return true;
-  try {
-    if (typeof caches === 'undefined') return false;
-    const cache = await caches.open(LOCAL_OCR_LANG_CACHE);
-    return Boolean(await cache.match(localOcrLangDataUrl(lang)));
-  } catch {
-    return false;
-  }
-}
-
 function mapLoggerStatus(
   handler: LocalOcrProgressHandler | null,
   message: { status?: string; progress?: number },
@@ -200,76 +224,218 @@ function mapLoggerStatus(
 }
 
 /**
- * 현재 언어의 워커를 가져온다(없으면 언어 데이터를 준비하고 새로 만든다).
- * 같은 언어의 워커는 배치가 끝나도 재사용한다.
+ * 진행 중인 로컬 인식 워커를 모두 종료하고 상태를 비운다.
+ * 언어를 바꾸거나 텍스트 인식 화면을 떠날 때 호출한다.
  */
-async function ensureWorker(
-  lang: LocalOcrLangCode,
-  signal: AbortSignal | undefined,
-  onProgress: LocalOcrProgressHandler | undefined,
-): Promise<LocalWorkerLike> {
-  if (activeWorker && activeLang === lang) return activeWorker;
-  if (creating && creating.lang === lang) {
-    return raceAbort(creating.promise, signal ?? new AbortController().signal);
+export async function disposeLocalOcrWorker(): Promise<void> {
+  generation += 1;
+  const entries = pool;
+  pool = [];
+  poolLang = null;
+  for (const entry of entries) {
+    entry.alive = false;
+    entry.busy = false;
+    entry.onProgress = null;
   }
-  // 다른 언어 워커가 남아 있으면 정리한다.
-  await disposeLocalOcrWorker();
-  const gen = generation;
-  const entry: CreatingWorker = {
-    lang,
-    promise: Promise.resolve(null as unknown as LocalWorkerLike),
-  };
-  const creation = (async (): Promise<LocalWorkerLike> => {
+  const flight = langDataFlight;
+  langDataFlight = null;
+  if (flight) {
+    flight.listeners.clear();
+    flight.controller.abort();
+  }
+  await Promise.all(
+    entries.map(async (entry) => {
+      try {
+        await entry.worker.terminate();
+      } catch {
+        // 이미 종료된 워커 정리 실패는 무시한다.
+      }
+    }),
+  );
+}
+
+/**
+ * 해당 언어 데이터가 이미 이 기기에 저장돼 있는지(또는 방금 만든 워커가 있는지).
+ * 처음 받아야 하는 언어일 때만 다운로드 안내를 보여 주기 위해 쓴다.
+ */
+export async function isLocalOcrLangReady(lang: LocalOcrLangCode): Promise<boolean> {
+  if (poolLang === lang && pool.length > 0) return true;
+  try {
+    if (typeof caches === 'undefined') return false;
+    const cache = await caches.open(LOCAL_OCR_LANG_CACHE);
+    return Boolean(await cache.match(localOcrLangDataUrl(lang)));
+  } catch {
+    return false;
+  }
+}
+
+function broadcastLangProgress(flight: LangDataFlight, progress: LocalOcrProgress): void {
+  for (const listener of flight.listeners) {
     try {
-      onProgress?.({ phase: 'downloading', percent: 0 });
-      let sawDownload = false;
+      listener(progress);
+    } catch {
+      // 화면 쪽 콜백 오류가 다운로드를 막지 않게 한다.
+    }
+  }
+}
+
+/**
+ * 언어 데이터를 Cache API(`pdf-ocr-lang-v1`)에 한 번만 내려받는 단일 비행(single-flight) 약속.
+ * 같은 언어를 기다리는 모든 워커가 이 약속 하나를 함께 기다리므로, 워커가 여러 개여도
+ * 다운로드는 한 번뿐이다. 한 태스크가 취소돼도 다른 태스크의 다운로드는 이어진다.
+ */
+function ensureLangData(
+  lang: LocalOcrLangCode,
+  onProgress: LocalOcrProgressHandler | undefined,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  let flight = langDataFlight && langDataFlight.lang === lang ? langDataFlight : null;
+  if (!flight) {
+    const controller = new AbortController();
+    const listeners = new Set<LocalOcrProgressHandler>();
+    const gen = generation;
+    const entry: LangDataFlight = { lang, controller, listeners, promise: Promise.resolve() };
+    let sawDownload = false;
+    entry.promise = (async () => {
       await fetchModelWithProgress({
         url: localOcrLangDataUrl(lang),
         cacheName: LOCAL_OCR_LANG_CACHE,
         expectedTotalBytes: LOCAL_OCR_LANG_BYTES[lang],
-        signal,
+        signal: controller.signal,
         onProgress: (progress) => {
+          if (generation !== gen) return;
           if (progress.phase === 'downloading') {
             sawDownload = true;
-            onProgress?.({ phase: 'downloading', percent: Math.min(99, progress.percent) });
+            broadcastLangProgress(entry, {
+              phase: 'downloading',
+              percent: Math.min(99, progress.percent),
+            });
           } else if (sawDownload) {
-            onProgress?.({ phase: 'downloading', percent: 100 });
+            broadcastLangProgress(entry, { phase: 'downloading', percent: 100 });
           }
         },
       });
-      if (signal?.aborted || generation !== gen) throw createAbortError();
-      onProgress?.({ phase: 'preparing', percent: 0 });
-      const module = (await import('tesseract.js')) as unknown as { createWorker: CreateWorkerFn };
-      if (signal?.aborted || generation !== gen) throw createAbortError();
-      const worker = await module.createWorker(lang, 1, {
-        langPath: localOcrLangBaseUrl(lang),
-        gzip: true,
-        // 캐시는 위에서 Cache API 로 직접 관리한다 — IndexedDB 캐시를 쓰지 않는다.
-        cacheMethod: 'none',
-        logger: (message: { status?: string; progress?: number }) => {
-          mapLoggerStatus(activeProgressHandler ?? onProgress ?? null, message);
-        },
-        errorHandler: () => undefined,
-      });
-      if (signal?.aborted || generation !== gen) {
-        await worker.terminate().catch(() => undefined);
-        throw createAbortError();
-      }
-      activeWorker = worker;
-      activeLang = lang;
-      return worker;
-    } catch (error) {
-      if (isAbortError(error)) throw error;
-      throw error instanceof LocalOcrError
-        ? error
-        : new LocalOcrError(error instanceof Error ? error.message : String(error));
-    } finally {
-      if (creating === entry) creating = null;
-    }
-  })();
-  entry.promise = creation;
-  creating = entry;
-  return raceAbort(creation, signal ?? new AbortController().signal);
+    })();
+    // 소비자가 없어도 거부가 처리되지 않은 채 남지 않게 한다(각 소비자는 raceAbort 로 따로 받는다).
+    entry.promise.catch(() => undefined);
+    void entry.promise.then(
+      () => {
+        if (langDataFlight === entry) langDataFlight = null;
+      },
+      () => {
+        if (langDataFlight === entry) langDataFlight = null;
+      },
+    );
+    langDataFlight = entry;
+    flight = entry;
+  }
+
+  const activeFlight = flight;
+  const handler = onProgress ?? null;
+  if (handler) activeFlight.listeners.add(handler);
+  const cleanup = () => {
+    if (handler) activeFlight.listeners.delete(handler);
+  };
+  return raceAbort(activeFlight.promise, signal ?? new AbortController().signal, cleanup).finally(
+    cleanup,
+  );
+}
+
+/** 새 워커를 만든다. 만들어지는 즉시 이 태스크(busy)에 배정된다. */
+async function spawnPoolWorker(
+  lang: LocalOcrLangCode,
+  onProgress: LocalOcrProgressHandler | undefined,
+  signal: AbortSignal | undefined,
+): Promise<PoolWorker> {
+  const gen = generation;
+  const abortSignal = signal ?? new AbortController().signal;
+  onProgress?.({ phase: 'preparing', percent: 0 });
+  const module = (await import('tesseract.js')) as unknown as { createWorker: CreateWorkerFn };
+  if (abortSignal.aborted || generation !== gen) throw createAbortError();
+
+  const entry: PoolWorker = {
+    worker: null as unknown as LocalWorkerLike,
+    lang,
+    onProgress: onProgress ?? null,
+    busy: true,
+    alive: true,
+  };
+  const worker = await module.createWorker(lang, 1, {
+    langPath: localOcrLangBaseUrl(lang),
+    gzip: true,
+    // 캐시는 위에서 Cache API 로 직접 관리한다 — IndexedDB 캐시를 쓰지 않는다.
+    cacheMethod: 'none',
+    logger: (message: { status?: string; progress?: number }) => {
+      // 워커마다 자기 logger 를 갖고 있어, 병렬로 돌아도 각 태스크의 진행률이 섞이지 않는다.
+      if (!entry.alive || generation !== gen) return;
+      mapLoggerStatus(entry.onProgress, message);
+    },
+    errorHandler: () => undefined,
+  });
+
+  if (abortSignal.aborted || generation !== gen) {
+    await worker.terminate().catch(() => undefined);
+    throw createAbortError();
+  }
+  entry.worker = worker;
+  poolLang = lang;
+  pool.push(entry);
+  return entry;
+}
+
+/**
+ * 태스크 1건에 워커를 빌려준다.
+ * 1) 같은 언어의 놀고 있는 워커가 있으면 바로 재사용하고,
+ * 2) 없으면 언어 데이터를 (한 번만) 확인한 뒤 새 워커를 만든다.
+ * 동시에 실행되는 태스크 수는 `TaskQueue.concurrency` 가 제한하므로 워커도 그 수를 넘지 않는다.
+ */
+async function acquireWorker(
+  lang: LocalOcrLangCode,
+  signal: AbortSignal,
+  onProgress: LocalOcrProgressHandler | undefined,
+): Promise<PoolWorker> {
+  if (signal.aborted) throw createAbortError();
+  // 다른 언어의 워커가 남아 있으면 모두 정리한다.
+  if (poolLang !== null && poolLang !== lang) await disposeLocalOcrWorker();
+  if (signal.aborted) throw createAbortError();
+
+  const idle = pool.find((entry) => entry.alive && !entry.busy && entry.lang === lang);
+  if (idle) {
+    idle.busy = true;
+    idle.onProgress = onProgress ?? null;
+    return idle;
+  }
+
+  await ensureLangData(lang, onProgress, signal);
+  if (signal.aborted) throw createAbortError();
+
+  // 언어 데이터를 기다리는 동안 다른 태스크가 반납한 워커가 있으면 그 워커를 쓴다.
+  const recycled = pool.find((entry) => entry.alive && !entry.busy && entry.lang === lang);
+  if (recycled) {
+    recycled.busy = true;
+    recycled.onProgress = onProgress ?? null;
+    return recycled;
+  }
+  return spawnPoolWorker(lang, onProgress, signal);
+}
+
+/** 정상 완료한 워커를 다음 태스크가 쓸 수 있게 풀에 반납한다. */
+function releaseWorker(entry: PoolWorker): void {
+  entry.busy = false;
+  entry.onProgress = null;
+}
+
+/** 취소 · 시간 초과 · 인식 실패로 상태를 믿을 수 없게 된 워커는 풀에서 빼고 종료한다. */
+async function discardWorker(entry: PoolWorker): Promise<void> {
+  entry.alive = false;
+  entry.busy = false;
+  entry.onProgress = null;
+  pool = pool.filter((item) => item !== entry);
+  try {
+    await entry.worker.terminate();
+  } catch {
+    // 이미 종료된 워커 정리 실패는 무시한다.
+  }
 }
 
 function parseTesseractPage(data: unknown, item: OcrInputFile): OcrPageResult {
@@ -321,6 +487,7 @@ export interface LocalOcrQueuedTask extends QueuedRunTask<OcrPageResult> {
 /**
  * 이미지 1장에 대한 무료(로컬) 텍스트 인식 태스크를 만든다.
  * Google Vision 태스크와 같은 큐(`TaskQueue`)에 넣어 상태 · 재시도 흐름을 그대로 쓴다.
+ * 태스크는 풀에서 워커를 하나 빌려 인식하고, 성공하면 그대로 반납해 다음 장이 재사용한다.
  */
 export function createLocalOcrTask(
   item: OcrInputFile,
@@ -334,22 +501,31 @@ export function createLocalOcrTask(
     timeoutMs: LOCAL_OCR_TASK_TIMEOUT_MS,
     execute: async (signal: AbortSignal): Promise<OcrPageResult> => {
       if (signal.aborted) throw createAbortError();
-      activeProgressHandler = onProgress ?? null;
+      let lease: PoolWorker | null = null;
       try {
-        const worker = await ensureWorker(lang, signal, onProgress);
-        if (signal.aborted) throw createAbortError();
-        const recognition = worker.recognize(item.file, {}, { text: true, blocks: true });
+        lease = await acquireWorker(lang, signal, onProgress);
+        if (signal.aborted) {
+          releaseWorker(lease);
+          lease = null;
+          throw createAbortError();
+        }
+        const recognition = lease.worker.recognize(item.file, {}, { text: true, blocks: true });
         // 취소 · 실패로 먼저 빠져나온 뒤의 거부가 처리되지 않은 채 남지 않게 한다.
         recognition.catch(() => undefined);
         let response: { data: unknown };
         try {
-          response = await raceAbort(recognition, signal, () => {
-            void terminateWorker(worker);
-          });
+          response = await raceAbort(recognition, signal);
         } catch (error) {
-          if (!isAbortError(error)) await terminateWorker(worker);
+          // 취소 · 시간 초과 · 인식 오류가 난 워커는 다음 장에 재사용하지 않고 버린다.
+          // 다른 워커에서 돌고 있는 태스크들은 이 워커와 무관하므로 그대로 이어진다.
+          const failed = lease;
+          lease = null;
+          await discardWorker(failed);
           throw error;
         }
+        // 성공한 워커는 바로 반납해 다음 장이 (새로 만들지 않고) 재사용한다.
+        releaseWorker(lease);
+        lease = null;
         const result = parseTesseractPage(response.data, item);
         onProgress?.({ phase: 'recognizing', percent: 100 });
         return result;
@@ -359,7 +535,7 @@ export function createLocalOcrTask(
           ? error
           : new LocalOcrError(error instanceof Error ? error.message : String(error));
       } finally {
-        if (activeProgressHandler === onProgress) activeProgressHandler = null;
+        if (lease) await discardWorker(lease);
       }
     },
   };

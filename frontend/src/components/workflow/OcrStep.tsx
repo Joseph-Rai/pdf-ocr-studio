@@ -36,6 +36,7 @@ import { createOcrTask, OCR_MAX_CONCURRENCY, type OcrLine, type OcrQueuedTask } 
 import {
   createLocalOcrTask,
   disposeLocalOcrWorker,
+  getLocalOcrConcurrency,
   isLocalOcrLangReady,
   type LocalOcrProgress,
   type LocalOcrQueuedTask,
@@ -120,6 +121,12 @@ export default function OcrStep() {
   const disposedRef = useRef(false);
   /** 재시도 선택 바둑판이 열린 뒤 이미 목록에 반영된 실패 항목 ID (새로 실패한 항목만 자동 선택하기 위함) */
   const knownFailedRef = useRef<Set<string>>(new Set());
+  /** 무료 인식 — 진행 중인 태스크별 최신 진행률 (병렬 워커들의 진행률을 한 줄 진행 표시로 합친다) */
+  const localTaskProgressRef = useRef<Map<string, LocalOcrProgress>>(new Map());
+  /** 무료 인식 — 이번 배치의 대상 수와 이미 끝난(성공 · 실패) 항목 수 */
+  const localBatchRef = useRef<{ total: number; done: number }>({ total: 0, done: 0 });
+  /** 무료 인식 — 이번 배치에서 이미 완료로 센 태스크 key (재시도 때 중복 계산을 막는다) */
+  const localDoneKeysRef = useRef<Set<string>>(new Set());
 
   // 페이지 이탈 · 언마운트 시 진행 중인 요청을 중단하고 로컬 인식 워커를 정리한다.
   useEffect(() => {
@@ -139,6 +146,13 @@ export default function OcrStep() {
     previousLangRef.current = ocrLang;
     void disposeLocalOcrWorker();
   }, [ocrLang]);
+
+  // 무료 인식에서 다른 방식으로 바꾸면 풀에 남아 있는 워커를 모두 정리한다(메모리 반환).
+  const previousEngineRef = useRef<OcrEngine | null>(ocrEngine);
+  useEffect(() => {
+    if (previousEngineRef.current === 'free' && ocrEngine !== 'free') void disposeLocalOcrWorker();
+    previousEngineRef.current = ocrEngine;
+  }, [ocrEngine]);
 
   // 대량 목록에서 아래로 스크롤했을 때만 `↑ 맨 위로` 플로팅 버튼을 작게 노출한다.
   useEffect(() => {
@@ -243,6 +257,8 @@ export default function OcrStep() {
   /** `텍스트 인식` 실행 버튼을 보여 줄지 — 인식 방식(무료 · Google API)을 고른 뒤에만 보여 준다 */
   const runReady = ocrEngine !== null;
   const langLabel = t(LOCAL_OCR_LANG_LABEL_KEYS[ocrLang]);
+  /** 무료 인식을 이 기기에서 몇 장까지 동시에 돌릴 수 있는지(장 수 상한 포함) — 배지 문구에 쓴다 */
+  const freeConcurrency = getLocalOcrConcurrency(Math.max(files.length, counts.total));
   // 텍스트 인식 큐 실행 상태를 전역 스토어에 반영한다(새로고침 · 이탈 경고 활성 조건).
   useEffect(() => {
     setOcrRunning(busy);
@@ -279,6 +295,35 @@ export default function OcrStep() {
     if (localProgress.phase === 'preparing') return t('ocr.local.progress.preparing');
     return t('ocr.local.progress.recognizing', { 0: localProgress.percent });
   }, [localProgress, t]);
+  /**
+   * 병렬로 도는 무료 인식 태스크들의 진행률을 하나의 진행 표시로 합친다.
+   * (끝난 항목 수 + 진행 중인 항목들의 평균 진행률) / 전체 대상 수 → 워커가 여러 개여도 한 줄이 튀지 않는다.
+   */
+  const publishLocalProgress = () => {
+    if (disposedRef.current) return;
+    const activeProgress = [...localTaskProgressRef.current.values()];
+    if (activeProgress.length === 0) return;
+    const downloading = activeProgress.filter((progress) => progress.phase === 'downloading');
+    if (downloading.length > 0) {
+      setLocalProgress({
+        phase: 'downloading',
+        percent: Math.max(...downloading.map((progress) => progress.percent)),
+      });
+      return;
+    }
+    const recognizing = activeProgress.filter((progress) => progress.phase === 'recognizing');
+    const { total, done } = localBatchRef.current;
+    if (recognizing.length > 0 && total > 0) {
+      const inFlight = recognizing.reduce(
+        (sum, progress) => sum + Math.max(0, Math.min(100, progress.percent)) / 100,
+        0,
+      );
+      const percent = Math.max(0, Math.min(100, Math.round(((done + inFlight) / total) * 100)));
+      setLocalProgress({ phase: 'recognizing', percent });
+      return;
+    }
+    setLocalProgress({ phase: 'preparing', percent: 0 });
+  };
   const hasFailures = counts.error > 0;
   const allSuccess =
     active && !busy && counts.error === 0 && counts.idle === 0 && counts.success === counts.total;
@@ -338,6 +383,9 @@ export default function OcrStep() {
       .map((file, index) => ({ file, index }))
       .filter(({ file }) => !targetSet || targetSet.has(file.id));
     if (runEntries.length === 0) return;
+    localTaskProgressRef.current.clear();
+    localDoneKeysRef.current.clear();
+    localBatchRef.current = { total: runEntries.length, done: 0 };
 
     queueRef.current?.cancel();
     queueRef.current = null;
@@ -374,7 +422,10 @@ export default function OcrStep() {
           { id: file.id, file: file.file, width: file.width, height: file.height },
           ocrLang,
           (progress) => {
-            if (!disposedRef.current) setLocalProgress(progress);
+            if (disposedRef.current) return;
+            // 진행률을 이 태스크 항목에만 기록한다 — 병렬 워커가 서로의 진행률을 덮어쓰지 않는다.
+            localTaskProgressRef.current.set(file.id, progress);
+            publishLocalProgress();
           },
         );
         task.order = index + 1;
@@ -422,11 +473,27 @@ export default function OcrStep() {
 
     trackEvent('ocr_run', { page_count: queuedTasks.length, engine: ocrEngine });
 
+    // 무료 인식은 기기에 맞춘 병렬 워커 풀로 처리한다(모바일 최대 2 · 데스크톱 최대 4, 장 수를 넘지 않는다).
+    const concurrency =
+      ocrEngine === 'free' ? getLocalOcrConcurrency(runEntries.length) : OCR_MAX_CONCURRENCY;
     const queue = new TaskQueue<OcrPageResult, OcrQueuedTask | LocalOcrQueuedTask>({
-      // 무료 인식은 워커 1개로 한 장씩 차례로 처리한다.
-      concurrency: ocrEngine === 'free' ? 1 : OCR_MAX_CONCURRENCY,
+      concurrency,
       onTaskUpdate: (key, update) => {
         if (disposedRef.current) return;
+        if (ocrEngine === 'free') {
+          const doneKeys = localDoneKeysRef.current;
+          if (update.status === 'success' || update.status === 'error') {
+            localTaskProgressRef.current.delete(key);
+            if (!doneKeys.has(key)) {
+              doneKeys.add(key);
+              localBatchRef.current.done += 1;
+            }
+            publishLocalProgress();
+          } else if (update.status === 'queued' && doneKeys.delete(key)) {
+            // 실패 항목 재시도 — 진행 중으로 돌아왔으므로 완료 수에서 다시 뺀다.
+            localBatchRef.current.done = Math.max(0, localBatchRef.current.done - 1);
+          }
+        }
         if (update.status === 'success' && update.result) {
           resultsRef.current.set(key, update.result);
           syncSuccessPages();
@@ -645,7 +712,9 @@ export default function OcrStep() {
                 >
                   <Layers className="h-3 w-3" aria-hidden />{' '}
                   {ocrEngine === 'free'
-                    ? t('ocr.local.serial')
+                    ? freeConcurrency > 1
+                      ? t('ocr.progress.concurrency', { 0: freeConcurrency })
+                      : t('ocr.local.serial')
                     : t('ocr.progress.concurrency', { 0: OCR_MAX_CONCURRENCY })}
                 </span>
                 <span
