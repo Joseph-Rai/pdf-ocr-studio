@@ -779,8 +779,10 @@ export default function OcrOverlayEditor({
    * 지금 높이의 비율(표시 퍼센트)이다. 글자 크기는 `지금 높이 / fontScale`(원래 높이)에서
    * 자동 크기를 구한 뒤 `fontScale` 을 한 번만 곱해 — 높이와 fontScale 을 이중으로 곱하는
    * 제곱 폭주 없이 둘이 항상 같은 비율로 움직인다.
-   * 윗변 `y` · `x` · `width` 는 그대로라 박스 자리가 흔들리지 않고, 모서리 손잡이로 높이를
-   * 수동 조절한 뒤에도 현재 `height / fontScale` 비율을 기준으로 자연스럽게 이어진다.
+   * `x` · `width` 는 그대로 두고, **세로 가운데 `centerY = y + height / 2` 를 고정**한 채
+   * 높이를 키우거나 줄인다 — 키울 때는 위·아래로 대칭으로 커지고 줄일 때도 위쪽으로 쏠리지
+   * 않는다. 페이지 위·아래 경계에 닿을 때만 `y` 를 안쪽으로 밀어 넣는다(clamp). 모서리 손잡이로
+   * 높이를 수동 조절한 뒤에도 현재 `height / fontScale` 비율을 기준으로 자연스럽게 이어진다.
    */
   const changeFontScale = (delta: number) => {
     if (!selectedBox || readOnly) return;
@@ -793,12 +795,12 @@ export default function OcrOverlayEditor({
     if (nextScale === currentScale) return;
     const { height, y } = selectedBox.bbox;
     const baseHeight = height / currentScale;
-    const maxHeight = Math.max(Math.min(minBoxH, pageH), pageH - y);
-    const minHeight = Math.min(minBoxH, maxHeight);
-    const nextHeight = clamp(round1(baseHeight * nextScale), minHeight, maxHeight);
+    const centerY = y + height / 2;
+    const nextHeight = clamp(round1(baseHeight * nextScale), Math.min(minBoxH, pageH), pageH);
+    const nextY = clamp(round1(centerY - nextHeight / 2), 0, Math.max(0, pageH - nextHeight));
     onChangeBox(selectedBox.id, {
       fontScale: nextScale,
-      bbox: { ...selectedBox.bbox, height: nextHeight },
+      bbox: { ...selectedBox.bbox, y: nextY, height: nextHeight },
     });
   };
 
