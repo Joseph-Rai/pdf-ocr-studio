@@ -6,6 +6,8 @@ export interface OcrLine {
   text: string;
   /** Vision API 원본 이미지(픽셀) 기준 Bounding Box */
   bbox: { x: number; y: number; width: number; height: number };
+  /** 이미지 편집기에서 사용자가 조절한 글자 크기 배율(1 = 자동으로 맞춘 크기). 없으면 1로 본다. */
+  fontScale?: number;
 }
 
 export interface OcrInputFile {

@@ -6,14 +6,11 @@ import Button from '../../ui/Button';
 import { cn } from '../../../utils/cn';
 import { useModalHistoryBack } from '../../../hooks/useModalHistoryBack';
 import { downloadTextFile, ocrTxtFileName } from '../../../utils/ocrTextFile';
-import {
-  buildEditedLineBoxes,
-  buildLineBoxes,
-  countTextLines,
-} from '../../../utils/ocrTextEdit';
+import { buildLineBoxes, countTextLines } from '../../../utils/ocrTextEdit';
 import type { OcrLine } from '../../../utils/ocr';
 import { trackEvent } from '../../../utils/analytics';
-import OcrOverlayEditor from './OcrOverlayEditor';
+import OcrOverlayEditor, { type OcrOverlayBox } from './OcrOverlayEditor';
+import OcrOverlayHelpSheet from './OcrOverlayHelpSheet';
 
 export interface OcrTextModalProps {
   /** 1-based 표시 순서 */
@@ -38,6 +35,18 @@ export interface OcrTextModalProps {
 
 type CopyState = 'idle' | 'ok' | 'fail';
 type ModalTab = 'overlay' | 'text';
+
+/** 이미지 위 편집기 초안 박스 — 글자 · 위치 · 크기 · 글씨 배율을 `저장` 전까지 여기서만 바꾼다. */
+interface DraftOverlayBox {
+  id: string;
+  text: string;
+  bbox: OcrLine['bbox'];
+  fontScale: number;
+}
+
+function sameBbox(a: OcrLine['bbox'], b: OcrLine['bbox']): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
 
 /** 클립보드 API 가 없는 환경(비보안 컨텍스트 등)을 위한 textarea 선택 복사 폴백 */
 function legacyCopy(value: string): boolean {
@@ -83,6 +92,8 @@ export default function OcrTextModal({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(text);
   const copyTimerRef = useRef<number | null>(null);
+  /** `?` 에디터 사용법 시트 */
+  const [helpOpen, setHelpOpen] = useState(false);
 
   // 줄 단위 박스 — 인식 원문과 단어별 상자를 묶어 원본 줄 위치에 1:1 로 고정한다.
   const overlayBoxes = useMemo(
@@ -96,15 +107,47 @@ export default function OcrTextModal({
   const [tab, setTab] = useState<ModalTab>(() => (canOverlay ? 'overlay' : 'text'));
   const activeTab: ModalTab = canOverlay ? tab : 'text';
 
-  // 이미지 위 편집기 초안 — `저장` 전까지는 store 를 건드리지 않는다.
-  const savedValues = useMemo(() => overlayBoxes.map((box) => box.text), [overlayBoxes]);
-  const [overlayDrafts, setOverlayDrafts] = useState<string[] | null>(null);
-  const overlayValues = overlayDrafts ?? savedValues;
-  const overlayEdited = useMemo(
-    () => overlayValues.map((value, index) => value.trim() !== (savedValues[index] ?? '').trim()),
-    [overlayValues, savedValues],
+  // 이미지 위 편집기 초안 — 박스 추가·이동·크기·글씨 조절까지 `저장` 전까지는 store 를 건드리지 않는다.
+  const baseBoxes = useMemo<DraftOverlayBox[]>(
+    () =>
+      overlayBoxes.map((box, index) => ({
+        id: `line-${index}`,
+        text: box.text,
+        bbox: { ...box.bbox },
+        // 저장된 줄에 사용자가 조절한 글씨 배율이 있으면 그대로 이어받는다
+        fontScale: box.fontScale && box.fontScale > 0 ? box.fontScale : 1,
+      })),
+    [overlayBoxes],
   );
-  const overlayDirty = overlayEdited.some(Boolean);
+  const [draftBoxes, setDraftBoxes] = useState<DraftOverlayBox[] | null>(null);
+  const currentBoxes = draftBoxes ?? baseBoxes;
+  const baseBoxById = useMemo(() => new Map(baseBoxes.map((box) => [box.id, box])), [baseBoxes]);
+  const editorBoxes = useMemo<OcrOverlayBox[]>(
+    () =>
+      currentBoxes.map((box) => {
+        const base = baseBoxById.get(box.id);
+        const edited =
+          !base ||
+          base.text.trim() !== box.text.trim() ||
+          base.fontScale !== box.fontScale ||
+          !sameBbox(base.bbox, box.bbox);
+        return { ...box, edited };
+      }),
+    [currentBoxes, baseBoxById],
+  );
+  const overlayDirty = useMemo(() => {
+    if (!draftBoxes) return false;
+    if (draftBoxes.length !== baseBoxes.length) return true;
+    return draftBoxes.some((box, index) => {
+      const base = baseBoxes[index];
+      if (!base || base.id !== box.id) return true;
+      return (
+        base.text.trim() !== box.text.trim() ||
+        base.fontScale !== box.fontScale ||
+        !sameBbox(base.bbox, box.bbox)
+      );
+    });
+  }, [draftBoxes, baseBoxes]);
 
   const hasText = text.trim().length > 0;
   const canEdit = Boolean(onSave);
@@ -128,26 +171,55 @@ export default function OcrTextModal({
     setEditing(false);
   };
 
-  const handleOverlayChange = (index: number, value: string) => {
-    setOverlayDrafts((previous) => {
-      const base = previous ?? savedValues;
-      const next = [...base];
-      next[index] = value;
-      return next;
-    });
+  const handleOverlayTextChange = (id: string, value: string) => {
+    setDraftBoxes((previous) =>
+      (previous ?? baseBoxes).map((box) => (box.id === id ? { ...box, text: value } : box)),
+    );
+  };
+
+  const handleOverlayBoxChange = (
+    id: string,
+    patch: { bbox?: OcrLine['bbox']; fontScale?: number },
+  ) => {
+    setDraftBoxes((previous) =>
+      (previous ?? baseBoxes).map((box) =>
+        box.id === id ? { ...box, ...patch, bbox: patch.bbox ?? box.bbox } : box,
+      ),
+    );
+  };
+
+  const handleOverlayAddBox = (box: OcrOverlayBox) => {
+    setDraftBoxes((previous) => [
+      ...(previous ?? baseBoxes),
+      { id: box.id, text: box.text, bbox: { ...box.bbox }, fontScale: box.fontScale },
+    ]);
+  };
+
+  const handleOverlayDeleteBox = (id: string) => {
+    setDraftBoxes((previous) => (previous ?? baseBoxes).filter((box) => box.id !== id));
   };
 
   const handleOverlayCancel = () => {
-    setOverlayDrafts(null);
+    setDraftBoxes(null);
   };
 
   const handleOverlaySave = () => {
     if (!onSave) return;
-    // 각 박스의 원본 bbox 를 그대로 유지한 줄 목록 — 줄 위치가 밀리지 않는다.
-    const nextLines = buildEditedLineBoxes(overlayBoxes, overlayValues);
+    // 지금 박스의 위치 · 크기를 그대로 쓴 줄 목록 — 옮기거나 늘린 자리에 텍스트 레이어가 놓인다.
+    // 비운 박스는 저장하지 않고, A−·A+ 로 바꾼 글씨 배율은 조절한 경우에만 함께 남긴다.
+    const nextLines: OcrLine[] = [];
+    for (const box of currentBoxes) {
+      const lineText = box.text.replace(/\s+/g, ' ').trim();
+      if (!lineText) continue;
+      const line: OcrLine = { text: lineText, bbox: { ...box.bbox } };
+      if (Math.abs(box.fontScale - 1) > 0.001) {
+        line.fontScale = Math.round(box.fontScale * 100) / 100;
+      }
+      nextLines.push(line);
+    }
     const nextText = nextLines.map((line) => line.text).join('\n');
     onSave(nextText, nextLines);
-    setOverlayDrafts(null);
+    setDraftBoxes(null);
   };
 
   // ESC 닫기 + 배경 스크롤 잠금 (텍스트 편집 중에는 ESC 가 편집만 취소한다)
@@ -214,6 +286,7 @@ export default function OcrTextModal({
   const isOverlayTab = activeTab === 'overlay';
 
   return createPortal(
+    <>
     <div
       data-testid="ocr-text-modal"
       data-tab={activeTab}
@@ -352,12 +425,14 @@ export default function OcrTextModal({
           {isOverlayTab ? (
             <OcrOverlayEditor
               imageUrl={imageUrl ?? ''}
-              boxes={overlayBoxes}
+              boxes={editorBoxes}
               imageWidth={imageWidth}
               imageHeight={imageHeight}
-              values={overlayValues}
-              edited={overlayEdited}
-              onChange={handleOverlayChange}
+              onChangeText={handleOverlayTextChange}
+              onChangeBox={handleOverlayBoxChange}
+              onAddBox={handleOverlayAddBox}
+              onDeleteBox={handleOverlayDeleteBox}
+              onOpenHelp={() => setHelpOpen(true)}
               readOnly={!canEdit}
             />
           ) : editing ? (
@@ -499,7 +574,10 @@ export default function OcrTextModal({
           )}
         </div>
       </div>
-    </div>,
+    </div>
+    {/* `?` 에디터 사용법 시트 — 편집 모달 위에 겹쳐 열린다 */}
+    {helpOpen && <OcrOverlayHelpSheet onClose={() => setHelpOpen(false)} />}
+    </>,
     document.body,
   );
 }

@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Eye, Minus, Plus } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { CircleHelp, Eye, GripVertical, Minus, MoveDiagonal2, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../../utils/cn';
-import type { OcrLine } from '../../../utils/ocr';
 
 /**
  * 이미지 위 오버레이 텍스트 편집기.
@@ -16,6 +22,11 @@ import type { OcrLine } from '../../../utils/ocr';
  * - `−` / `400%` / `+` 로 확대하고, **`원문 보기` 를 누르고 있는 동안에만** 텍스트 박스를
  *   투명하게 만들어 원본 글자와 바로 대조한다. 박스는 감추지 않고 투명도만 낮추며,
  *   버튼은 포커스를 빼앗지 않으므로 편집 중이던 박스의 커서와 선택 위치가 그대로 유지된다.
+ * - `+ 박스` 로 지금 보이는 화면 중앙에 새 박스를 추가하고, 박스를 선택하면
+ *   `A−` · `A+`(글씨 크기) · 휴지통(삭제) 컨트롤 바와 왼쪽 이동 손잡이 · 우하단 크기 조절 손잡이가 나타난다.
+ * - 위치 이동은 **1초 꾹 누르기(모바일·마우스 공통)** 로 시작해 끌고 손을 떼면 고정되고,
+ *   선택한 박스의 왼쪽 손잡이를 잡으면 기다리지 않고 바로 끌 수 있다.
+ * - 이동 모드에 들어간 뒤에만 스크롤을 잠근다(`touch-action: none` + `touchmove`/`pointermove` 막기).
  */
 
 const ZOOM_STEPS = [100, 150, 200, 300, 400] as const;
@@ -35,6 +46,25 @@ const MAX_FONT_PX = 128;
 const INPUT_PADDING_X_PX = 2;
 /** 캤버스로 잰 너비와 입력칸이 실제로 그리는 너비의 미세 차이(약 1%)를 덮는 여유률 */
 const WIDTH_FIT_SAFETY = 0.96;
+
+/** 1초 정도 꾹 누르면 이동 모드로 들어간다(살짝 여유를 둔 800ms) */
+const LONG_PRESS_MS = 800;
+/** 꾹 누르는 동안 이만큼 손이 움직이면 스크롤·글자 선택으로 보고 이동 모드를 포기한다 */
+const LONG_PRESS_SLOP_PX = 8;
+/** 글씨 크기 조절 한 단계(자동 크기 대비 10%) */
+const FONT_SCALE_STEP = 0.1;
+const MIN_FONT_SCALE = 0.5;
+const MAX_FONT_SCALE = 3;
+/** 사용자가 키운 글씨도 이 상한을 넘지 않게 한다 */
+const MAX_SCALED_FONT_PX = 384;
+/** 박스 최소 크기 — 이미지 자연 크기 대비 비율(하한 px 포함) */
+const MIN_BOX_WIDTH_RATIO = 0.03;
+const MIN_BOX_HEIGHT_RATIO = 0.008;
+/** 새 박스 기본 크기 — 이미지 자연 크기 대비 비율 */
+const ADD_BOX_WIDTH_RATIO = 0.35;
+const ADD_BOX_HEIGHT_RATIO = 0.03;
+/** 이동 손잡이가 박스 왼쪽 바깥에 설 수 있는 최소 여백(화면 px) */
+const DRAG_HANDLE_OUTSIDE_PX = 26;
 
 /** 같은 글꼴 스택으로 문자열 너비를 재는 캔버스 — 글자 크기를 가로 폭에도 맞춘다 */
 let measureContext: CanvasRenderingContext2D | null | undefined;
@@ -75,26 +105,71 @@ function fitFontPx(
 type SelectionDirection = 'forward' | 'backward' | 'none';
 
 interface FocusMemo {
-  index: number;
+  boxId: string;
   start: number;
   end: number;
   direction: SelectionDirection;
 }
 
+export interface OcrOverlayBox {
+  /** 박스를 지우거나 옮겨도 따라다니는 고유 id */
+  id: string;
+  text: string;
+  /** 이미지 자연 크기(px) 기준 좌표 */
+  bbox: { x: number; y: number; width: number; height: number };
+  /** 자동으로 맞춘 글자 크기에 곱하는 배율(1 = 자동) */
+  fontScale: number;
+  /** 인식 원본과 달라진 박스인지(글자 수정 · 이동 · 크기 · 글씨 · 새 박스) */
+  edited: boolean;
+}
+
 export interface OcrOverlayEditorProps {
   /** 편집할 페이지 이미지 (object URL) */
   imageUrl: string;
-  /** 줄 단위 상자 — `text` 는 저장된 줄 텍스트, `bbox` 는 원본 이미지 픽셀 좌표 */
-  boxes: OcrLine[];
+  /** 줄 단위 상자 — `text` 는 현재 입력값, `bbox` 는 원본 이미지 픽셀 좌표 */
+  boxes: OcrOverlayBox[];
   /** 인식 결과의 페이지 크기(px) — 이미지가 아직 로드되지 않았을 때만 대신 쓴다 */
   imageWidth: number;
   imageHeight: number;
-  /** 박스마다 현재 입력값(수정 중인 초안 포함) */
-  values: string[];
-  /** 저장된 값과 달라진 박스 여부 — 고친 줄에 작은 표시를 남긴다 */
-  edited: boolean[];
-  onChange: (index: number, value: string) => void;
+  /** 박스 글자 변경 */
+  onChangeText: (id: string, value: string) => void;
+  /** 박스 위치·크기·글씨 배율 변경 */
+  onChangeBox: (id: string, patch: { bbox?: OcrOverlayBox['bbox']; fontScale?: number }) => void;
+  /** 새 박스 추가 — 화면에 보이는 영역 중앙에 만들 박스를 넘긴다 */
+  onAddBox: (box: OcrOverlayBox) => void;
+  /** 선택한 박스 삭제 */
+  onDeleteBox: (id: string) => void;
+  /** `?` 사용법 열기 */
+  onOpenHelp: () => void;
   readOnly?: boolean;
+}
+
+type DragKind = 'move' | 'resize';
+
+interface ActiveDrag {
+  kind: DragKind;
+  id: string;
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  startBox: OcrOverlayBox['bbox'];
+  /** 캔버스 화면 px / 이미지 자연 px */
+  scaleX: number;
+  scaleY: number;
+}
+
+interface LongPressGuard {
+  timer: number;
+  cleanup: () => void;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (max < min) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
 }
 
 function clampRatio(value: number): number {
@@ -107,9 +182,11 @@ export default function OcrOverlayEditor({
   boxes,
   imageWidth,
   imageHeight,
-  values,
-  edited,
-  onChange,
+  onChangeText,
+  onChangeBox,
+  onAddBox,
+  onDeleteBox,
+  onOpenHelp,
   readOnly = false,
 }: OcrOverlayEditorProps) {
   const { t } = useTranslation();
@@ -121,7 +198,8 @@ export default function OcrOverlayEditor({
   const imgRef = useRef<HTMLImageElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
-  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  /** 박스 id → 입력칸 (박스를 지우거나 순서가 바뀌어도 같은 상자를 찾는다) */
+  const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   /** 마지막으로 포커스된 박스와 선택 범위 — 원문 보기가 끝나면 그대로 되돌린다 */
   const focusMemoRef = useRef<FocusMemo | null>(null);
   /** 확대/축소 직전에 보던 화면 중심 비율 — 배율이 바뀌어도 같은 곳을 본다 */
@@ -134,6 +212,22 @@ export default function OcrOverlayEditor({
   const [fontFamily, setFontFamily] = useState('sans-serif');
   /** 이미지 로드 완료를 알리는 값 — 자연 크기를 다시 잰다 */
   const [imgTick, setImgTick] = useState(0);
+  /** 지금 선택한(조절 손잡이·컨트롤 바가 붙는) 박스 */
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  /** 진행 중인 이동/크기 조절 드래그 */
+  const [dragState, setDragState] = useState<ActiveDrag | null>(null);
+  const dragStateRef = useRef<ActiveDrag | null>(null);
+  dragStateRef.current = dragState;
+  /** 꾹 누르기 대기 중인 타이머 */
+  const longPressRef = useRef<LongPressGuard | null>(null);
+  /** 방금 드래그가 끝나 뒤따르는 클릭/포커스로 글자 편집이 시작되지 않게 하는 시각(ms) */
+  const suppressClickUntilRef = useRef(0);
+  /** 새로 추가한 박스 — 다음 렌더 뒤에 포커스를 준다 */
+  const pendingFocusIdRef = useRef<string | null>(null);
+  const addedSeqRef = useRef(0);
+  /** 타이머 콜백에서도 최신 박스를 보도록 */
+  const boxesRef = useRef(boxes);
+  boxesRef.current = boxes;
 
   useEffect(() => {
     const img = imgRef.current;
@@ -161,10 +255,13 @@ export default function OcrOverlayEditor({
   const ready = pageW > 0 && pageH > 0;
   const scale = ready && displayWidth > 0 ? displayWidth / pageW : 0;
 
+  const minBoxW = Math.max(pageW * MIN_BOX_WIDTH_RATIO, 12);
+  const minBoxH = Math.max(pageH * MIN_BOX_HEIGHT_RATIO, 8);
+
   /** 박스에 포커스가 들어오거나 선택 범위가 바뀔 때마다 기억한다 */
-  const rememberFocus = useCallback((index: number, el: HTMLInputElement) => {
+  const rememberFocus = useCallback((boxId: string, el: HTMLInputElement) => {
     focusMemoRef.current = {
-      index,
+      boxId,
       start: el.selectionStart ?? 0,
       end: el.selectionEnd ?? 0,
       direction: (el.selectionDirection ?? 'none') as SelectionDirection,
@@ -175,9 +272,9 @@ export default function OcrOverlayEditor({
   const captureFocus = useCallback(() => {
     const active = document.activeElement;
     if (active instanceof HTMLInputElement) {
-      const index = Number(active.dataset.index);
-      if (Number.isInteger(index) && inputRefs.current[index] === active) {
-        rememberFocus(index, active);
+      const boxId = active.dataset.boxId;
+      if (boxId && inputRefs.current.get(boxId) === active) {
+        rememberFocus(boxId, active);
       }
     }
   }, [rememberFocus]);
@@ -187,7 +284,7 @@ export default function OcrOverlayEditor({
     const memo = focusMemoRef.current;
     if (!memo) return;
     const apply = () => {
-      const el = inputRefs.current[memo.index];
+      const el = inputRefs.current.get(memo.boxId);
       if (!el) return;
       if (document.activeElement !== el) {
         el.focus({ preventScroll: true });
@@ -286,15 +383,259 @@ export default function OcrOverlayEditor({
     return () => window.cancelAnimationFrame(frame);
   }, [ready, displayWidth, boxes, pageW, pageH]);
 
+  // 고른 박스가 사라지면(삭제 · 저장 뒤 초안 초기화) 선택을 푼다
+  useEffect(() => {
+    if (selectedId && !boxes.some((box) => box.id === selectedId)) {
+      setSelectedId(null);
+    }
+  }, [boxes, selectedId]);
+
+  // 새 박스를 추가하면 바로 그 박스에 포커스를 주고 입력을 시작한다
+  useEffect(() => {
+    const id = pendingFocusIdRef.current;
+    if (!id) return;
+    const el = inputRefs.current.get(id);
+    if (!el) return;
+    pendingFocusIdRef.current = null;
+    el.focus({ preventScroll: true });
+    try {
+      el.setSelectionRange(0, el.value.length);
+    } catch {
+      /* 선택 범위를 지원하지 않는 입력 형식이면 포커스만 준다 */
+    }
+  }, [boxes]);
+
+  const disarmLongPress = useCallback(() => {
+    const guard = longPressRef.current;
+    if (!guard) return;
+    longPressRef.current = null;
+    guard.cleanup();
+  }, []);
+
+  // 편집기를 닫으면 대기 중인 꾹 누르기 타이머를 정리한다
+  useEffect(() => () => disarmLongPress(), [disarmLongPress]);
+
+  const beginDrag = useCallback(
+    (kind: DragKind, id: string, pointerId: number, startClientX: number, startClientY: number, viaLongPress: boolean) => {
+      if (readOnly || peekingRef.current) return;
+      const box = boxesRef.current.find((item) => item.id === id);
+      const canvas = canvasRef.current;
+      if (!box || !canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      if (viaLongPress) {
+        // 꾹 누르기로 이동 모드에 들어가면 글자 편집을 접고(키보드 정리) 손맛을 준다
+        const active = document.activeElement;
+        if (active instanceof HTMLInputElement && active.dataset.testid === 'ocr-overlay-box') {
+          active.blur();
+        }
+        if (typeof navigator.vibrate === 'function') navigator.vibrate(25);
+        // 손을 떼며 생기는 클릭·포커스가 다시 글자 편집을 켜지 않게 잠깐 막는다
+        suppressClickUntilRef.current = Date.now() + 400;
+      }
+      setSelectedId(id);
+      setDragState({
+        kind,
+        id,
+        pointerId,
+        startClientX,
+        startClientY,
+        startBox: { ...box.bbox },
+        scaleX: rect.width / pageW,
+        scaleY: rect.height / pageH,
+      });
+    },
+    [pageW, pageH, readOnly],
+  );
+
+  const endDrag = useCallback(() => {
+    suppressClickUntilRef.current = Date.now() + 350;
+    setDragState(null);
+  }, []);
+
+  // 이동 · 크기 조절 드래그 — 이동 모드에 들어간 뒤에만 창 전체에서 포인터를 따라가고 스크롤을 잠근다
+  useEffect(() => {
+    if (!dragState) return;
+    const { kind, id, pointerId, startClientX, startClientY, startBox, scaleX, scaleY } = dragState;
+    const guardMinW = Math.min(minBoxW, pageW);
+    const guardMinH = Math.min(minBoxH, pageH);
+
+    const handleMove = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      event.preventDefault();
+      const dx = scaleX > 0 ? (event.clientX - startClientX) / scaleX : 0;
+      const dy = scaleY > 0 ? (event.clientY - startClientY) / scaleY : 0;
+      if (kind === 'move') {
+        const x = clamp(startBox.x + dx, 0, Math.max(0, pageW - startBox.width));
+        const y = clamp(startBox.y + dy, 0, Math.max(0, pageH - startBox.height));
+        onChangeBox(id, {
+          bbox: { x: round1(x), y: round1(y), width: startBox.width, height: startBox.height },
+        });
+      } else {
+        const maxW = Math.max(guardMinW, pageW - startBox.x);
+        const maxH = Math.max(guardMinH, pageH - startBox.y);
+        const width = clamp(startBox.width + dx, Math.min(guardMinW, maxW), maxW);
+        const height = clamp(startBox.height + dy, Math.min(guardMinH, maxH), maxH);
+        onChangeBox(id, {
+          bbox: { x: startBox.x, y: startBox.y, width: round1(width), height: round1(height) },
+        });
+      }
+    };
+    const finish = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      endDrag();
+    };
+    // 이동 모드에서는 손가락 스크롤을 막는다 — 터치 스크롤은 touchmove 를 막아야 멈춘다
+    const preventTouchScroll = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    const handleBlur = () => endDrag();
+
+    window.addEventListener('pointermove', handleMove, { passive: false });
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    window.addEventListener('touchmove', preventTouchScroll, { passive: false });
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      window.removeEventListener('touchmove', preventTouchScroll);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, [dragState, pageW, pageH, minBoxW, minBoxH, onChangeBox, endDrag]);
+
+  /** 박스 본문을 꾹 누르면 1초 뒤 이동 모드로 들어간다 — 그 전에 손이 움직이면 스크롤로 본다 */
+  const handleBoxPointerDown = (box: OcrOverlayBox, event: ReactPointerEvent<HTMLDivElement>) => {
+    if (readOnly || peekingRef.current) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (dragStateRef.current) return;
+    setSelectedId(box.id);
+    disarmLongPress();
+    const id = box.id;
+    const pointerId = event.pointerId;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const timer = window.setTimeout(() => {
+      disarmLongPress();
+      beginDrag('move', id, pointerId, startX, startY, true);
+    }, LONG_PRESS_MS);
+    const handleMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > LONG_PRESS_SLOP_PX) disarmLongPress();
+    };
+    const handleEnd = (ev: PointerEvent) => {
+      if (ev.pointerId === pointerId) disarmLongPress();
+    };
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleEnd);
+    window.addEventListener('pointercancel', handleEnd);
+    longPressRef.current = {
+      timer,
+      cleanup: () => {
+        window.clearTimeout(timer);
+        window.removeEventListener('pointermove', handleMove);
+        window.removeEventListener('pointerup', handleEnd);
+        window.removeEventListener('pointercancel', handleEnd);
+      },
+    };
+  };
+
+  /** 이동 · 크기 손잡이는 기다리지 않고 잡자마자 드래그를 시작한다 */
+  const handleHandlePointerDown = (
+    kind: DragKind,
+    id: string,
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    if (readOnly || peekingRef.current) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    disarmLongPress();
+    setSelectedId(id);
+    beginDrag(kind, id, event.pointerId, event.clientX, event.clientY, false);
+  };
+
+  /** 지금 보이는 화면 중앙에 새 박스를 만들어 바로 입력할 수 있게 한다 */
+  const handleAddBox = () => {
+    if (readOnly) return;
+    const stage = stageRef.current;
+    const canvas = canvasRef.current;
+    if (!stage || !canvas || !ready) return;
+    const stageRect = stage.getBoundingClientRect();
+    const canvasRect = canvas.getBoundingClientRect();
+    if (canvasRect.width <= 0 || canvasRect.height <= 0) return;
+
+    // 스테이지 뷰포트가 이미지의 어느 부분을 보여 주는지(이미지 자연 px)
+    const visLeft = clamp(((stageRect.left - canvasRect.left) / canvasRect.width) * pageW, 0, pageW);
+    const visRight = clamp(((stageRect.right - canvasRect.left) / canvasRect.width) * pageW, 0, pageW);
+    const visTop = clamp(((stageRect.top - canvasRect.top) / canvasRect.height) * pageH, 0, pageH);
+    const visBottom = clamp(((stageRect.bottom - canvasRect.top) / canvasRect.height) * pageH, 0, pageH);
+    const visW = Math.max(visRight - visLeft, 0);
+    const visH = Math.max(visBottom - visTop, 0);
+
+    const width = Math.max(
+      Math.min(minBoxW, pageW),
+      Math.min(pageW * ADD_BOX_WIDTH_RATIO, visW > 0 ? visW * 0.86 : pageW, pageW),
+    );
+    const height = Math.max(
+      Math.min(minBoxH, pageH),
+      Math.min(pageH * ADD_BOX_HEIGHT_RATIO, visH > 0 ? visH * 0.3 : pageH, pageH),
+    );
+    const centerX = visW > 0 ? (visLeft + visRight) / 2 : pageW / 2;
+    const centerY = visH > 0 ? (visTop + visBottom) / 2 : pageH / 2;
+    const x = clamp(centerX - width / 2, 0, Math.max(0, pageW - width));
+    const y = clamp(centerY - height / 2, 0, Math.max(0, pageH - height));
+
+    addedSeqRef.current += 1;
+    const id = `added-${Date.now().toString(36)}-${addedSeqRef.current}`;
+    onAddBox({
+      id,
+      text: '',
+      bbox: { x: round1(x), y: round1(y), width: round1(width), height: round1(height) },
+      fontScale: 1,
+      edited: true,
+    });
+    setSelectedId(id);
+    pendingFocusIdRef.current = id;
+  };
+
+  const selectedBox = useMemo(
+    () => (selectedId ? boxes.find((box) => box.id === selectedId) ?? null : null),
+    [boxes, selectedId],
+  );
+
+  const changeFontScale = (delta: number) => {
+    if (!selectedBox || readOnly) return;
+    const next = clamp(
+      Math.round((selectedBox.fontScale + delta) * 10) / 10,
+      MIN_FONT_SCALE,
+      MAX_FONT_SCALE,
+    );
+    if (next === selectedBox.fontScale) return;
+    onChangeBox(selectedBox.id, { fontScale: next });
+  };
+
+  const handleDeleteSelected = () => {
+    if (!selectedBox || readOnly) return;
+    const id = selectedBox.id;
+    disarmLongPress();
+    onDeleteBox(id);
+    setSelectedId(null);
+  };
+
   return (
     <div
       data-testid="ocr-overlay-editor"
       data-zoom={zoom}
       data-peeking={peeking ? 'true' : 'false'}
+      data-selected-box={selectedId ?? ''}
+      data-dragging-box={dragState?.id ?? ''}
+      data-drag-kind={dragState?.kind ?? ''}
       className="flex min-h-0 flex-1 flex-col"
     >
-      {/* 도구 막대: 확대 − 400% + · 원문 보기(누르고 있는 동안만) */}
-      <div className="flex shrink-0 items-center gap-1.5 px-3 pt-2 sm:px-4">
+      {/* 도구 막대: 확대 − 400% + · 박스 추가 · 사용법 · 원문 보기(누르고 있는 동안만) */}
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-3 pt-2 sm:px-4">
         <div className="inline-flex items-center rounded-full border border-slate-200 bg-white p-0.5 shadow-sm">
           <button
             type="button"
@@ -329,6 +670,29 @@ export default function OcrOverlayEditor({
             <Plus className="h-4 w-4" aria-hidden />
           </button>
         </div>
+        <button
+          type="button"
+          data-testid="ocr-overlay-add-box"
+          aria-label={t('ocr.overlay.addBox')}
+          title={t('ocr.overlay.addBox')}
+          disabled={readOnly}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={handleAddBox}
+          className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full border border-blue-200 bg-white px-2.5 text-[12px] font-bold text-blue-700 shadow-sm transition-colors hover:border-blue-300 hover:bg-blue-50 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Plus className="h-4 w-4 shrink-0" aria-hidden />
+          {t('ocr.overlay.addBoxShort')}
+        </button>
+        <button
+          type="button"
+          data-testid="ocr-overlay-help"
+          aria-label={t('ocr.overlay.helpAria')}
+          title={t('ocr.overlay.helpAria')}
+          onClick={onOpenHelp}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm transition-colors hover:border-slate-300 hover:bg-slate-50 active:scale-95"
+        >
+          <CircleHelp className="h-4 w-4" aria-hidden />
+        </button>
         <button
           type="button"
           data-testid="ocr-overlay-peek"
@@ -369,6 +733,64 @@ export default function OcrOverlayEditor({
         </button>
       </div>
 
+      {/* 선택한 박스 컨트롤 바: 글씨 크기 A− · A+ · 삭제 */}
+      {selectedBox && !peeking && !readOnly && (
+        <div
+          data-testid="ocr-overlay-controls"
+          role="toolbar"
+          aria-label={t('ocr.overlay.controlsAria')}
+          className="mx-3 mt-1.5 flex shrink-0 items-center gap-1 self-start rounded-full border border-blue-200 bg-blue-50/80 py-0.5 pl-3 pr-1 sm:mx-4"
+        >
+          <span className="mr-0.5 text-[11px] font-bold text-blue-700" aria-hidden>
+            {t('ocr.overlay.fontLabel')}
+          </span>
+          <button
+            type="button"
+            data-testid="ocr-overlay-font-dec"
+            aria-label={t('ocr.overlay.fontDec')}
+            title={t('ocr.overlay.fontDec')}
+            disabled={readOnly || selectedBox.fontScale <= MIN_FONT_SCALE}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => changeFontScale(-FONT_SCALE_STEP)}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-[13px] font-extrabold text-slate-700 transition-colors hover:bg-white active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <span aria-hidden>A−</span>
+          </button>
+          <span
+            data-testid="ocr-overlay-font-value"
+            aria-live="polite"
+            className="min-w-[44px] text-center text-[12px] font-bold tabular-nums text-slate-700"
+          >
+            {Math.round(selectedBox.fontScale * 100)}%
+          </span>
+          <button
+            type="button"
+            data-testid="ocr-overlay-font-inc"
+            aria-label={t('ocr.overlay.fontInc')}
+            title={t('ocr.overlay.fontInc')}
+            disabled={readOnly || selectedBox.fontScale >= MAX_FONT_SCALE}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => changeFontScale(FONT_SCALE_STEP)}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-[13px] font-extrabold text-slate-700 transition-colors hover:bg-white active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <span aria-hidden>A+</span>
+          </button>
+          <span className="mx-0.5 h-5 w-px bg-blue-200" aria-hidden />
+          <button
+            type="button"
+            data-testid="ocr-overlay-box-delete"
+            aria-label={t('ocr.overlay.deleteBox')}
+            title={t('ocr.overlay.deleteBox')}
+            disabled={readOnly}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={handleDeleteSelected}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-rose-600 transition-colors hover:bg-rose-50 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden />
+          </button>
+        </div>
+      )}
+
       <p
         data-testid="ocr-overlay-helper"
         className="shrink-0 px-3 pt-1.5 text-[11px] font-medium leading-snug text-slate-500 sm:px-4 sm:text-[11.5px]"
@@ -406,18 +828,36 @@ export default function OcrOverlayEditor({
               const heightPct = clampRatio(height / pageH) * 100;
               const boxPxHeight = height * scale;
               const boxPxWidth = width * scale;
-              const text = values[index] ?? '';
+              const text = box.text;
               // 원문 박스 높이와 가로 폭 둘 다에 맞춘 글자 크기 — 작은 글씨도 원문 크기 그대로,
-              // 긴 줄도 가로로 잘리지 않는다.
-              const fontPx = fitFontPx(text, boxPxHeight, boxPxWidth, fontFamily);
-              const isEdited = Boolean(edited[index]);
+              // 긴 줄도 가로로 잘리지 않는다. 사용자가 A−·A+ 로 조절한 배율을 곱한다.
+              const autoFontPx = fitFontPx(text, boxPxHeight, boxPxWidth, fontFamily);
+              const fontPx = Math.max(
+                MIN_FONT_PX,
+                Math.min(
+                  MAX_SCALED_FONT_PX,
+                  autoFontPx * clamp(box.fontScale, MIN_FONT_SCALE, MAX_FONT_SCALE),
+                ),
+              );
+              const isEdited = box.edited;
+              const isSelected = selectedId === box.id;
+              const isDragging = dragState?.id === box.id;
+              const dragHandleOutside = x * scale >= DRAG_HANDLE_OUTSIDE_PX;
               return (
                 <div
-                  key={index}
+                  key={box.id}
                   data-testid="ocr-overlay-box-wrap"
                   data-index={index}
+                  data-box-id={box.id}
+                  data-selected={isSelected ? 'true' : 'false'}
+                  data-dragging={isDragging ? 'true' : 'false'}
+                  data-drag-kind={isDragging ? dragState?.kind : undefined}
+                  onPointerDown={(event) => handleBoxPointerDown(box, event)}
+                  onContextMenu={(event) => event.preventDefault()}
                   className={cn(
                     'absolute hover:z-10 focus-within:z-20',
+                    isSelected && 'z-30',
+                    isDragging && 'z-40 cursor-grabbing',
                     peeking && 'pointer-events-none',
                   )}
                   style={{
@@ -427,6 +867,8 @@ export default function OcrOverlayEditor({
                     height: `${heightPct}%`,
                     transform: 'translateY(-50%)',
                     fontSize: `${fontPx}px`,
+                    // 이동 모드에 들어간 뒤에만 이 박스에서 터치 스크롤을 막는다
+                    touchAction: isDragging ? 'none' : undefined,
                     // 원문 보기 중에는 박스를 없애거나 잠그지 않고 투명도만 낮춘다 —
                     // input 은 그대로 살아 있어 포커스 · 커서 · 선택 위치가 유지된다.
                     opacity: peeking ? PEEK_BOX_OPACITY : 1,
@@ -434,29 +876,45 @@ export default function OcrOverlayEditor({
                 >
                   <input
                     ref={(el) => {
-                      inputRefs.current[index] = el;
+                      if (el) inputRefs.current.set(box.id, el);
+                      else inputRefs.current.delete(box.id);
                     }}
                     type="text"
                     data-testid="ocr-overlay-box"
                     data-index={index}
+                    data-box-id={box.id}
                     data-edited={isEdited ? 'true' : 'false'}
                     value={text}
                     readOnly={readOnly}
                     onChange={(event) => {
-                      onChange(index, event.target.value);
-                      rememberFocus(index, event.currentTarget);
+                      onChangeText(box.id, event.target.value);
+                      rememberFocus(box.id, event.currentTarget);
                     }}
-                    onFocus={(event) => rememberFocus(index, event.currentTarget)}
+                    onFocus={(event) => {
+                      // 꾹 누르기 · 손잡이 드래그 직후의 포커스는 글자 편집을 시작하지 않는다
+                      if (Date.now() < suppressClickUntilRef.current) {
+                        event.currentTarget.blur();
+                        return;
+                      }
+                      setSelectedId(box.id);
+                      rememberFocus(box.id, event.currentTarget);
+                    }}
+                    onClick={(event) => {
+                      if (Date.now() < suppressClickUntilRef.current) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                      }
+                    }}
                     onKeyDown={(event) => {
                       // 한 줄 전용 입력칸 — 엔터로 줄을 나누거나 폼을 제출하지 않게 막는다
                       if (event.key === 'Enter') event.preventDefault();
                     }}
-                    onSelect={(event) => rememberFocus(index, event.currentTarget)}
-                    onKeyUp={(event) => rememberFocus(index, event.currentTarget)}
-                    onMouseUp={(event) => rememberFocus(index, event.currentTarget)}
+                    onSelect={(event) => rememberFocus(box.id, event.currentTarget)}
+                    onKeyUp={(event) => rememberFocus(box.id, event.currentTarget)}
+                    onMouseUp={(event) => rememberFocus(box.id, event.currentTarget)}
                     onBlur={() => {
                       // 원문 보기 때문에 흔들린 포커스는 기억을 지우지 않는다
-                      if (!peekingRef.current && focusMemoRef.current?.index === index) {
+                      if (!peekingRef.current && focusMemoRef.current?.boxId === box.id) {
                         focusMemoRef.current = null;
                       }
                     }}
@@ -471,6 +929,8 @@ export default function OcrOverlayEditor({
                         ? 'shadow-[inset_0_0_0_1px_rgb(52,211,153)]'
                         : 'shadow-[inset_0_0_0_1px_rgba(147,197,253,0.85)]',
                       'hover:shadow-[inset_0_0_0_1px_rgb(96,165,250)] focus:bg-white focus:shadow-none focus:ring-2 focus:ring-blue-500',
+                      isSelected && 'shadow-[inset_0_0_0_2px_rgb(37,99,235)]',
+                      isDragging && 'cursor-grabbing shadow-[inset_0_0_0_2px_rgb(37,99,235)]',
                     )}
                   />
                   {isEdited && (
@@ -478,6 +938,38 @@ export default function OcrOverlayEditor({
                       aria-hidden
                       className="pointer-events-none absolute -top-1 -right-1 h-2 w-2 rounded-full bg-emerald-500 ring-1 ring-white"
                     />
+                  )}
+                  {isSelected && !peeking && !readOnly && (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="ocr-overlay-drag-handle"
+                        aria-label={t('ocr.overlay.dragHandle')}
+                        title={t('ocr.overlay.dragHandle')}
+                        onPointerDown={(event) => handleHandlePointerDown('move', box.id, event)}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onContextMenu={(event) => event.preventDefault()}
+                        className={cn(
+                          'absolute top-1/2 z-10 flex h-6 w-6 -translate-y-1/2 touch-none select-none items-center justify-center rounded-full border border-blue-300 bg-white text-blue-600 shadow-md transition-colors hover:bg-blue-50 active:cursor-grabbing active:scale-95',
+                          'cursor-grab',
+                          dragHandleOutside ? 'right-full mr-0.5' : 'left-0 -translate-x-1/2',
+                        )}
+                      >
+                        <GripVertical className="h-3.5 w-3.5" aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="ocr-overlay-resize-handle"
+                        aria-label={t('ocr.overlay.resizeHandle')}
+                        title={t('ocr.overlay.resizeHandle')}
+                        onPointerDown={(event) => handleHandlePointerDown('resize', box.id, event)}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onContextMenu={(event) => event.preventDefault()}
+                        className="absolute -right-2 -bottom-2 z-10 flex h-6 w-6 cursor-nwse-resize touch-none select-none items-center justify-center rounded-full border border-blue-300 bg-white text-blue-600 shadow-md transition-colors hover:bg-blue-50"
+                      >
+                        <MoveDiagonal2 className="h-3.5 w-3.5" aria-hidden />
+                      </button>
+                    </>
                   )}
                 </div>
               );

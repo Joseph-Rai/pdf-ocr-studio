@@ -60,19 +60,34 @@ export function countTextLines(text: string): number {
   return splitEditedLines(text).length;
 }
 
+interface RowBox {
+  box: OcrTextBox;
+  /** 이미지 편집기에서 조절한 글씨 배율 — 단어 상자에 붙어 있으면 그대로 이어받는다 */
+  fontScale?: number;
+}
+
+function firstFontScale(words: OcrLine[]): number | undefined {
+  for (const word of words) {
+    if (typeof word.fontScale === 'number' && Number.isFinite(word.fontScale) && word.fontScale > 0) {
+      return word.fontScale;
+    }
+  }
+  return undefined;
+}
+
 /**
  * 원문 줄 수와 원본 단어 상자(`lines`)를 차례로 소비해 줄 단위 Bounding Box 목록을 만든다.
  * 문자가 맞지 않아 단어가 남으면 남은 단어들을 한 덩어리(마지막 줄)로 붙인다.
  */
-function groupOriginalLineBoxes(originalText: string, originalLines: OcrLine[]): OcrTextBox[] {
+function groupOriginalLineBoxes(originalText: string, originalLines: OcrLine[]): RowBox[] {
   const words = originalLines.filter((line) => line.text.trim().length > 0);
   if (words.length === 0) return [];
   const textLines = splitEditedLines(originalText);
   if (textLines.length === 0) {
     const all = unionBoxes(words.map((word) => word.bbox));
-    return all ? [all] : [];
+    return all ? [{ box: all, fontScale: firstFontScale(words) }] : [];
   }
-  const rows: OcrTextBox[] = [];
+  const rows: RowBox[] = [];
   let wordIndex = 0;
   for (const line of textLines) {
     const targetChars = stripWhitespace(line).length;
@@ -84,12 +99,14 @@ function groupOriginalLineBoxes(originalText: string, originalLines: OcrLine[]):
       wordIndex += 1;
     }
     if (wordIndex === start) continue;
-    const box = unionBoxes(words.slice(start, wordIndex).map((word) => word.bbox));
-    if (box) rows.push(box);
+    const slice = words.slice(start, wordIndex);
+    const box = unionBoxes(slice.map((word) => word.bbox));
+    if (box) rows.push({ box, fontScale: firstFontScale(slice) });
   }
   if (wordIndex < words.length) {
-    const rest = unionBoxes(words.slice(wordIndex).map((word) => word.bbox));
-    if (rest) rows.push(rest);
+    const restWords = words.slice(wordIndex);
+    const rest = unionBoxes(restWords.map((word) => word.bbox));
+    if (rest) rows.push({ box: rest, fontScale: firstFontScale(restWords) });
   }
   return rows;
 }
@@ -157,7 +174,8 @@ export function rebuildEditedOcrLines(
   const editedLines = splitEditedLines(editedText);
   if (editedLines.length === 0) return [];
 
-  const rowBoxes = groupOriginalLineBoxes(originalText, originalLines);
+  const rowGroups = groupOriginalLineBoxes(originalText, originalLines);
+  const rowBoxes = rowGroups.map((group) => group.box);
   const pageWidth = width > 0 ? width : 1000;
   const pageHeight = height > 0 ? height : 1414;
 
@@ -176,10 +194,14 @@ export function rebuildEditedOcrLines(
     }));
   }
 
-  const result: OcrLine[] =[];
+  const result: OcrLine[] = [];
   const sharedCount = Math.min(editedLines.length, rowBoxes.length);
   for (let index = 0; index < sharedCount; index += 1) {
-    result.push({ text: editedLines[index], bbox: { ...rowBoxes[index] } });
+    const line: OcrLine = { text: editedLines[index], bbox: { ...rowBoxes[index] } };
+    const fontScale = rowGroups[index]?.fontScale;
+    // 자동 크기(1)는 값 없이 둔다 — 예전 저장 결과와 같은 모양을 유지한다.
+    if (typeof fontScale === 'number' && Math.abs(fontScale - 1) > 0.0001) line.fontScale = fontScale;
+    result.push(line);
   }
 
   // 줄이 늘어난 경우 — 마지막 원본 줄 아래에 이어 붙이되 페이지 밖으로 너무 넘치지 않게 맞춘다.
