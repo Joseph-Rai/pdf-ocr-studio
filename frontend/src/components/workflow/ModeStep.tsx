@@ -101,8 +101,8 @@ export default function ModeStep() {
         <ModeCard
           mode="image-to-pdf"
           title="Image → PDF"
-          description="여러 장의 이미지를 원하는 순서로 합쳐 하나의 PDF로 만듭니다."
-          features={['여러 장 병합', '용지 · 방향 · 여백', '텍스트 인식 (선택)']}
+          description="여러 장의 이미지와 스캔 PDF를 원하는 순서로 합쳐 하나의 PDF로 만듭니다."
+          features={['이미지 · 스캔 PDF', '여러 장 병합', '용지 · 방향 · 여백', '텍스트 인식 (선택)']}
           icon={<Images className="h-5 w-5 md:h-7 md:w-7" aria-hidden />}
           onSelect={handleSelect}
         />

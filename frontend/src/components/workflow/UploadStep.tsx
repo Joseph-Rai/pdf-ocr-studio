@@ -37,7 +37,7 @@ import { confirmBatchEnhance, confirmRestoreOriginals, openScanDefaultsModal } f
 import { cropCameraCaptureToA4 } from '../../utils/cameraScan';
 import { finalizeFileNamePart, sanitizeFileNamePart } from '../../utils/format';
 import { exportPdfPagesAsImages } from '../../utils/pdfToImageExport';
-import { IMAGE_ACCEPT, PDF_ACCEPT } from '../../utils/imageFiles';
+import { IMAGE_AND_PDF_ACCEPT, PDF_ACCEPT } from '../../utils/imageFiles';
 
 export default function UploadStep() {
   const navigate = useNavigate();
@@ -79,8 +79,9 @@ export default function UploadStep() {
   const pendingScanIdsRef = useRef<string[]>([]);
   /** 촬영본 처리(크롭 · 비율 보정 재검출 → 타일 추가)를 촬영 순서대로 하나씩 실행하는 체인 */
   const captureProcessingRef = useRef<Promise<void>>(Promise.resolve());
-  // PDF → Image 변환 중에는 화면이 꺼지지 않도록 Wake Lock 을 잡아 둔다(미지원 환경은 조용히 무시).
-  useWakeLock(convertRunning);
+  // PDF → Image 변환 · 첨부한 스캔 PDF 페이지 불러오기처럼 오래 걸리는 작업 중에는
+  // 화면이 꺼지지 않도록 Wake Lock 을 잡아 둔다(미지원 환경은 조용히 무시).
+  useWakeLock(busy || convertRunning);
   // 홈 화면에 추가해 앱처럼(standalone) 실행 중일 때만 보여 줄 변환 중 안내 문구
   const isInstalled = usePwaInstallStore((state) => state.isInstalled);
 
@@ -144,7 +145,8 @@ export default function UploadStep() {
 
   const isImageMode = mode === 'image-to-pdf';
   const isPdfToImageMode = mode === 'pdf-to-image';
-  const accept = isImageMode ? IMAGE_ACCEPT : PDF_ACCEPT;
+  // Image → PDF 는 일반 이미지와 스캔 PDF 를 함께 받는다(PDF 는 첨부 즉시 페이지별 이미지로 변환).
+  const accept = isImageMode ? IMAGE_AND_PDF_ACCEPT : PDF_ACCEPT;
   // PDF → Image: 기본 저장 파일명 `{첫 PDF 이름}_images` — 입력칸이 비어 있으면 이 값을 쓴다.
   const defaultZipBase = defaultPdfImageBaseName(files);
   const finalZipBase = finalizeFileNamePart(zipNameInput, defaultZipBase, '.zip');
@@ -158,6 +160,12 @@ export default function UploadStep() {
     convertRunning && convertProgress
       ? `${convertProgress.done} / ${convertProgress.total}장 변환 중…`
       : '이미지로 변환';
+  // Image → PDF: 첨부한 스캔 PDF 페이지를 이미지로 불러오는 진행률
+  const importTotal = importProgress?.total ?? 0;
+  const importPercent =
+    importTotal > 0
+      ? Math.min(100, Math.round(((importProgress?.done ?? 0) / importTotal) * 100))
+      : 0;
   const imageFiles = isImageMode ? files.filter((file) => file.kind === 'image') : [];
   const selectedImageCount = imageFiles.filter((file) => selectedSet.has(file.id)).length;
   // 선택한 이미지 중 보정본이 있는 장 — `원본 되돌리기` 가능 여부와 안내 문구에 쓴다.
@@ -236,7 +244,9 @@ export default function UploadStep() {
     if (incoming.length === 0) return;
     setBusy(true);
     setErrors([]);
-    setImportProgress(mode === 'pdf-to-image' ? { done: 0, total: 0 } : null);
+    // 진행률 분모(페이지 수)는 prepareFiles 가 파일을 살펴본 뒤 onProgress 로 알려 준다.
+    // Image → PDF 에서 PDF 가 없으면 total 이 0 이라 진행 배너는 뜨지 않는다.
+    setImportProgress({ done: 0, total: 0 });
     try {
       const { errors: nextErrors } = await attachFiles(incoming, (done, total) => {
         setImportProgress({ done, total });
@@ -378,7 +388,7 @@ export default function UploadStep() {
             <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">파일 첨부</h1>
             <p className="mt-1 break-keep text-[13px] text-slate-500 md:text-sm">
               {isImageMode
-                ? 'PDF로 합칠 이미지를 불러오세요. 순서는 아래에서 바꿀 수 있습니다.'
+                ? 'PDF로 합칠 이미지나 스캔 PDF를 불러오세요. 순서는 아래에서 바꿀 수 있습니다.'
                 : '이미지로 변환할 PDF 파일을 불러오세요. 페이지별로 이미지가 만들어집니다.'}
             </p>
           </div>
@@ -423,7 +433,7 @@ export default function UploadStep() {
             >
               {files.length === 0
                 ? isImageMode
-                  ? '이미지를 첨부해 주세요'
+                  ? '이미지 또는 스캔 PDF를 첨부해 주세요'
                   : 'PDF를 첨부해 주세요'
                 : `${isImageMode ? '이미지' : '페이지'} ${files.length}장 첨부됨`}
             </p>
@@ -512,6 +522,39 @@ export default function UploadStep() {
             onPick={(list) => void handleIncoming(list)}
             onOpenCamera={openCamera}
           />
+
+          {/* Image → PDF: 첨부한 스캔 PDF 페이지를 이미지로 불러오는 진행 상태 — 카운터 + 진행 바 */}
+          {isImageMode && importProgress && importTotal > 0 && (
+            <div
+              role="status"
+              data-testid="import-progress"
+              data-done={importProgress.done}
+              data-total={importTotal}
+              data-percent={importPercent}
+              className="mt-4 overflow-hidden rounded-xl border border-blue-200 bg-blue-50 text-[13px] font-medium text-blue-700"
+            >
+              <div className="flex items-center gap-2.5 px-3.5 py-2.5">
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
+                <span data-testid="import-progress-label" className="min-w-0 flex-1 truncate tabular-nums">
+                  스캔 PDF 페이지 불러오는 중… {importProgress.done} / {importTotal}장 ({importPercent}%)
+                </span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="PDF 페이지 불러오기 진행률"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={importPercent}
+                className="h-1.5 w-full bg-blue-100"
+              >
+                <div
+                  data-testid="import-progress-fill"
+                  className="h-full rounded-r-full bg-blue-600 transition-[width] duration-200"
+                  style={{ width: `${importPercent}%` }}
+                />
+              </div>
+            </div>
+          )}
 
           {/* PDF 페이지 썸네일 렌더링 진행 상태 */}
           {mode === 'pdf-to-image' && busy && (

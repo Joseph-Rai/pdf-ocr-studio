@@ -300,10 +300,10 @@ export function ImageDropZone({
             <UploadCloud className="h-6 w-6 md:h-7 md:w-7" aria-hidden />
           </span>
           <p className="mt-3 text-[15px] font-semibold text-slate-800 md:mt-4 md:text-lg">
-            {isImageMode ? '이미지를 여기에 끌어다 놓으세요' : 'PDF를 여기에 끌어다 놓으세요'}
+            {isImageMode ? '이미지나 스캔 PDF를 여기에 놓으세요' : 'PDF를 여기에 끌어다 놓으세요'}
           </p>
           <p className="mt-1 text-[11px] text-slate-500 md:text-sm">
-            {isImageMode ? 'PNG · JPG · WEBP · GIF · 여러 장 선택 가능' : 'PDF 파일 · 여러 개 선택 가능'}
+            {isImageMode ? '이미지(PNG · JPG · WEBP) 또는 스캔 PDF · 여러 장 선택 가능' : 'PDF 파일 · 여러 개 선택 가능'}
           </p>
           <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2 md:mt-5">
             <Button
@@ -344,7 +344,7 @@ export function ImageDropZone({
             <UploadCloud className="h-4 w-4" aria-hidden />
           </span>
           <p className="min-w-0 flex-1 break-keep text-[12px] text-slate-500 md:text-[13px]">
-            {isImageMode ? '이미지 파일을 끌어다 놓아도 추가됩니다' : 'PDF 파일을 끌어다 놓아도 추가됩니다'}
+            {isImageMode ? '이미지 · 스캔 PDF를 끌어다 놓아도 추가됩니다' : 'PDF 파일을 끌어다 놓아도 추가됩니다'}
           </p>
         </div>
       )}

@@ -1,5 +1,7 @@
 export const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/bmp';
 export const PDF_ACCEPT = 'application/pdf,.pdf';
+/** Image → PDF: 일반 이미지와 스캔 PDF 를 함께 첨부할 수 있다 */
+export const IMAGE_AND_PDF_ACCEPT = `${IMAGE_ACCEPT},${PDF_ACCEPT}`;
 
 export function isImageFile(file: File): boolean {
   return file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name);
@@ -50,7 +52,8 @@ export function createFileId(): string {
 /**
  * 첨부한 파일을 모드에 맞게 검증하고 타일 항목을 만든다.
  *
- * - `image-to-pdf`: 이미지 1장 = 항목 1개.
+ * - `image-to-pdf`: 이미지 1장 = 항목 1개. 첨부한 **PDF(스캔 PDF)** 는 페이지마다 JPEG 이미지로
+ *   렌더링해 똑같이 `kind: 'image'` 항목으로 넣는다(파일 첨부이므로 스캔 보정 큐에는 넣지 않는다).
  * - `pdf-to-image`: PDF 1개의 **각 페이지**가 하나의 `pdf-page` 항목이 된다.
  *   첨부 직후에는 타일용 썸네일(ObjectURL)을 만들고, 원본 `File` 과 `pageNumber` 를 함께 보관해
  *   내보내기 때 해당 페이지를 다시 렌더링한다.
@@ -64,26 +67,81 @@ export async function prepareFiles(
   const errors: string[] = [];
 
   if (mode === 'image-to-pdf') {
+    // ① 먼저 어떤 파일이 왔는지 가리고, PDF 는 페이지 수를 읽어 진행률 분모를 정한다.
+    //    (암호 · 손상 PDF 는 여기서 걸러 오류로 알리고, 나머지 정상 파일은 그대로 첨부한다)
+    const pdfPageCounts = new Map<File, number>();
+    let totalPdfPages = 0;
+    const { getPdfPageCount } = await import('./pdfjs');
     for (const file of incoming) {
-      if (!isImageFile(file)) {
-        errors.push(`${file.name}: 이미지 파일(PNG · JPG · WEBP)만 첨부할 수 있습니다.`);
+      if (isImageFile(file)) continue;
+      if (!isPdfFile(file)) {
+        errors.push(`${file.name}: 이미지 파일(PNG · JPG · WEBP) 또는 스캔 PDF만 첨부할 수 있습니다.`);
         continue;
       }
-      const previewUrl = URL.createObjectURL(file);
       try {
-        const size = await readImageSize(previewUrl);
-        ready.push({
-          id: createFileId(),
-          file,
-          originalFile: file,
-          kind: 'image',
-          previewUrl,
-          width: size.width,
-          height: size.height,
-        });
+        const pageCount = await getPdfPageCount(file);
+        pdfPageCounts.set(file, pageCount);
+        totalPdfPages += pageCount;
       } catch {
-        URL.revokeObjectURL(previewUrl);
-        errors.push(`${file.name}: 이미지를 열 수 없습니다.`);
+        errors.push(`${file.name}: PDF를 열 수 없습니다. 손상되었거나 암호가 걸린 파일일 수 있습니다.`);
+      }
+    }
+    if (totalPdfPages > 0) onProgress?.(0, totalPdfPages);
+
+    // ② 들어온 순서 그대로 항목을 만든다 — 이미지와 PDF 페이지가 섞여도 순서가 유지된다.
+    const { renderPdfToWorkflowImages } = await import('./pdfToImages');
+    let pdfPagesDone = 0;
+    for (const file of incoming) {
+      if (isImageFile(file)) {
+        const previewUrl = URL.createObjectURL(file);
+        try {
+          const size = await readImageSize(previewUrl);
+          ready.push({
+            id: createFileId(),
+            file,
+            originalFile: file,
+            kind: 'image',
+            previewUrl,
+            width: size.width,
+            height: size.height,
+          });
+        } catch {
+          URL.revokeObjectURL(previewUrl);
+          errors.push(`${file.name}: 이미지를 열 수 없습니다.`);
+        }
+        continue;
+      }
+      const pageCount = pdfPageCounts.get(file);
+      if (pageCount === undefined) continue; // 페이지 수를 못 읽어 이미 오류로 걸러진 PDF
+      try {
+        const pages = await renderPdfToWorkflowImages(file, {
+          onPage: () => {
+            pdfPagesDone += 1;
+            onProgress?.(pdfPagesDone, totalPdfPages);
+          },
+        });
+        for (const page of pages) {
+          // 일반 첨부 이미지와 똑같은 항목 — 타일 · 텍스트 인식 · 병합이 그대로 동작한다.
+          // (파일 첨부이므로 스캔 보정 큐에는 넣지 않는다)
+          const pageFile = new File([page.blob], page.fileName, {
+            type: 'image/jpeg',
+            lastModified: file.lastModified,
+          });
+          ready.push({
+            id: createFileId(),
+            file: pageFile,
+            originalFile: pageFile,
+            kind: 'image',
+            previewUrl: URL.createObjectURL(page.blob),
+            width: page.width,
+            height: page.height,
+            size: page.blob.size,
+          });
+        }
+      } catch {
+        pdfPagesDone += pageCount;
+        onProgress?.(pdfPagesDone, totalPdfPages);
+        errors.push(`${file.name}: PDF 페이지를 이미지로 불러오지 못했습니다.`);
       }
     }
     return { ready, errors };

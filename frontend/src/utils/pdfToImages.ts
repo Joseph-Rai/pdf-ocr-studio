@@ -13,6 +13,17 @@ export const THUMBNAIL_MAX_SCALE = 0.8;
 /** 돋보기(ImageZoomModal)에서 원본 PDF 페이지를 즉석 렌더링할 때의 긴 변 최대 px */
 export const ZOOM_HIGH_RES_MAX_DIM = 1800;
 
+/**
+ * Image → PDF: 첨부한 스캔 PDF 를 페이지별 이미지 항목으로 바로 바꿀 때의 렌더링 기준.
+ * 긴 변 최대 2000px · JPEG 품질 0.92 — 글자 인식에 충분한 선명도를 유지하면서
+ * 페이지가 많은 PDF 도 모바일 메모리를 과하게 쓰지 않는다.
+ */
+export const WORKFLOW_PDF_IMAGE_MAX_DIM = 2000;
+export const WORKFLOW_PDF_IMAGE_QUALITY = 0.92;
+/** 긴 변 2000px 에 맞추는 배율의 안전 범위 — 아주 작은 페이지는 최대 3배까지 확대, 큰 페이지는 최소 1배 */
+export const WORKFLOW_PDF_IMAGE_MAX_SCALE = 3;
+export const WORKFLOW_PDF_IMAGE_MIN_SCALE = 1;
+
 export type RenderScale = keyof typeof RENDER_SCALE;
 export type RenderFormat = 'png' | 'jpg';
 
@@ -40,6 +51,26 @@ export interface PdfPageRef {
   file: File;
   /** 원본 PDF 의 1-based 페이지 번호 */
   pageNumber: number;
+}
+
+export interface WorkflowPdfImageOptions {
+  /** 긴 변 최대 px (기본 2000) */
+  maxDim?: number;
+  /** JPEG 품질 0~1 (기본 0.92) */
+  quality?: number;
+  /** 페이지 1장 렌더링이 끝날 때마다 호출 */
+  onPage?: (done: number, total: number) => void;
+}
+
+export interface RenderedWorkflowPdfPage {
+  /** 원본 PDF 의 1-based 페이지 번호 */
+  pageNumber: number;
+  totalPages: number;
+  /** `{pdfBaseName}_p{01}.jpg` — 페이지 수 자릿수에 맞춰 0 을 채운 파일명 */
+  fileName: string;
+  blob: Blob;
+  width: number;
+  height: number;
 }
 
 export interface PdfPageThumbnail {
@@ -103,6 +134,52 @@ export async function renderPdfPageToImage(
     canvas.width = 0;
     canvas.height = 0;
   }
+}
+
+/**
+ * Image → PDF: 첨부한 PDF(스캔 PDF)를 페이지별 **이미지**로 바로 바꾼다.
+ * 각 페이지를 흰 배경 JPEG(긴 변 최대 2000px · 품질 0.92)로 렌더링해 일반 첨부 이미지와
+ * 똑같이 다룰 수 있게 한다 — PDF → Image 의 480px 썸네일 · `pdf-page` 지연 렌더링과는 별개다.
+ * 중간에 실패하면 예외를 그대로 던지고(부분 결과는 버린다) 문서 리소스만 정리한다.
+ */
+export async function renderPdfToWorkflowImages(
+  file: File,
+  options: WorkflowPdfImageOptions = {},
+): Promise<RenderedWorkflowPdfPage[]> {
+  const maxDim = options.maxDim ?? WORKFLOW_PDF_IMAGE_MAX_DIM;
+  const quality = options.quality ?? WORKFLOW_PDF_IMAGE_QUALITY;
+  const doc = await loadPdfDocument(await file.arrayBuffer());
+  const total = doc.numPages;
+  const baseName = file.name.replace(/\.pdf$/i, '').trim() || 'document';
+  const digits = Math.max(2, String(total).length);
+  const pages: RenderedWorkflowPdfPage[] = [];
+
+  try {
+    for (let pageNumber = 1; pageNumber <= total; pageNumber += 1) {
+      const page = await doc.getPage(pageNumber);
+      const base = page.getViewport({ scale: 1 });
+      const longest = Math.max(base.width, base.height);
+      // 긴 변이 maxDim px 이 되도록 배율을 잡고, 작은 페이지는 3배까지 · 큰 페이지는 1배까지만 맞춘다.
+      const fit = maxDim / Math.max(1, longest);
+      const scale = Math.min(WORKFLOW_PDF_IMAGE_MAX_SCALE, Math.max(WORKFLOW_PDF_IMAGE_MIN_SCALE, fit));
+      const rendered = await renderPdfPageToImage(page, scale, 'jpg', quality);
+
+      pages.push({
+        pageNumber,
+        totalPages: total,
+        fileName: `${baseName}_p${String(pageNumber).padStart(digits, '0')}.jpg`,
+        blob: rendered.blob,
+        width: rendered.width,
+        height: rendered.height,
+      });
+
+      options.onPage?.(pageNumber, total);
+    }
+  } finally {
+    await doc.loadingTask.destroy();
+  }
+
+  return pages;
 }
 
 /**
