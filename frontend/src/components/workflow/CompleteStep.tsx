@@ -3,6 +3,7 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import {
+  ArrowLeft,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -215,6 +216,15 @@ export default function CompleteStep() {
     navigate('/');
   };
 
+  /**
+   * `← 이전 단계` — 업로드한 파일 · 스캔 보정 결과 · 텍스트 인식 결과는 **조금도 비우지 않고** 직전 단계로 돌아간다.
+   * - Image → PDF: 4단계 변환 설정(`/merge`) — 거기서 다시 3단계 텍스트 인식(`/ocr`)으로도 바로 이동한다.
+   * - PDF → Image: 2단계 파일 첨부(`/upload`) — 변환은 이 화면에서 바로 하고 설정 단계가 없다.
+   */
+  const handlePrevStep = () => {
+    navigate(result.mode === 'image-to-pdf' ? '/merge' : '/upload');
+  };
+
   /** 인식된 텍스트 전체를 페이지 구분선과 함께 `{결과이름}.txt`(UTF-8)로 저장한다. */
   const handleDownloadOcrTxt = () => {
     if (!result || result.ocrPages.length === 0) return;
@@ -332,7 +342,7 @@ export default function CompleteStep() {
 
   return (
     <>
-      <div className="mx-auto w-full max-w-6xl px-4 pb-28 pt-5 md:px-6 md:pb-12 md:pt-10">
+      <div className="mx-auto w-full max-w-6xl px-4 pb-40 pt-5 md:px-6 md:pb-16 md:pt-10">
         {/* 완료 헤더 */}
         <div className="flex items-start gap-3.5 md:gap-4">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200 md:h-14 md:w-14">
@@ -508,17 +518,17 @@ export default function CompleteStep() {
                 )}
               </dl>
 
-              {/* 데스크톱: `새로 시작` · `Drive 저장` · `다운로드` 한 줄 */}
+              {/* 데스크톱: `← 이전 단계` · `Drive 저장` · `다운로드` 한 줄 (새 작업 시작은 본문 아래 전체 너비 버튼) */}
               <div className="mt-4 hidden items-center gap-2 md:mt-5 md:flex">
                 <Button
                   variant="secondary"
                   size="lg"
-                  data-testid="done-restart-button"
-                  aria-label={t('complete.restart')}
-                  title={t('complete.restart')}
+                  data-testid="done-prev-button"
+                  aria-label={t('action.prevStep')}
+                  title={t('action.prevStep')}
                   className="h-12 w-12 shrink-0 border-slate-300 px-0"
-                  onClick={handleRestart}
-                  icon={<RotateCcw className="h-5 w-5" aria-hidden />}
+                  onClick={handlePrevStep}
+                  icon={<ArrowLeft className="h-5 w-5 text-slate-700" strokeWidth={2.2} aria-hidden />}
                 />
                 {renderDriveAction(false)}
                 <Button
@@ -615,6 +625,21 @@ export default function CompleteStep() {
           </aside>
         </div>
 
+        {/* 본문 하단 전체 너비 — 파일 · 보정 · 인식 결과를 모두 버우고 처음부터 새로 시작할 때만 누른다 */}
+        <div data-testid="done-start-new-area" className="mt-5 md:mt-8">
+          <Button
+            variant="outline"
+            size="lg"
+            block
+            data-testid="done-start-new-button"
+            className="h-12 w-full"
+            onClick={handleRestart}
+            icon={<RotateCcw className="h-4 w-4 shrink-0" aria-hidden />}
+          >
+            {t('complete.startNew')}
+          </Button>
+        </div>
+
         {/* "홈 화면에 추가" 조용한 한 줄 — 이미 앱처럼 열고 있으면 숨긴다 */}
         {!isInstalled && (
           <div className="mt-5 flex justify-center md:mt-8">
@@ -643,18 +668,19 @@ export default function CompleteStep() {
         </div>
       )}
 
-      {/* 모바일 기본 하단 바 — `[↻]` + `[Drive 저장]` + `[↓ 다운로드]` */}
+      {/* 모바일 기본 하단 바 — `[←]`(이전 단계) + `[Drive 저장]` + `[↓ 다운로드]` */}
       <MobileActionBar testId="done-mobile-bar">
         <Button
           variant="secondary"
           size="lg"
-          aria-label={t('complete.restart')}
-          title={t('complete.restart')}
-          data-testid="done-restart-mobile"
+          aria-label={t('action.prevStep')}
+          title={t('action.prevStep')}
+          data-testid="done-prev-button-mobile"
           className="h-12 w-12 shrink-0 border-slate-300 px-0"
-          onClick={handleRestart}
-          icon={<RotateCcw className="h-5 w-5" aria-hidden />}
-        />
+          onClick={handlePrevStep}
+        >
+          <ArrowLeft className="h-[22px] w-[22px] shrink-0 text-slate-700" strokeWidth={2.2} aria-hidden />
+        </Button>
         {renderDriveAction(true)}
         <Button
           size="lg"
