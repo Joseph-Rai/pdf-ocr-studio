@@ -4,16 +4,17 @@
 >
 > 이 문서는 스캔 보정 이후의 **PDF 렌더링(`pdfjs-dist`) · PDF 조립/변환(`pdf-lib` + `@pdf-lib/fontkit`) · ZIP 다운로드(`zip.ts`) · 텍스트 인식 OCR — 무료(브라우저 로컬, Tesseract.js · 123개 언어 중 최대 2개 · 적응형 병렬 워커 풀 2/4)과 Google API(Cloud Vision BYOK · `5병렬` `TaskQueue`)** — 을 실제 코드 기준으로 정리한다. 모든 수치 · 상수 · 문구는 `frontend/src` 소스에서 직접 확인했다.
 
-- **기준**: `origin/main` 커밋 `303a6b7`(2027-01-01)의 `frontend/src` 코드.
+- **기준**: `origin/main` 커밋 **`65c1bf7`**(2027-01-02)의 `frontend/src` 코드. 2027-01-02 변경(무료 로컬 OCR `PSM.AUTO` · 줄 박스 높이 보정 · 넓은 단 간격 분리, 오버레이 편집기 핀치 줌 · `A−/A+` 박스 높이 연동 · 빈 배경 탭 선택 해제 · `원문 보기` 중 컨트롤 바 유지, 브랜드 `Oxstone PDF OCR` · 기본 파일명 `Oxstone_PDF_OCR_…`)을 반영했다.
 - **다루는 파일**: `utils/pdfjs.ts`, `utils/pdfToImages.ts`, `utils/pdfEngine.ts`, `utils/zip.ts`, `utils/download.ts`, `utils/ocr.ts`, `utils/localOcr.ts`, `utils/localOcrLanguages.ts`, `utils/taskQueue.ts`, `utils/ocrError.ts`, `utils/imageFiles.ts`, `utils/format.ts`, `utils/alerts.ts`(`promptZipFileName`), `store/usePdfWorkflowStore.ts`, `components/workflow/OcrStep.tsx`, `components/workflow/ocr/*`(`OcrEngineCards` · `LocalOcrPanel` · `LanguagePickerSheet` · `OcrToolPrepareToast` · `OcrOverlayEditor` · `OcrOverlayHelpSheet` · `OcrTextModal` · `OcrTaskGrid` · `OcrSettingsBar`), `components/workflow/MergeStep.tsx`, `components/workflow/CompleteStep.tsx`, `components/workflow/PdfPreview.tsx`, `components/workflow/upload/ImageZoomModal.tsx`.
+- **다루는 파일**에 추가(2027-01-02): `utils/ocrTextEdit.ts`.
 - 스캔 보정(카메라 · UVDoc · LaMa · Worker)은 [01](01-camera-docaligner.md) ~ [04](04-onnx-worker-cache.md)편을 본다.
-- 설계 배경은 [`../architecture.md`](../architecture.md)의 ADR-009(Searchable PDF · Google Cloud Vision) · ADR-010(`pdfjs-dist` + `pdf-lib`), 사용 방법은 [`../../README.md`](../../README.md).
+- 설계 배경은 [`../architecture.md`](../architecture.md)의 ADR-009(Searchable PDF · Google Cloud Vision) · ADR-010(`pdfjs-dist` + `pdf-lib`), 사용 방법은 [`../../README.md`](../../README.md). 배포 · SEO 는 [`../deployment-seo.md`](../deployment-seo.md), PWA · 코드 스플리팅은 [`../pwa-performance.md`](../pwa-performance.md).
 
 ---
 
 ## 1. 30초 요약
 
-> **PDF 읽기 · 렌더링은 `pdfjs-dist`, 이미지 → PDF 생성은 `pdf-lib`(+ 한글 텍스트 레이어용 `@pdf-lib/fontkit` + `NotoSansKR` 서브셋 폰트 지연 로딩)으로 역할을 나눈다. PDF → Image 는 첨부 직후 480px 썸네일로 페이지 타일을 만들고, 돋보기를 열 때만 1800px 로 즉시 렌더하며, 내보낼 때 1x(1.5배 · 108 DPI) / 2x(3배 · 216 DPI)로 다시 렌더해 `zip.ts`(외부 의존성 0의 무압축 STORE ZIP 생성기)로 묶는다. 텍스트 인식은 선택 단계로 두 가지 방식을 고를 수 있다 — **무료(기본 품질)** 는 API 키 없이 브라우저 안에서 Tesseract.js 로 처리하고(123개 언어 중 최대 2개 동시 선택, 모바일 최대 2 · 데스크톱 최대 4 병렬 워커, 언어 데이터는 Cache API `pdf-ocr-lang-v1`, 180초 타임아웃), **Google API(고품질)** 는 사용자가 입력한 Google Cloud Vision API 키(RAM/Drive 앱 전용 · 서버 미저장)로 브라우저가 `vision.googleapis.com`에 직접 POST 하며 `TaskQueue`가 최대 5개 병렬 · 30초 타임아웃으로 처리한다. 어느 방식이든 실패 항목만 원본 태스크 그대로 재투입하고, 결과는 전체화면 이미지 위 편집기(기본 4배 · 원문 보기 · 박스 추가/이동/크기/글씨/삭제)에서 줄 단위로 고친다.**
+> **PDF 읽기 · 렌더링은 `pdfjs-dist`, 이미지 → PDF 생성은 `pdf-lib`(+ 한글 텍스트 레이어용 `@pdf-lib/fontkit` + `NotoSansKR` 서브셋 폰트 지연 로딩)으로 역할을 나눈다. PDF → Image 는 첨부 직후 480px 썸네일로 페이지 타일을 만들고, 돋보기를 열 때만 1800px 로 즉시 렌더하며, 내보낼 때 1x(1.5배 · 108 DPI) / 2x(3배 · 216 DPI)로 다시 렌더해 `zip.ts`(외부 의존성 0의 무압축 STORE ZIP 생성기)로 묶는다. 텍스트 인식은 선택 단계로 두 가지 방식을 고를 수 있다 — **무료(기본 품질)** 는 API 키 없이 브라우저 안에서 Tesseract.js 로 처리하고(123개 언어 중 최대 2개 동시 선택, 모바일 최대 2 · 데스크톱 최대 4 병렬 워커, 언어 데이터는 Cache API `pdf-ocr-lang-v1`, 180초 타임아웃, `PSM.AUTO('3')` + 줄 높이 보정), **Google API(고품질)** 는 사용자가 입력한 Google Cloud Vision API 키(RAM/Drive 앱 전용 · 서버 미저장)로 브라우저가 `vision.googleapis.com`에 직접 POST 하며 `TaskQueue`가 최대 5개 병렬 · 30초 타임아웃으로 처리한다. 어느 방식이든 실패 항목만 원본 태스크 그대로 재투입하고, 결과는 전체화면 이미지 위 편집기(기본 4배 · 핀치 줌 100~400% · 원문 보기 · 박스 추가/이동/크기/글씨/삭제)에서 줄 단위로 고친다.**
 
 | 질문 | 한 줄 답 | 코드 |
 | --- | --- | --- |
@@ -22,9 +23,9 @@
 | PDF → Image 내보내기 | `1x = 1.5배(≈108 DPI)` · `2x = 3배(≈216 DPI)`, PNG/JPG, 같은 원본 PDF 문서는 한 번만 열어 재사용 | `renderPdfPageRefsToImages`, `RENDER_SCALE` |
 | Image → PDF 조립 | A4 · Letter · 원본 비율 / 세로 · 가로 · 자동 / 여백 없음 · 좁게(18pt) · 보통(36pt) | `pdfEngine.ts` |
 | Searchable PDF | 단어 bbox 위치에 `opacity: 0` 투명 텍스트 레이어. 화면엔 원본 이미지, 검색 · 복사만 잡힌다 | `drawInvisibleTextLayer` |
-| OCR — 무료(기본 품질) | Tesseract.js 브라우저 로컬 · 123개 언어 중 **최대 2개** 동시 선택 · 병렬 워커 풀 **모바일 2 / 데스크톱 4** · **180초** 타임아웃 · 언어 캐시 `pdf-ocr-lang-v1` · 이탈 주의 배너 | `localOcr.ts`, `localOcrLanguages.ts`, `OcrStep.tsx` |
+| OCR — 무료(기본 품질) | Tesseract.js 브라우저 로컬 · 123개 언어 중 **최대 2개** 동시 선택 · 병렬 워커 풀 **모바일 2 / 데스크톱 4** · **180초** 타임아웃 · 언어 캐시 `pdf-ocr-lang-v1` · `PSM.AUTO('3')` · 줄 높이 보정(`normalizeTesseractLineBoxes`) · 넓은 단 간격 3.0× 분리 · 이탈 주의 배너 · `중단` | `localOcr.ts`, `localOcrLanguages.ts`, `ocrTextEdit.ts`, `OcrStep.tsx` |
 | OCR — Google API(고품질) | Google Cloud Vision `DOCUMENT_TEXT_DETECTION`, **5병렬** · **30초** 타임아웃 · 언어 힌트 미전송(자동 판별) · BYOK | `ocr.ts`, `taskQueue.ts`, `ocrError.ts` |
-| 결과 편집 | 전체화면 이미지 위 편집기 — 기본 **4배(400%)** · `원문 보기`(누르고 있을 때만) · 박스 추가/이동/크기/글씨 A−·A+·삭제 · `?` 사용법 | `OcrOverlayEditor.tsx`, `OcrTextModal.tsx` |
+| 결과 편집 | 전체화면 이미지 위 편집기 — 기본 **4배(400%)** · 핀치 줌 100~400% · `원문 보기`(누르고 있을 때만 · 컨트롤 바 유지) · 빈 배경 탭 선택 해제 · `+ 박스`/0.8초 꾹 눌러 이동(모바일 `모두 선택` 억제) · 6점 손잡이 · 리사이즈 · `A−/A+`(박스 높이 연동) · 삭제 · `?` 사용법 | `OcrOverlayEditor.tsx`, `OcrOverlayHelpSheet.tsx`, `OcrTextModal.tsx` |
 | 다운로드 | PDF 는 `downloadBlob`, 이미지는 `zip.ts` 로 묶어 `downloadBlob`. ZIP 파일명은 다운로드 때 SweetAlert2 로 입력 | `CompleteStep.tsx`, `zip.ts`, `download.ts` |
 
 ---
@@ -136,7 +137,7 @@ buildPdfFromImages({
 // → { blob: Blob(application/pdf), pageCount, bytes }
 ```
 
-- 문서 메타: `setTitle('PDF OCR Studio')` · `setProducer('PDF OCR Studio (browser, pdf-lib)')` · `setCreator('PDF OCR Studio')` · `setCreationDate(new Date())`.
+- 문서 메타: `setTitle('Oxstone PDF OCR')` · `setProducer('Oxstone PDF OCR (browser, pdf-lib)')` · `setCreator('Oxstone PDF OCR')` · `setCreationDate(new Date())`. (2027-01-02 브랜드 개편 `65c1bf7` — 이전 값 `PDF OCR Studio`)
 - 기본 옵션(`usePdfWorkflowStore.ts` `pdfOptions`): `{ paper: 'a4', orientation: 'auto', margin: 'narrow' }`.
 
 ### 4.2 페이지 크기 · 방향 · 여백
@@ -174,7 +175,7 @@ buildPdfFromImages({
 - `MergeStep.handleBuildPdf`: `await import('../../utils/pdfEngine')` 로 모듈을 지연 로딩 → `ocrActive ? await loadOcrFont() : undefined` → `buildPdfFromImages({ items: files.map(f => ({ id: f.id, file: f.file })), options: pdfOptions, ocrPages: ocrActive ? ocrPages : [], fontBytes })` → `setResult({ kind: 'pdf', mode, fileName: outputName, blob, images: [], pageCount, totalBytes: bytes, durationMs, ocrApplied: ocrActive, ocrPages: ocrActive ? ocrPages : [] })` → `/complete`.
 - 실행 중에는 상단 고정 바 버튼이 `PDF 만드는 중…` 로 바뀌고, 실패하면 `PDF를 만드는 중 오류가 발생했습니다.`(또는 원본 오류 메시지)를 인라인으로 보여 준다.
 - `ocrActive = isImageMode && ocrEnabled && ocrPages.length > 0` — 텍스트 인식을 건너뛰었거나 성공 페이지가 없으면 일반 PDF 가 된다.
-- 내보내기 파일명: `sanitizeFileNamePart` → `finalizeFileNamePart(value, defaultBase, '.pdf')` — 금지 문자(`\ / : * ? " < > |`) · 제어 문자 제거, 끝의 `.pdf` 중복 제거, 80자 제한, 비면 기본값 `PDF_OCR_Studio_YYYYMMDD-HHmmss`. 확장자 `.pdf` 는 입력칸 오른쪽에 고정 표시된다.
+- 내보내기 파일명: `sanitizeFileNamePart` → `finalizeFileNamePart(value, defaultBase, '.pdf')` — 금지 문자(`\ / : * ? " < > |`) · 제어 문자 제거, 끝의 `.pdf` 중복 제거, 80자 제한, 비면 기본값 `Oxstone_PDF_OCR_YYYYMMDD-HHmmss`(`MergeStep.tsx` `defaultBaseName()` — `65c1bf7` 에서 `PDF_OCR_Studio_…` → 변경). 확장자 `.pdf` 는 입력칸 오른쪽에 고정 표시된다.
 
 ---
 
@@ -231,6 +232,7 @@ buildPdfFromImages({
 | | 무료 (기본 품질) `free` | Google API (고품질) `google` |
 | --- | --- | --- |
 | 카드 추천 한 줄 | 추천: 또렷한 인쇄체 · 소량 문서 · 키 없이 바로 | 추천: 손글씨 · 표/도장 양식 · 대량 (훨씬 빠름) |
+| 페이지 분할 · 줄 상자 | `PSM.AUTO('3')` — 레이아웃 자동 분석 · 줄 높이를 단어 높이 중앙값에 맞춤 · 넓은 단 간격(≥ 3.0×)은 별도 박스로 분리 | Vision 자체 레이아웃 |
 | 설명 | API 키 불필요 · 인쇄체 전용 · 손글씨는 어려움 | 개인 API Key 필요 · 인쇄체 + 손글씨 |
 | 특징 칩 | 브라우저에서 처리 · 100개 이상 언어 선택 · 검색 가능한 PDF | 손글씨 인식 · 월 1,000장 무료 · Drive 키 동기화 |
 | 처리 | Tesseract.js 워커 풀(브라우저 로컬 · 서버 미전송) | 브라우저 → `vision.googleapis.com` 직접 POST(BYOK) |
@@ -247,6 +249,8 @@ buildPdfFromImages({
 - **선택 규칙**: 한 번에 **최대 2개**(`LOCAL_OCR_MAX_SELECTED = 2`, 최소 1개) 선택. 처음 카드는 한국어 · 영어(화면 언어가 그 밖이면 그 언어도 추가)이고, `+ 언어 추가` → `LanguagePickerSheet`(하단 시트 · 코드/현지어/영문/한국어/별칭 검색)에서 카드를 더한다. 카드는 여러 개 둘 수 있지만 인식에 함께 쓰는 건 2개까지이며, 이미 2개면 나머지 카드를 흐리게 하고 안내(`ocr.local.limitNotice`)를 띄운다. 마지막 1개는 해제할 수 없다(`ocr.local.minNotice`).
 - **언어 데이터 캐시**: Cache API **`pdf-ocr-lang-v1`** 에 언어별로 한 번만 내려받는다(단일 비행 `langDataFlights` · `fetchModelWithProgress` 로 진행률). IndexedDB · localStorage 는 쓰지 않는다. 다운로드 중 진행률은 `OcrToolPrepareToast`(화면 상단 fixed 토스트 배너 · `pointer-events-none` · 0→100% 막대 · `텍스트 인식 도구 준비 중… (NN%)` · `‘한국어 + 영어’ 인식 데이터를 기기에 준비하고 있어요`)로 보여 주고, 다음부터는 캐시 히트라 깜빡임이 없다.
 - **적응형 병렬 워커 풀**: `getLocalOcrConcurrency(totalTasks)` — 실행할 장 수를 넘지 않고, 모바일(터치 기기 · 모바일 UA) 또는 저메모리(`deviceMemory <= 4GB`) 기기는 **최대 2개**(`LOCAL_OCR_MOBILE_MAX_WORKERS = 2`), 데스크톱은 **최대 4개**(`LOCAL_OCR_DESKTOP_MAX_WORKERS = 4`, 코어 수 − 1, 최소 2). 1장이면 워커도 1개. 같은 언어 조합의 워커는 배치 동안 재사용하고, 조합이 바뀌거나 화면을 떠나면 `disposeLocalOcrWorker()` 로 정리한다. 취소 · 타임아웃 · 실패한 워커는 폐기한다.
+- **페이지 분할 · 줄 상자 높이 보정 (`2027-01-02`, `7545cd7` · `cf2c20f`)**: 워커 생성 직후 `worker.setParameters({ tessedit_pageseg_mode: '3' })`(**`LOCAL_OCR_PAGE_SEG_MODE = '3'` = `PSM.AUTO`**)를 설정한다 — 단일 단락 가정 없이 Tesseract 가 블록 · 단 · 표 레이아웃을 스스로 나눈다. 결과 파싱 직후 **`normalizeTesseractLineBoxes(page, pageHeight)`** 가 줄별 단어 상자의 높이를 보정해 `OcrLine[]` 으로 만들기 전에 적용한다 — 상수는 `LINE_HEIGHT_OUTLIER_RATIO = 1.35`(줄 안 단어 합집합 높이가 줄 단어 높이 중앙값 × 1.35 초과 → 부풀려진 줄), `LINE_HEIGHT_FIT_RATIO = 1.15`(목표 높이 = 중앙값 × 1.15), `WORD_FLAT_RATIO = 0.8`(정상 줄 안에서 중앙값 × 0.8 보다 납작한 단어는 자기 중심 기준으로 중앙값 높이까지 확대), `SINGLE_WORD_OUTLIER_RATIO = 1.8`(단어 1개짜리 줄은 페이지 전체 단어 높이 중앙값 × 1.8 초과일 때만 노이즈 점으로 보고 × 1.15 로 축소). **부풀려진 줄은 세로 중심을 줄 단어들의 `medianWordCenterY` 에 고정해 위·아래를 대칭으로 줄이므로(페이지 경계 `[0, pageHeight]` 안으로 클램프) 큰 제목은 제목 단어 자체가 커서 중앙값이 커지는 만큼 그대로 보존**된다.
+- **넓은 단 간격 분리 (`7545cd7`, `utils/ocrTextEdit.ts`)**: 편집한 줄을 원본 단어 상자(`ocr.lines`)에 다시 매핑할 때(`groupOriginalLineBoxes` · `rebuildEditedOcrLines`), 한 줄 안 인접한 두 단어 사이 가로 여백이 그 줄 단어 높이 중앙값 × **`COLUMN_GAP_RATIO = 3`**(3.0배) 이상이면 2단 컬럼 · 표 칸 사이 빈칸으로 보고 **별도 박스로 나눈다**(`splitWordsByWideGap`). 일반 띄어쓰기(단어 높이의 0.2~0.8배)는 쪼개지지 않는다. 나뉜 조각의 텍스트는 원문 줄을 글자 수에 맞춰 나눠 배분하고(`splitLineTextBySegments`), 어긋나면 단어 텍스트를 붙여 대신한다.
 - **태스크**: `createLocalOcrTask()` 가 같은 `TaskQueue` 에 들어가는 `LocalOcrQueuedTask`(`execute(signal)`)를 만든다 — `LOCAL_OCR_TASK_TIMEOUT_MS = 180_000`(180초). 결과는 `parseTesseractPage()` 로 Vision 과 같은 `OcrPageResult` 모양(`text` + 단어별 `lines[].bbox`)으로 변환된다.
 - **실행 중 안내**: 무료 인식이 실행 중(`busy && ocrEngine === 'free'`)일 때는 상단 고정 바에 **화면 이탈 주의 배너**(`ocr-local-stay-notice` · amber · `인식이 끝날 때까지 이 화면을 벗어나지 말아 주세요. 다른 앱으로 이동하거나 탭을 내리면 작업이 멈출 수 있어요.`)가 표시된다. Google API 실행 중에는 서버에서 계속 처리되므로 이 배너를 보여 주지 않는다. 진행 배지에는 `최대 N개 병렬` 또는 1장이면 `한 장씩 순서대로 인식` 을 표시한다.
 - **실패 · 재시도**: 실패한 항목은 커버에 `무료 인식 오류` 배지로 표시되고, 실패 항목 선택 재시도(7.7)로 같은 큐에 다시 넣는다. 오류 안내(`ocr.error.local.hint`)는 인터넷 연결(처음 받는 언어 데이터)과 이미지 상태를 확인하게 한다.
@@ -377,7 +381,7 @@ sequenceDiagram
   - `인식 완료` — 성공 배지(`data-testid="ocr-success-badge"`)
 - **실패 항목 재시도 (메인 바둑판을 실패 필터로 전환)**: `실패 항목 재시도 (N)` 버튼(실행 중에도 열 수 있음)이나 실패 타일을 누르면 별도 피커 대신 **메인 바둑판 자체가 `실패` 상태 필터로 바뀌고** 실패한 항목만 보여 준다. 모든 실패 항목이 기본 선택(체크박스)이며, 타일을 눌러 개별 해제·선택하고 `전체 선택`/`전체 해제` · `선택한 N개 다시 시작` · `취소` 를 쓴다. 선택 모드가 열려 있는 동안 **새로 실패한 항목은 자동으로 선택에 추가**하고, 사용자가 체크/해제한 기존 항목은 건드리지 않는다(`knownFailedRef`). `handleRetrySelected` 는 선택한 key 만 `queue.retryFailed(keys)` 로 같은 큐에 즉시 재투입한다 — 다른 항목이 진행 중이어도 멈추지 않으며 빈 슬롯으로 바로 들어간다(무료는 워커 풀 한도, Google API는 최대 5개 병렬 유지). 재시도 후에는 전체 보기로 돌아가고, 다른 필터를 누르면 선택 모드가 닫힌다. 큐가 취소된 상태면 `다시 시도할 수 없습니다. 텍스트 인식을 새로 실행해 주세요.`.
 - **엔진 카드 · 무료 언어 패널 · 준비 토스트 · 이탈 주의**: 실행 전에는 `OcrEngineCards`(두 카드 + 추천 한 줄 `data-testid="ocr-engine-card-free-fit"` · `ocr-engine-card-google-fit`) — 무료를 고르면 `LocalOcrPanel`(`ocr-local-panel` · 체크카드 `ocr-local-lang-<code>` · `ocr-local-lang-count` `N / 2` · `ocr-lang-add` → `LanguagePickerSheet` · 제한 안내 `ocr-lang-notice`), Google API를 고르면 `OcrSettingsBar`. 언어 데이터를 내려받는 동안에는 `OcrToolPrepareToast`(`ocr-tool-prepare-toast` · 상단 토스트 배너 · `0%→100%`)가 뜨고, 무료 인식 실행 중에는 상단 고정 바에 `ocr-local-stay-notice` 이탈 주의 배너가 표시된다. 상단 고정 바 오른쪽에는 현재 방식 칩(`ocr-engine-chip`)이 붙는다.
-- **이미지 위 텍스트 편집기 (`OcrTextModal` → `OcrOverlayEditor` · `OcrOverlayHelpSheet`)**: 인식된 페이지의 **텍스트 보기** → **이미지에서 수정** 탭은 **전체화면** 편집기로 열린다. 배율 단계는 `ZOOM_STEPS = [100, 150, 200, 300, 400]` 이고 **기본 배율은 4배(400%)**(`DEFAULT_ZOOM_INDEX` = 마지막). `원문 보기`(`ocr.overlay.peek`)는 누르고 있는 동안에만 텍스트 박스를 흐리게 해 원본 글자를 보여 주고, 손을 떼면 커서가 있던 자리로 돌아온다. 박스를 누르면 그 자리에서 한 줄 텍스트를 편집하고(엔터 · 줄바꿈 불가), `+ 박스` 로 새 박스를 추가, 모바일은 1초 꾹 눌러 이동 · PC는 왼쪽 6점 손잡이로 이동, 우하단 모서리로 크기 조절, `A−` · `A+` 로 글씨 크기(`fontScale`), 휴지통으로 삭제한다. `?` 버튼은 편집 사용법 시트(`OcrOverlayHelpSheet` — 박스 누르기 · 이동 · 크기/글씨 · 원문 비교 · 추가/삭제)를 연다. `전체 텍스트` 탭은 문서 전체 편집용이고, 줄 수가 바뀌면 뒤쪽 텍스트 위치가 밀릴 수 있어 안내(`ocr.textModal.lineCountNote`)를 보여 준다. 수정 내용은 `updateOcrLines`/`updateOcrText` 로 `ocrPages` 에 반영되어 Searchable PDF 와 .txt 저장에 그대로 쓰인다.
+- **이미지 위 텍스트 편집기 (`OcrTextModal` → `OcrOverlayEditor` · `OcrOverlayHelpSheet`)**: 인식된 페이지의 **텍스트 보기** → **이미지에서 수정** 탭은 **전체화면** 편집기로 열린다. 배율 단계는 `ZOOM_STEPS = [100, 150, 200, 300, 400]` 이고 **기본 배율은 4배(400%)**(`DEFAULT_ZOOM = 400`). `−` · `%` · `+` 버튼 외에 **무대 위 두 손가락 핀치 줌**으로 **100%~400%** 를 연속 조절한다(rAF 스로틀 · 두 손가락 중심점 고정 · 무대에 `touch-action: pan-x pan-y` + `preventDefault` 로 브라우저 전체 확대 차단 · 드래그 이동 모드에서는 `touch-action: none`). `원문 보기`(`ocr.overlay.peek`)는 누르고 있는 동안에만 텍스트 박스 불투명도를 낮추어(`PEEK_BOX_OPACITY = 0.08`) 원본 글자를 대조하고, 손을 떼면 원래 상태로 돌아온다 — **컨트롤 바를 유지한 채** 박스 opacity 만 바꿔 레이아웃이 흔들리지 않고(`7800779`), 포커스 · 선택 위치도 되돌린다. 빈 배경(이미지 · 박스 바깥 여백)을 클릭·탭하면 선택을 풀고 포커스 입력칸도 blur 한다(`8bfeee4` — 박스 · 손잡이 · 컨트롤 바 · 버튼 · 입력칸은 건드리지 않고 `원문 보기` · 핀치 줌 · 드래그 직후에도 풀지 않는다). 박스를 누르면 그 자리에서 한 줄 텍스트를 편집하고(엔터 · 줄바꿈 불가), **`+ 박스`** 로 지금 보이는 화면 중앙에 새 박스를 추가(기본 크기 = 이미지 대비 너비 35% · 높이 3%), **이동은 0.8초 꾹 누르기(`LONG_PRESS_MS = 800` · `LONG_PRESS_SLOP_PX = 8`) 또는 선택한 박스 왼쪽 6점 손잡이**로 시작해 끌고 손을 떼면 고정된다. 꾹 누르기로 이동 모드에 들어갈 때는 포커스를 풀고 글자 선택을 지우며 `contextmenu` 를 캡처 단계에서 막아 **Android 의 `모두 선택` 같은 길게 누르기 메뉴를 억제**한다. 우하단 손잡이로 크기 조절, **`A−` · `A+` 는 글씨 크기(`fontScale`)와 함께 박스 높이(`bbox.height`)를 같은 비율로 바꾼다**(`top y` · `x` · `width` 고정 · `fontPx = fitFontPx(height / fontScale) * fontScale` · 단계 `FONT_SCALE_STEP = 0.1` · 범위 0.5~3 — `4fb36e2`), 휴지통으로 삭제한다. `?` 버튼은 편집 사용법 시트(`OcrOverlayHelpSheet` — 박스 누르기 · 핀치 줌 · 이동 · 크기/글씨(높이 연동) · 원문 비교 · 추가/삭제)를 연다. `전체 텍스트` 탭은 문서 전체 편집용이고, 줄 수가 바뀌면 뒤쪽 텍스트 위치가 밀릴 수 있어 안내(`ocr.textModal.lineCountNote`)를 보여 준다. 수정 내용은 `updateOcrLines`/`updateOcrText` 로 `ocrPages` 에 반영되어 Searchable PDF 와 .txt 저장에 그대로 쓰인다.
 - **전체 성공 배너** `ocr-complete-banner` — `전체 N장 텍스트 인식을 완료했습니다. 이미지를 확인한 뒤 ‘다음 단계’로 진행하세요.`
 - **후속 동작**: 스크롤 `> 600px` 이면 `↑ 맨 위로` 플로팅 버튼. 모바일 하단 고정 바(`ocr-mobile-bar`)는 왼쪽 `←` 이전(작게, `w-12`) + 오른쪽 주 액션(크게, `flex-1 h-12`). 실행 중에는 진행 버튼(`ocr-busy-button-mobile`) 옆에 **`중단`** 버튼(`ocr-stop-button-mobile` · 빨간 테두리)이 함께 붙는다.
 - PDF → Image 모드에서는 `OcrStep` · `MergeStep` 이 아예 `/upload` 로 리다이렉트되고, 텍스트 인식 배지 · `CompleteStep` 의 텍스트 인식 행은 `mode === 'image-to-pdf'` 일 때만 보인다.
@@ -394,7 +398,7 @@ sequenceDiagram
 | 무료 OCR 병렬 | 적응형 워커 풀 — 모바일 · 저메모리 최대 2, 데스크톱 최대 4, 장 수를 넘지 않음 | 기기 메모리 · 코어에 맞춰 조절한다. 언어 데이터는 언어별 Cache API `pdf-ocr-lang-v1` 단일 비행 · 워커는 같은 조합이면 배치 동안 재사용한다 | `getLocalOcrConcurrency`, `localOcr.ts` |
 | 무료 OCR 안내 | 상단 토스트 준비 배너 + 실행 중 이탈 주의 배너 | 무료는 기기 안에서 도는 작업이라 화면을 떠나면 멈출 수 있어 명시한다. Google API에는 이 배너가 없다 | `OcrToolPrepareToast`, `OcrStep` |
 | 실행 중 중단 | 상단 진행 요약 옆 + 모바일 하단 바 `중단` 버튼(`handleStop`) | 큐 취소 · 로컬 워커 정리 후 진행·대기 항목만 `idle` 로. 성공 페이지 · 실패 표시 · 스캔 이미지는 보존하고 `방식 변경` 으로 즉시 전환할 수 있다. 오래 걸리는 무료 인식에서 Google API로 갈아탈 기회를 남긴다 | `OcrStep.handleStop`, `TaskQueue.cancel`, `disposeLocalOcrWorker` |
-| 결과 편집 | 전체화면 이미지 위 편집기 — 기본 4배 · 원문 보기 · 박스 편집 | 줄 위치를 유지한 채 고치고, 줄바꿈이 필요한 전체 편집은 `전체 텍스트` 탭이 맡는다(줄 수 변경 시 뒤쪽 위치 밀림 안내) | `OcrOverlayEditor`, `OcrTextModal` |
+| 결과 편집 | 전체화면 이미지 위 편집기 — 기본 4배 · 핀치 줌 100~400% · 원문 보기 · 박스 편집(추가 · 0.8초 꾹 눌러 이동/6점 손잡이 · 리사이즈 · `A−/A+` 높이 연동 · 삭제 · 빈 배경 탭 선택 해제) | 줄 위치를 유지한 채 고치고, 줄바꿈이 필요한 전체 편집은 `전체 텍스트` 탭이 맡는다(줄 수 변경 시 뒤쪽 위치 밀림 안내). 넓은 단 간격(≥ 3.0×)은 별도 박스로 나뉜다 | `OcrOverlayEditor`, `OcrTextModal`, `ocrTextEdit.ts` |
 | OCR 호출 | 브라우저 → Google Vision 직접 POST(BYOK) | 키가 요청 URL 에 실리므로 메모리 밖(저장소 · 로그)에 남기지 않는다. 인터넷과 사용자 GCP 키 · Cloud Vision API 활성화가 필요하다 | `ocr.ts`, `taskQueue.ts` 주석 |
 | OCR 동시성(Google) | 최대 5병렬 슬라이딩 윈도우 · 30초 타임아웃 | 큰 목록에서 429(요청 한도 초과)가 나면 실패 항목만 선택 재시도. 1장이 끝나면 곧바로 다음을 시작해 처리량 유지 | `OCR_MAX_CONCURRENCY`, `TaskQueue` |
 | 대용량 목록 UI | 상태 필터 칩 · 커버 배지 오류 · 지연 렌더 · 라이브 재투입 · 실행 중 실패 항목 자동 선택 | 1,000장 이상에서도 실패 · 진행 항목만 추려 볼 수 있다. 실패 상세는 배지 라벨 + 재시도 피커 | `OcrTaskGrid`, `OcrRetryPicker`, `OcrStep` |
@@ -406,14 +410,14 @@ sequenceDiagram
 
 ## 9. 예정 · 미구현 (PDF · 텍스트 인식 범위)
 
-[`../architecture.md`](../architecture.md) · 요구사항에만 있고 현재(`303a6b7`) 코드에 없는 항목:
+[`../architecture.md`](../architecture.md) · 요구사항에만 있고 현재(`65c1bf7`) 코드에 없는 항목:
 
 | 항목 | 상태 | 비고 |
 | --- | --- | --- |
 | Word ↔ PDF 변환 | **미구현(1차 MVP 제외)** | 요구사항 `FR-004` |
 | LLM OCR 보조 | **미구현** | 요구사항 `FR-020` |
 | 텍스트가 이미 내장된 PDF 의 텍스트 레이어 추출 | **미구현** | 설계 메모에는 `pdfjs-dist` 로 바로 추출할 수 있다고 적혀 있으나 코드에 `getTextContent` 사용처가 없다 — OCR 은 무료 로컬(Tesseract.js) 또는 Vision 호출이다 |
-| OCR 결과를 화면 이미지 위 오버레이로 보기 · 편집 | **구현됨(2027-01-01)** | `OcrTextModal` 의 **이미지에서 수정** 탭 → `OcrOverlayEditor`(전체화면 · 기본 4배 · 원문 보기 · 박스 추가/이동/크기/글씨/삭제) |
+| OCR 결과를 화면 이미지 위 오버레이로 보기 · 편집 | **구현됨(2027-01-01 ~ 2027-01-02)** | `OcrTextModal` 의 **이미지에서 수정** 탭 → `OcrOverlayEditor`(전체화면 · 기본 4배 · 핀치 줌 100~400% · 원문 보기 · 박스 추가/이동(0.8초 꾹 누르기 · 6점 손잡이)/크기/글씨(`A−/A+` 높이 연동)/삭제 · 빈 배경 탭 선택 해제) |
 | Google Drive 동기화 · 로그인 | **부분 구현 — 프론트 전용 Google OAuth(GIS)** | API 키 `drive.appdata` 동기화 · 완성 PDF `drive.file` 저장은 프론트에서 구현됐고, 백엔드 세션 · `PROCESSING_LOGS` 저장은 예정이다. PDF · OCR 처리는 로그인을 쓰지 않는다 |
 | 광고 · 월 구독 수익화 | **보류** | 무료 공개 유지 |
 | PDF 병합 · 분할 · 회전 · 페이지 삭제(기존 PDF 편집) | **미구현** | 로드맵 1단계 설계에만 있고, 현재 구현은 이미지 → PDF 조립과 PDF → 이미지 변환이다 |
@@ -433,6 +437,12 @@ PNG · JPG 는 이미 압축된 포맷이라 다시 압축해도 이득이 거�
 
 **Q. 왜 무료 OCR 은 모바일 2 · 데스크톱 4 병렬이고, 화면을 벗어나면 멈추나?**
 무료 OCR 은 브라우저 안에서 Tesseract.js 워커가 실제로 계산하므로 기기 메모리 · 코어 수에 맞춰 병렬 수를 제한한다(`deviceMemory <= 4GB` 나 터치 기기는 최대 2, 데스크톱은 최대 4 · 코어 수 − 1). 탭이 백그라운드로 내려가면 브라우저가 워커를 멈출 수 있어, 실행 중에는 화면 이탈 주의 배너를 띄운다.
+
+**Q. 왜 무료 OCR 은 `PSM.AUTO` 이고, 줄 박스 높이를 따로 보정하나?**
+`PSM.AUTO('3')` 는 단일 단락을 가정하지 않고 단 · 표 · 블록 레이아웃을 자동으로 나누어 2단 문서 · 표에서 줄 순서가 뒤섞이는 문제를 줄인다. Tesseract 가 돌려주는 줄 상자는 제목 · 기호 같은 큰 단어 때문에 줄 높이가 부풀려지거나 납작한 단어가 섞이므로, `normalizeTesseractLineBoxes` 가 줄 단어 높이 중앙값을 기준으로 부풀려진 줄을 줄이고(`× 1.35` 초과 → `× 1.15`) 납작한 단어를 올리며(`× 0.8` 미만 → 중앙값), 세로 중심(`medianWordCenterY`)은 고정한다. 큰 제목은 단어 자체가 커서 중앙값이 커지는 만큼 보존되고, 화면 편집기 박스가 원본 글자 위치에 1:1 로 붙는다.
+
+**Q. 2단 문서의 왼쪽·오른쪽 단이 한 줄 박스로 붙어 나오면?**
+편집한 줄을 원본 단어 상자에 다시 매핑할 때 `splitWordsByWideGap` 이 단어 사이 가로 여백이 줄 단어 높이 중앙값의 **3배(`COLUMN_GAP_RATIO = 3`)** 이상인 곳을 단 간격으로 보고 별도 박스로 나눈다. 일반 띄어쓰기는 1배 미만이라 쪼개지 않는다.
 
 **Q. 왜 Vision 요청에 언어 힌트를 보내지 않나?**
 `createOcrTask` 는 `features: [{ type: 'DOCUMENT_TEXT_DETECTION' }]` 만 보내고 `imageContext`(languageHints)를 보내지 않는다 — Vision 이 이미지의 언어를 스스로 판별하게 두었다. 인식 언어는 자동이다.
