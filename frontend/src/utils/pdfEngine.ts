@@ -51,9 +51,9 @@ export async function loadOcrFont(): Promise<ArrayBuffer> {
 export async function buildPdfFromImages(input: BuildPdfInput): Promise<BuildPdfOutput> {
   const { items, options, ocrPages = [], fontBytes } = input;
   const pdf = await PDFDocument.create();
-  pdf.setTitle('PDF OCR Studio');
-  pdf.setProducer('PDF OCR Studio (browser, pdf-lib)');
-  pdf.setCreator('PDF OCR Studio');
+  pdf.setTitle('Oxstone PDF OCR');
+  pdf.setProducer('Oxstone PDF OCR (browser, pdf-lib)');
+  pdf.setCreator('Oxstone PDF OCR');
   pdf.setCreationDate(new Date());
 
   let ocrFont: PDFFont | null = null;

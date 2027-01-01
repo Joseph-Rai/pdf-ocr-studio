@@ -7,7 +7,7 @@ import FeedbackModal from './FeedbackModal';
 type FooterCurrent = 'guide' | 'privacy' | 'terms';
 
 interface AppFooterProps {
-  /** `brand`: ‘PDF OCR Studio’ 이름을 앞에 두는 메인 하단 스타일 · `plain`: 링크만 (가이드 · 약관 하단) */
+  /** `brand`: ‘Oxstone PDF OCR’ 이름을 앞에 두는 메인 하단 스타일 · `plain`: 링크만 (가이드 · 약관 하단) */
   variant?: 'brand' | 'plain';
   /** 지금 보고 있는 페이지의 링크를 진하게 표시한다 (`aria-current="page"`). */
   current?: FooterCurrent;
@@ -48,7 +48,7 @@ export default function AppFooter({
     >
       {variant === 'brand' && (
         <>
-          <span className="font-semibold text-slate-400">PDF OCR Studio</span>
+          <span className="font-semibold text-slate-400">Oxstone PDF OCR</span>
           <span aria-hidden>·</span>
         </>
       )}

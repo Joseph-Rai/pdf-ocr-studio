@@ -12,7 +12,7 @@ export interface FeedbackModalProps {
 
 /** 피드백을 받는 운영자 이메일 — 모달이 열릴 때만 화면(DOM)에 렌더링한다. */
 const FEEDBACK_EMAIL = 'oxstone7@gmail.com';
-const MAILTO_HREF = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent('[PDF OCR Studio] Feedback')}`;
+const MAILTO_HREF = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent('[Oxstone PDF OCR] Feedback')}`;
 const GITHUB_ISSUES_URL = 'https://github.com/Joseph-Rai/pdf-ocr-studio/issues/new';
 
 type CopyState = 'idle' | 'ok' | 'fail';

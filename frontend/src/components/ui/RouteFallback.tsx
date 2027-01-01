@@ -8,7 +8,7 @@ export default function RouteFallback({ fullPage = false }: { fullPage?: boolean
   return (
     <div
       role="status"
-      aria-label="PDF OCR Studio"
+      aria-label="Oxstone PDF OCR"
       className={cn(
         'flex w-full items-center justify-center',
         fullPage ? 'min-h-screen bg-slate-50 px-4' : 'min-h-[46vh] px-4 py-16',

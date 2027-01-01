@@ -501,10 +501,10 @@ export interface DriveUploadResult {
 }
 
 // ---------------------------------------------------------------------------
-// 완성 파일 전용 저장 폴더(`PDF OCR Studio`)
+// 완성 파일 전용 저장 폴더(`Oxstone PDF OCR`)
 // ---------------------------------------------------------------------------
 
-export const DRIVE_APP_FOLDER_NAME = 'PDF OCR Studio';
+export const DRIVE_APP_FOLDER_NAME = 'Oxstone PDF OCR';
 const FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
 
 /**
@@ -520,7 +520,7 @@ export function clearDriveFolderCache(): void {
 }
 
 /**
- * `drive.file` 스코프로 `PDF OCR Studio` 폴더를 찾고, 없으면 만든다.
+ * `drive.file` 스코프로 `Oxstone PDF OCR` 폴더를 찾고, 없으면 만든다.
  * 이 앱이 만든 폴더만 조회되므로 사용자의 다른 폴더는 건드리지 않는다.
  */
 export async function findOrCreateAppFolder(token: string): Promise<string> {
@@ -552,7 +552,7 @@ export async function findOrCreateAppFolder(token: string): Promise<string> {
 }
 
 /**
- * 완성 파일(PDF · ZIP)을 `drive.file` 스코프로 Google Drive의 `PDF OCR Studio` 폴더에 업로드한다.
+ * 완성 파일(PDF · ZIP)을 `drive.file` 스코프로 Google Drive의 `Oxstone PDF OCR` 폴더에 업로드한다.
  * (이 앱이 만든 파일만 접근하는 최소 권한 — 사용자의 다른 Drive 파일은 읽지 않는다.)
  * - 폴더 ID는 메모리에 캐시해 두고, 두 번째 업로드부터는 폴더 조회 없이 재사용한다.
  * - 토큰이 401이면 캐시를 비우고 그대로 올려보낸다(호출부가 새 토큰으로 1회 재시도).

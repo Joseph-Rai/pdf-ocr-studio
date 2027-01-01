@@ -217,7 +217,7 @@ export default function GuideArticleLayout({
   // 문서 <title> · 메타 설명 · canonical · OG 를 이 글에 맞춘다(떠나면 원래대로).
   useEffect(() => {
     setDocumentMetaOverride({
-      title: `${title} | PDF OCR Studio`,
+      title: `${title} | Oxstone PDF OCR`,
       description: summary,
     });
     window.scrollTo(0, 0);
@@ -298,7 +298,7 @@ export default function GuideArticleLayout({
                   <Clock className="h-3.5 w-3.5" aria-hidden />
                   {t('guide.card.readingTime', { 0: entry.readingMinutes })}
                 </span>
-                <span>PDF OCR Studio</span>
+                <span>Oxstone PDF OCR</span>
               </div>
             </header>
 

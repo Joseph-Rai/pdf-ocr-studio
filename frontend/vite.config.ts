@@ -57,8 +57,8 @@ export default defineConfig({
       includeAssets: ['favicon.ico', 'apple-touch-icon.png'],
       manifest: {
         id: '/',
-        name: 'PDF OCR Studio',
-        short_name: 'PDF OCR',
+        name: 'Oxstone PDF OCR',
+        short_name: 'Oxstone OCR',
         description:
           '이미지 → PDF, PDF → 이미지 변환과 텍스트 인식을 브라우저에서 바로 처리하는 무료 도구',
         theme_color: '#2563EB',

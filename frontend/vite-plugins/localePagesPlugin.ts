@@ -73,7 +73,8 @@ function buildJsonLd(page: LocalePageDef, messages: Record<string, string>): str
   const webApp = {
     '@context': 'https://schema.org',
     '@type': 'WebApplication',
-    name: 'PDF OCR Studio',
+    name: 'Oxstone PDF OCR',
+    alternateName: 'Oxstone OCR',
     url: `${SITE_ORIGIN}${page.prefix}`,
     description: tr('meta.description'),
     applicationCategory: 'UtilitiesApplication',
@@ -137,10 +138,10 @@ function buildGuideArticleJsonLd(
     url,
     mainEntityOfPage: { '@type': 'WebPage', '@id': url },
     image: `${SITE_ORIGIN}/og-image.png`,
-    author: { '@type': 'Organization', name: 'PDF OCR Studio', url: `${SITE_ORIGIN}/` },
+    author: { '@type': 'Organization', name: 'Oxstone PDF OCR', url: `${SITE_ORIGIN}/` },
     publisher: {
       '@type': 'Organization',
-      name: 'PDF OCR Studio',
+      name: 'Oxstone PDF OCR',
       url: `${SITE_ORIGIN}/`,
       logo: {
         '@type': 'ImageObject',
@@ -155,7 +156,7 @@ function buildGuideArticleJsonLd(
     '@context': 'https://schema.org',
     '@type': 'BreadcrumbList',
     itemListElement: [
-      { '@type': 'ListItem', position: 1, name: 'PDF OCR Studio', item: `${SITE_ORIGIN}/` },
+      { '@type': 'ListItem', position: 1, name: 'Oxstone PDF OCR', item: `${SITE_ORIGIN}/` },
       { '@type': 'ListItem', position: 2, name: guideLabel, item: hubUrl },
       { '@type': 'ListItem', position: 3, name: title, item: url },
     ],
@@ -192,7 +193,7 @@ function buildGuideHubJsonLd(
     '@context': 'https://schema.org',
     '@type': 'BreadcrumbList',
     itemListElement: [
-      { '@type': 'ListItem', position: 1, name: 'PDF OCR Studio', item: `${SITE_ORIGIN}/` },
+      { '@type': 'ListItem', position: 1, name: 'Oxstone PDF OCR', item: `${SITE_ORIGIN}/` },
       { '@type': 'ListItem', position: 2, name: guideLabel, item: hubUrl },
     ],
   };
@@ -283,7 +284,7 @@ function renderPageHtml(baseHtml: string, options: RenderOptions): string {
           color: #0f172a;
         "
       >
-        <h1 style="font-size: 1.5rem; font-weight: 700; margin: 0 0 0.75rem">PDF OCR Studio</h1>
+        <h1 style="font-size: 1.5rem; font-weight: 700; margin: 0 0 0.75rem">Oxstone PDF OCR</h1>
         <p style="margin: 0 0 0.5rem">${escapeHtml(options.description)}</p>
         <p style="margin: 0; color: #475569">${escapeHtml(options.noscriptNotice)}</p>
       </div>
@@ -326,7 +327,7 @@ export function localePagesPlugin(): Plugin {
         const pageMessages = messages[page.code] ?? messages.ko ?? {};
         const html = renderPageHtml(baseHtml, {
           htmlLang: page.htmlLang,
-          title: pageMessages['meta.title'] ?? 'PDF OCR Studio',
+          title: pageMessages['meta.title'] ?? 'Oxstone PDF OCR',
           description: pageMessages['meta.description'] ?? '',
           canonicalUrl: `${SITE_ORIGIN}${page.prefix}`,
           ogLocale: page.ogLocale,
@@ -347,7 +348,7 @@ export function localePagesPlugin(): Plugin {
       for (const kind of ['privacy', 'terms'] as const) {
         const html = renderPageHtml(baseHtml, {
           htmlLang: 'ko',
-          title: koMessages[`meta.${kind}Title`] ?? 'PDF OCR Studio',
+          title: koMessages[`meta.${kind}Title`] ?? 'Oxstone PDF OCR',
           description: koMessages[`meta.${kind}Description`] ?? '',
           canonicalUrl: `${SITE_ORIGIN}/${kind}/`,
           ogLocale: 'ko_KR',
@@ -371,7 +372,7 @@ export function localePagesPlugin(): Plugin {
         relPath: [...GUIDE_HUB_PATH.split('/').filter(Boolean), 'index.html'],
         html: renderPageHtml(baseHtml, {
           htmlLang: 'ko',
-          title: koMessages['guide.hub.metaTitle'] ?? '활용 가이드 | PDF OCR Studio',
+          title: koMessages['guide.hub.metaTitle'] ?? '활용 가이드 | Oxstone PDF OCR',
           description: koMessages['guide.hub.metaDescription'] ?? '',
           canonicalUrl: hubUrl,
           ogLocale: 'ko_KR',
@@ -394,7 +395,7 @@ export function localePagesPlugin(): Plugin {
           relPath: [...entry.path.split('/').filter(Boolean), 'index.html'],
           html: renderPageHtml(baseHtml, {
             htmlLang: 'ko',
-            title: `${cardTitle} | PDF OCR Studio`,
+            title: `${cardTitle} | Oxstone PDF OCR`,
             description: cardSummary,
             canonicalUrl: `${SITE_ORIGIN}${entry.path}`,
             ogLocale: 'ko_KR',

@@ -20,7 +20,7 @@ export const bookScanArticle: GuideArticle = {
         },
         {
           type: 'paragraph',
-          text: 'PDF OCR Studio는 이 문제를 단계별 보정으로 나눠 처리합니다. 카메라가 문서 네 모서리를 자동으로 찾고, 필요한 보정만 골라 켜면 여러 장도 같은 설정으로 한 번에 정리할 수 있습니다.',
+          text: 'Oxstone PDF OCR은 이 문제를 단계별 보정으로 나눠 처리합니다. 카메라가 문서 네 모서리를 자동으로 찾고, 필요한 보정만 골라 켜면 여러 장도 같은 설정으로 한 번에 정리할 수 있습니다.',
         },
         {
           type: 'list',
@@ -131,7 +131,7 @@ export const bookScanArticle: GuideArticle = {
       blocks: [
         {
           type: 'paragraph',
-          text: '책 한 권을 한 장씩 찍으면 사진이 수십 장 쌓입니다. PDF OCR Studio에서는 이 사진들을 한 화면에서 순서대로 정리합니다. 썸네일을 끌어다 놓으면 순서가 바뀌고, 모바일에서는 길게 눌러 선택한 뒤 한꺼번에 옮길 수 있습니다.',
+          text: '책 한 권을 한 장씩 찍으면 사진이 수십 장 쌓입니다. Oxstone PDF OCR에서는 이 사진들을 한 화면에서 순서대로 정리합니다. 썸네일을 끌어다 놓으면 순서가 바뀌고, 모바일에서는 길게 눌러 선택한 뒤 한꺼번에 옮길 수 있습니다.',
         },
         {
           type: 'list',
@@ -164,7 +164,7 @@ export const bookScanArticle: GuideArticle = {
         },
         {
           type: 'paragraph',
-          text: '완료 화면에서는 PDF 다운로드와 함께 **TXT 저장**으로 전체 텍스트를 받을 수 있고, 원하면 **Google Drive 저장**으로 내 Drive의 PDF OCR Studio 폴더에 올릴 수도 있습니다. 파일은 브라우저 안에서 처리되어 서버로 업로드되지 않습니다.',
+          text: '완료 화면에서는 PDF 다운로드와 함께 **TXT 저장**으로 전체 텍스트를 받을 수 있고, 원하면 **Google Drive 저장**으로 내 Drive의 Oxstone PDF OCR 폴더에 올릴 수도 있습니다. 파일은 브라우저 안에서 처리되어 서버로 업로드되지 않습니다.',
         },
         {
           type: 'paragraph',

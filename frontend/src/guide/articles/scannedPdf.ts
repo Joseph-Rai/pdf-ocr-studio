@@ -5,7 +5,7 @@ export const scannedPdfArticle: GuideArticle = {
   id: 'scannedPdf',
   quickSummary: [
     '스캔 PDF는 페이지가 그림이라 글자를 선택·검색·복사할 수 없습니다.',
-    'PDF OCR Studio에 스캔 PDF를 첨부하면 페이지를 자동으로 풀어 텍스트 인식 후 검색 가능한 PDF로 저장합니다.',
+    'Oxstone PDF OCR에 스캔 PDF를 첨부하면 페이지를 자동으로 풀어 텍스트 인식 후 검색 가능한 PDF로 저장합니다.',
     '인식 방식은 무료 기본(브라우저 처리)과 Google API(고품질) 중 고르거나, 텍스트 인식 없이 진행할 수 있습니다.',
     '틀린 줄은 이미지 위에서 바로 고치고, 결과는 PDF와 .txt로 함께 받을 수 있습니다.',
   ],
@@ -34,7 +34,7 @@ export const scannedPdfArticle: GuideArticle = {
           type: 'callout',
           tone: 'info',
           title: '이 글에서 다루는 것',
-          text: '스캔 PDF 한 부를 PDF OCR Studio에서 검색 가능한 PDF로 바꾸는 전체 순서와, 결과를 확인·수정하는 방법을 차례로 설명합니다.',
+          text: '스캔 PDF 한 부를 Oxstone PDF OCR에서 검색 가능한 PDF로 바꾸는 전체 순서와, 결과를 확인·수정하는 방법을 차례로 설명합니다.',
         },
       ],
     },
@@ -44,7 +44,7 @@ export const scannedPdfArticle: GuideArticle = {
       blocks: [
         {
           type: 'paragraph',
-          text: '준비할 것은 스캔 PDF 파일 하나면 됩니다. PC나 휴대폰 브라우저에서 PDF OCR Studio를 열고, 별도 프로그램을 설치할 필요 없이 바로 시작할 수 있습니다. 이미 따로 찍어 둔 사진(PNG·JPG·WEBP)이 있다면 그것도 그대로 쓸 수 있습니다.',
+          text: '준비할 것은 스캔 PDF 파일 하나면 됩니다. PC나 휴대폰 브라우저에서 Oxstone PDF OCR을 열고, 별도 프로그램을 설치할 필요 없이 바로 시작할 수 있습니다. 이미 따로 찍어 둔 사진(PNG·JPG·WEBP)이 있다면 그것도 그대로 쓸 수 있습니다.',
         },
         {
           type: 'paragraph',
@@ -152,7 +152,7 @@ export const scannedPdfArticle: GuideArticle = {
         },
         {
           type: 'paragraph',
-          text: 'PDF OCR Studio는 무료 · 워터마크 없음 · 회원가입 없음으로 동작합니다. 변환 결과에 워터마크가 붙지 않으니 그대로 보관하거나 인쇄해도 됩니다.',
+          text: 'Oxstone PDF OCR은 무료 · 워터마크 없음 · 회원가입 없음으로 동작합니다. 변환 결과에 워터마크가 붙지 않으니 그대로 보관하거나 인쇄해도 됩니다.',
         },
         {
           type: 'paragraph',
@@ -193,7 +193,7 @@ export const scannedPdfArticle: GuideArticle = {
     {
       question: '변환한 파일은 어디에 저장되나요?',
       answer:
-        '파일은 브라우저에서 만들어져 내 기기로 다운로드됩니다. 서버에는 저장되지 않고, Google Drive 저장을 고른 경우에만 내 Drive의 PDF OCR Studio 폴더에 올라갑니다.',
+        '파일은 브라우저에서 만들어져 내 기기로 다운로드됩니다. 서버에는 저장되지 않고, Google Drive 저장을 고른 경우에만 내 Drive의 Oxstone PDF OCR 폴더에 올라갑니다.',
     },
     {
       question: '요금은 얼마인가요?',

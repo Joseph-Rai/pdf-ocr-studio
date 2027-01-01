@@ -16,7 +16,7 @@ export const freeVsGoogleArticle: GuideArticle = {
       blocks: [
         {
           type: 'paragraph',
-          text: 'PDF OCR Studio의 텍스트 인식 화면에는 두 가지 카드가 있고, 카드마다 **어떤 상황에 맞는지** 한 줄 추천이 붙어 있습니다. **무료 (기본 품질)** 는 API 키 없이 내 브라우저에서 바로 처리하고, **Google API (고품질)** 는 내 Google Cloud Vision API 키로 인쇄체와 손글씨를 인식합니다. 두 방식 모두 결과는 검색 가능한 PDF나 .txt 저장으로 이어집니다.',
+          text: 'Oxstone PDF OCR의 텍스트 인식 화면에는 두 가지 카드가 있고, 카드마다 **어떤 상황에 맞는지** 한 줄 추천이 붙어 있습니다. **무료 (기본 품질)** 는 API 키 없이 내 브라우저에서 바로 처리하고, **Google API (고품질)** 는 내 Google Cloud Vision API 키로 인쇄체와 손글씨를 인식합니다. 두 방식 모두 결과는 검색 가능한 PDF나 .txt 저장으로 이어집니다.',
         },
         {
           type: 'callout',
@@ -156,7 +156,7 @@ export const freeVsGoogleArticle: GuideArticle = {
         },
         {
           type: 'paragraph',
-          text: '**Google API**는 내가 텍스트 인식을 실행할 때만 해당 페이지 이미지를 내 API 키로 Google Cloud Vision에 직접 전송합니다. PDF OCR Studio 서버는 그 요청과 이미지를 받지 않습니다. 전송된 이미지의 처리는 Google Cloud의 개인정보처리방침을 따릅니다.',
+          text: '**Google API**는 내가 텍스트 인식을 실행할 때만 해당 페이지 이미지를 내 API 키로 Google Cloud Vision에 직접 전송합니다. Oxstone PDF OCR 서버는 그 요청과 이미지를 받지 않습니다. 전송된 이미지의 처리는 Google Cloud의 개인정보처리방침을 따릅니다.',
         },
         {
           type: 'list',

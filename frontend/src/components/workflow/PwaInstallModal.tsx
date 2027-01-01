@@ -104,12 +104,12 @@ export default function PwaInstallModal({ onClose }: PwaInstallModalProps) {
         <div className="relative flex items-center gap-3 border-b border-slate-200 px-4 py-4 sm:px-5">
           <img
             src="/pwa-192x192.png"
-            alt="PDF OCR Studio"
+            alt="Oxstone PDF OCR"
             className="h-14 w-14 shrink-0 rounded-2xl object-cover shadow-md shadow-blue-600/25 ring-1 ring-slate-900/5"
           />
           <div className="min-w-0 flex-1">
             <p className="text-[16px] font-bold leading-tight tracking-tight text-slate-900">
-              PDF OCR Studio
+              Oxstone PDF OCR
             </p>
             <p className="mt-1 text-[12.5px] font-semibold text-blue-600">{t('pwa.title')}</p>
           </div>

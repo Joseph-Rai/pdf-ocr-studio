@@ -74,7 +74,7 @@ const NO_BATCH_ITEMS: Record<string, ScanQueueItem> = {};
 
 /** 내보내기 파일명의 기본값(확장자 제외) */
 function defaultBaseName(): string {
-  return `PDF_OCR_Studio_${fileStamp()}`;
+  return `Oxstone_PDF_OCR_${fileStamp()}`;
 }
 
 function SettingBlock({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {

@@ -12,7 +12,7 @@ export default function AppHeader() {
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 md:h-16 md:px-6">
         <Link
           to="/"
-          aria-label="PDF OCR Studio"
+          aria-label="Oxstone PDF OCR"
           className="shrink-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
         >
           <Logo />
