@@ -104,6 +104,10 @@ export interface OcrTaskGridProps {
   onShowAll: () => void;
   /** 인식 완료 타일의 우하단 `T` 버튼을 눌렀을 때 — 인식된 텍스트 모달을 연다 */
   onOpenText?: (fileId: string) => void;
+  /** 실패 항목 선택 모드 — 실패 타일 위에 선택 체크를 띄우고, 탭으로 각각 선택/해제한다 */
+  retrySelecting?: boolean;
+  /** 선택 모드에서 체크된 실패 타일의 파일 ID */
+  retrySelected?: ReadonlySet<string>;
 }
 
 /** 라이브 바둑판 그리드 (상태 필터 적용) + 필터 결과 없음 안내 */
@@ -114,6 +118,8 @@ export default function OcrTaskGrid({
   onErrorTileClick,
   onShowAll,
   onOpenText,
+  retrySelecting = false,
+  retrySelected,
 }: OcrTaskGridProps) {
   const { t } = useTranslation();
   return (
@@ -127,6 +133,8 @@ export default function OcrTaskGrid({
         {visibleTasks.map((task) => {
           const file = fileById.get(task.fileId);
           const isError = task.status === 'error';
+          const selectable = retrySelecting && isError;
+          const selectedForRetry = selectable && Boolean(retrySelected?.has(task.fileId));
           return (
             <li
               key={task.fileId}
@@ -135,22 +143,33 @@ export default function OcrTaskGrid({
               data-status={task.status}
               data-file-id={task.fileId}
               data-order={task.order}
+              data-selected={selectable ? (selectedForRetry ? 'true' : 'false') : undefined}
             >
               <button
                 type="button"
                 disabled={!isError}
+                role={selectable ? 'checkbox' : undefined}
+                aria-checked={selectable ? selectedForRetry : undefined}
                 aria-label={
-                  isError && task.error
-                    ? t('ocr.tile.ariaError', {
+                  selectable
+                    ? t('ocr.retryPicker.aria', {
                         0: task.order,
                         1: task.fileName,
-                        2: shortErrorText(task.error),
+                        2: selectedForRetry
+                          ? t('ocr.retryPicker.ariaDeselect')
+                          : t('ocr.retryPicker.ariaSelect'),
                       })
-                    : t('ocr.tile.ariaStatus', {
-                        0: task.order,
-                        1: task.fileName,
-                        2: taskStatusLabel(task.status),
-                      })
+                    : isError && task.error
+                      ? t('ocr.tile.ariaError', {
+                          0: task.order,
+                          1: task.fileName,
+                          2: shortErrorText(task.error),
+                        })
+                      : t('ocr.tile.ariaStatus', {
+                          0: task.order,
+                          1: task.fileName,
+                          2: taskStatusLabel(task.status),
+                        })
                 }
                 onClick={() => {
                   if (!isError) return;
@@ -159,13 +178,17 @@ export default function OcrTaskGrid({
                 className={cn(
                   'group relative block w-full overflow-hidden rounded-xl border-2 bg-white text-left shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
                   isError ? 'cursor-pointer' : 'cursor-default',
-                  task.status === 'error'
-                    ? 'border-red-300'
-                    : task.status === 'running'
-                      ? 'border-emerald-300'
-                      : task.status === 'success'
-                        ? 'border-emerald-200'
-                        : 'border-slate-200',
+                  selectable
+                    ? selectedForRetry
+                      ? 'border-blue-500 ring-2 ring-blue-500/20'
+                      : 'border-slate-200 opacity-60 hover:opacity-100'
+                    : task.status === 'error'
+                      ? 'border-red-300'
+                      : task.status === 'running'
+                        ? 'border-emerald-300'
+                        : task.status === 'success'
+                          ? 'border-emerald-200'
+                          : 'border-slate-200',
                 )}
               >
                 <div className="relative aspect-[16/10] overflow-hidden bg-slate-100 sm:aspect-[4/3]">
@@ -231,6 +254,21 @@ export default function OcrTaskGrid({
                   >
                     {task.order}
                   </span>
+
+                  {/* 실패 항목 선택 모드: 우상단 선택 체크 (파란 원) */}
+                  {selectable && (
+                    <span
+                      data-testid="retry-check"
+                      className={cn(
+                        'absolute right-1.5 top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-full border-2 shadow-sm transition-colors',
+                        selectedForRetry
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-white/90 bg-white/80 text-transparent',
+                      )}
+                    >
+                      <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />
+                    </span>
+                  )}
 
                   {/* 성공: 커버 벗겨짐 + 우상단 작은 녹색 체크 배지 */}
                   {task.status === 'success' && (

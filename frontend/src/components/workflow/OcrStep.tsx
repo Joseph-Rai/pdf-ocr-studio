@@ -17,7 +17,6 @@ import Button from '../ui/Button';
 import MobileActionBar from '../ui/MobileActionBar';
 import StickyActionBar from './StickyActionBar';
 import OcrSettingsBar, { OcrRunBar } from './ocr/OcrSettingsBar';
-import OcrRetryPicker from './ocr/OcrRetryPicker';
 import OcrTextModal from './ocr/OcrTextModal';
 import OcrToolPrepareToast from './ocr/OcrToolPrepareToast';
 import OcrTaskGrid, { OcrFilterBar, type OcrFilter, type OcrTaskView } from './ocr/OcrTaskGrid';
@@ -100,6 +99,8 @@ export default function OcrStep() {
   const [filter, setFilter] = useState<OcrFilter>('all');
   const [retryPickerOpen, setRetryPickerOpen] = useState(false);
   const [retrySelected, setRetrySelected] = useState<Set<string>>(() => new Set());
+  /** 실패 항목 선택 모드에 들어가기 전의 상태 필터 — 취소하면 이 필터로 되돌린다 */
+  const filterBeforeRetryRef = useRef<OcrFilter>('all');
   const [showBackToTop, setShowBackToTop] = useState(false);
   /** `T` 버튼으로 인식된 텍스트 모달을 열어 둔 파일 ID */
   const [textModalFileId, setTextModalFileId] = useState<string | null>(null);
@@ -265,6 +266,15 @@ export default function OcrStep() {
     }
     knownFailedRef.current = new Set(currentIds);
   }, [failedTasks, retryPickerOpen]);
+
+  // 선택 모드가 열린 뒤 실패 항목이 하나도 남지 않으면(모두 재시도로 빠짐 등) 선택 모드를 닫는다.
+  useEffect(() => {
+    if (!retryPickerOpen || failedTasks.length > 0) return;
+    setRetryPickerOpen(false);
+    setRetrySelected(new Set());
+    knownFailedRef.current = new Set();
+    setFilter((prev) => (prev === 'error' ? 'all' : prev));
+  }, [retryPickerOpen, failedTasks.length]);
 
   const active = tasks.length > 0;
   const busy = counts.running > 0 || counts.queued > 0;
@@ -605,13 +615,36 @@ export default function OcrStep() {
     showLangNotice(result.blocked);
   };
 
-  /** 실패 항목 재시도: 실패한 항목만 모은 선택 바둑판을 열고 기본 전체 선택한다. (실행 중에도 열 수 있다) */
+  /**
+   * 실패 항목 선택 재시도 모드 — 메인 바둑판 자체를 `실패` 필터로 전환해 실패한 항목만 보여 주고
+   * 모든 실패 항목을 기본 선택한다. (실행 중에도 열 수 있다)
+   */
   const openRetryPicker = () => {
     const failedIds = failedTasks.map((task) => task.fileId);
     if (failedIds.length === 0) return;
     knownFailedRef.current = new Set(failedIds);
     setRetrySelected(new Set(failedIds));
     setRetryPickerOpen(true);
+    filterBeforeRetryRef.current = filter;
+    setFilter('error');
+  };
+
+  /** 선택 모드 취소 — 선택을 비우고 보기 필터를 열기 전으로 되돌린다. */
+  const closeRetryPicker = () => {
+    setRetryPickerOpen(false);
+    setRetrySelected(new Set());
+    knownFailedRef.current = new Set();
+    setFilter(filterBeforeRetryRef.current);
+  };
+
+  /** 상태 필터 칩 변경 — 선택 모드에서 실패 외 필터를 고르면 선택 모드를 닫는다. */
+  const handleFilterChange = (next: OcrFilter) => {
+    if (retryPickerOpen && next !== 'error') {
+      setRetryPickerOpen(false);
+      setRetrySelected(new Set());
+      knownFailedRef.current = new Set();
+    }
+    setFilter(next);
   };
 
   const toggleRetrySelection = (fileId: string) => {
@@ -645,10 +678,16 @@ export default function OcrStep() {
       setError(t('ocr.error.retryUnavailable'));
       return;
     }
-    queue.retryFailed(keys);
+    const started = queue.retryFailed(keys);
+    if (started.length === 0) {
+      setError(t('ocr.error.retryUnavailable'));
+      return;
+    }
     setRetryPickerOpen(false);
     setRetrySelected(new Set());
     knownFailedRef.current = new Set();
+    // 재시도한 타일이 그 자리에서 스피너로 바뀌는 게 보이도록 전체 보기로 복귀한다.
+    setFilter('all');
   };
 
   /** 성공한 항목만 유지한 채 다음 단계(변환 설정)로 이동한다. */
@@ -831,7 +870,7 @@ export default function OcrStep() {
               </div>
 
               {/* 상태 필터 칩 — 1,000장 중 실패·진행 중 항목만 바로 추려 본다 */}
-              <OcrFilterBar filter={filter} filterCounts={filterCounts} onFilterChange={setFilter} />
+              <OcrFilterBar filter={filter} filterCounts={filterCounts} onFilterChange={handleFilterChange} />
 
               {/* 주요 액션 버튼 — 주 버튼(건너뛰기 · 인식 중 · 다음 단계)은 모바일에서 하단 바가 맡고, 여기는 데스크톱(md 이상)과 실패 재시도만 둔다 */}
               <div className="flex flex-wrap items-center gap-1.5">
@@ -914,13 +953,35 @@ export default function OcrStep() {
                     </Button>
                   </>
                 )}
-                {hasFailures && retryPickerOpen && (
-                  <>
+                {retryPickerOpen && (
+                  <div
+                    data-testid="ocr-retry-bar"
+                    className="flex w-full flex-wrap items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/80 px-2.5 py-2"
+                  >
+                    <p className="mr-auto inline-flex min-w-0 items-center gap-1.5 text-[11.5px] font-semibold text-blue-800">
+                      <RotateCcw className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />
+                      <span data-testid="retry-selection-count" className="break-keep">
+                        {t('ocr.retryPicker.count', {
+                          0: failedTasks.length,
+                          1: selectedRetryCount,
+                        })}
+                      </span>
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="retry-toggle-all"
+                      onClick={toggleAllRetries}
+                      className="inline-flex h-8 shrink-0 items-center rounded-lg border border-slate-200 bg-white px-2.5 text-[11.5px] font-semibold text-slate-600 shadow-sm transition-colors hover:border-blue-200 hover:text-blue-600"
+                    >
+                      {allRetriesSelected
+                        ? t('ocr.retryPicker.clearAll')
+                        : t('ocr.retryPicker.selectAll')}
+                    </button>
                     <Button
                       variant="secondary"
                       size="sm"
                       data-testid="ocr-retry-cancel-top"
-                      onClick={() => setRetryPickerOpen(false)}
+                      onClick={closeRetryPicker}
                       icon={<X className="h-3.5 w-3.5" aria-hidden />}
                     >
                       {t('action.cancel')}
@@ -934,7 +995,7 @@ export default function OcrStep() {
                     >
                       {t('ocr.retry.start', { 0: selectedRetryCount })}
                     </Button>
-                  </>
+                  </div>
                 )}
               </div>
             </div>
@@ -997,31 +1058,19 @@ export default function OcrStep() {
 
         {!enginePickerOpen && (
           <>
-            {/* 실패 항목 선택 재시도 바둑판 — 메인 바둑판 위쪽에서 바로 열린다 */}
-            {active && retryPickerOpen && failedTasks.length > 0 && (
-              <OcrRetryPicker
-                failedTasks={failedTasks}
-                fileById={fileById}
-                retrySelected={retrySelected}
-                selectedRetryCount={selectedRetryCount}
-                allRetriesSelected={allRetriesSelected}
-                onToggleAll={toggleAllRetries}
-                onToggleSelection={toggleRetrySelection}
-                onCancel={() => setRetryPickerOpen(false)}
-                onRetrySelected={handleRetrySelected}
-              />
-            )}
-
-            {/* 실행 전에는 원본 썸네일만(idle · T 배지 없음), 실행 중에는 타일 위 T 스피너 커버, 완료되면 T 버튼 */}
+            {/* 실행 전에는 원본 썸네일만(idle · T 배지 없음), 실행 중에는 타일 위 T 스피너 커버, 완료되면 T 버튼.
+                실패 항목 선택 모드에서는 메인 바둑판 자체가 실패 항목만 걸러 보여 주고 각 타일을 선택/해제한다. */}
             <OcrTaskGrid
               visibleTasks={gridTasks}
               filter={active ? filter : 'all'}
               fileById={fileById}
+              retrySelecting={retryPickerOpen}
+              retrySelected={retrySelected}
               onErrorTileClick={(fileId) => {
                 if (retryPickerOpen) toggleRetrySelection(fileId);
                 else openRetryPicker();
               }}
-              onShowAll={() => setFilter('all')}
+              onShowAll={() => handleFilterChange('all')}
               onOpenText={active ? (fileId) => setTextModalFileId(fileId) : undefined}
             />
 
