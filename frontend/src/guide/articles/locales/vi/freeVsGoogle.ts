@@ -124,32 +124,30 @@ export const freeVsGoogleArticle: GuideArticle = {
       id: 'edit-result',
       title: 'Sửa kết quả ngay trên ảnh — cách dùng trình chỉnh sửa phủ lên ảnh',
       blocks: [
-        {
-          type: 'paragraph',
-          text: 'Dù dùng cách nào, khi nhận dạng xong bạn có thể sửa kết quả ngay ở thẻ **Xem văn bản đã nhận dạng** → **Sửa trên ảnh** của trang. Trên ảnh gốc mỗi dòng được nhận dạng có một khung văn bản; chạm vào khung là sửa chữ ngay tại chỗ.',
-        },
-        {
-          type: 'list',
-          items: [
-            '**Toàn màn hình · phóng 4× mặc định**: tài liệu dày đặc cũng mở ở độ phóng đủ lớn để khung dòng hiện đúng chiều cao dòng thật, và − · 400% · + đổi mức phóng (100 · 150 · 200 · 300 · 400%). **Chụm/xòe hai ngón tay** chỉnh liên tục 100%~400%, khi phóng to thì kéo màn hình để di chuyển.',
-            '**Sửa chữ**: chạm vào khung văn bản để sửa một dòng ngay tại chỗ. **Không thể nhấn Enter hay xuống dòng** — muốn tách dòng thì dùng thẻ Toàn bộ văn bản.',
-            '**Xem bản gốc**: chỉ **trong lúc giữ nút** khung mới mờ đi để lộ chữ gốc để đối chiếu. Thả tay ra là trở lại như cũ, thanh điều khiển và vị trí thao tác giữ nguyên.',
-            '**Bỏ chọn**: chạm vào **chỗ trống bên ngoài khung** là bỏ chọn.',
-            '**Thêm · xóa khung**: **+ Khung** thêm khung văn bản mới vào giữa màn hình đang thấy, khung đang chọn thì xóa bằng nút **thùng rác**.',
-            '**Di chuyển vị trí**: **giữ khung 1 giây rồi kéo** (trên điện thoại · thực tế 0,8 giây), hoặc kéo ngay **tay nắm 6 chấm** bên trái khung đang chọn (máy tính). Khi giữ sẽ không hiện menu nhấn giữ của điện thoại (Chọn tất cả).',
-            '**Đổi kích thước**: kéo **góc dưới bên phải** của khung đang chọn để đổi kích thước.',
-            '**Cỡ chữ (A− · A+)**: chỉnh cỡ chữ theo bước 0,1 **thì chiều cao khung cũng thay đổi cùng tỷ lệ và tâm dọc giữ nguyên**.',
-            '**Xem lại cách dùng**: nhấn nút **?** để xem lại cách chạm khung · di chuyển · chỉnh kích thước và cỡ chữ · thêm và xóa khung · so với bản gốc.',
-            '**Thẻ Toàn bộ văn bản**: dùng khi sửa cả tài liệu một lần. Khi số dòng thay đổi, văn bản phía sau có thể bị lệch nên sẽ hiện thông báo; tài liệu dày đặc thì sửa trên ảnh an toàn hơn.',
-          ],
-        },
-        {
-          type: 'callout',
-          tone: 'tip',
-          title: 'Nội dung đã sửa được lưu nguyên vẹn',
-          text: 'Nội dung sửa trên ảnh được phản ánh trực tiếp vào PDF có thể tìm kiếm và khi lưu .txt.',
-        },
-      ],
+          {
+            type: 'paragraph',
+            text: 'Khi nhận dạng xong, sửa kết quả ngay ở thẻ **Xem văn bản đã nhận dạng** → **Sửa trên ảnh** của trang. Trình chỉnh sửa toàn màn hình mở với **độ phóng 4× (400%) mặc định**, trên ảnh gốc mỗi dòng được nhận dạng có một khung văn bản để sửa ngay tại chỗ.',
+          },
+          {
+            type: 'list',
+            items: [
+              '**Sửa theo từng dòng**: chạm vào khung để sửa một dòng ngay tại chỗ, giữ **Xem bản gốc** để đối chiếu với chữ gốc.',
+              '**Cỡ chữ và chiều cao liên kết**: chỉnh cỡ chữ theo bước 0,1 bằng **A− · A+** thì chiều cao khung cũng thay đổi cùng tỷ lệ và tâm dọc giữ nguyên.',
+              '**Thêm · di chuyển · xóa khung**: **+ Khung** để thêm khung, giữ 0,8 giây hoặc tay nắm 6 chấm để di chuyển, kéo góc dưới bên phải để đổi kích thước, thùng rác để xóa.',
+              '**Xuống dòng ở thẻ Toàn bộ văn bản**: trình chỉnh sửa trên ảnh có một khung cho mỗi dòng nên không nhập Enter hay xuống dòng được; muốn đổi số dòng hãy dùng thẻ **Toàn bộ văn bản**.',
+            ],
+          },
+          {
+            type: 'paragraph',
+            text: 'Hướng dẫn từng bước bằng ảnh chụp màn hình thật: [Trình chỉnh sửa phủ lên ảnh chi tiết →](/guide/ocr-overlay-editor/)',
+          },
+          {
+            type: 'callout',
+            tone: 'tip',
+            title: 'Nội dung đã sửa được lưu nguyên vẹn',
+            text: 'Nội dung sửa trên ảnh được phản ánh trực tiếp vào PDF có thể tìm kiếm và khi lưu .txt.',
+          },
+        ],
     },
     {
       id: 'privacy',

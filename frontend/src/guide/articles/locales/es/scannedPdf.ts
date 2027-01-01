@@ -109,46 +109,30 @@ export const scannedPdfArticle: GuideArticle = {
       id: 'overlay-edit',
       title: 'Corregir el texto reconocido directamente sobre la imagen — cómo usar el editor superpuesto',
       blocks: [
-        {
-          type: 'paragraph',
-          text: 'Cuando termina el reconocimiento es importante revisar con los ojos el texto de cada página. Abre **Ver texto reconocido** en la página para ver el contenido reconocido, y en la pestaña **Editar en la imagen** el editor a pantalla completa se abre con **4× (400%) de zoom por defecto**. Sobre la imagen original hay un cuadro de texto por cada línea reconocida; toca un cuadro y corrige solo las letras de esa línea allí mismo.',
-        },
-        {
-          type: 'paragraph',
-          text: 'Este método mantiene la posición de las líneas tal cual. Las letras corregidas quedan justo donde estaban, así que en el PDF buscable que crees después, al buscar una palabra la posición original no se descuadra. Basta con señalar y corregir lo que suele fallar: números, fechas, nombres.',
-        },
-        {
-          type: 'heading',
-          text: 'Cómo usar el editor — según lo que quieras hacer',
-        },
-        {
-          type: 'table',
-          headers: ['Lo que quieres hacer', 'Cómo hacerlo'],
-          rows: [
-            ['Ampliar · reducir', 'Cambia el zoom con − · 400% · + (100 · 150 · 200 · 300 · 400%), o **pellizca con dos dedos** sobre el lienzo para ajustar de forma continua del 100 % al 400 %. Con el zoom ampliado, arrastra el lienzo para desplazarte.'],
-            ['Corregir letras', 'Toca un cuadro de texto y edita esa línea allí mismo. **No se admiten Enter ni saltos de línea**; para dividir líneas, usa la pestaña Texto completo.'],
-            ['Comparar con el original', 'Solo **mientras mantienes pulsado Ver original** los cuadros se aclaran y dejan ver las letras originales. Al soltar vuelve al estado normal, y la barra de controles y la posición de edición no se mueven.'],
-            ['Quitar la selección', 'Toca un **espacio vacío fuera de los cuadros** y se deselecciona.'],
-            ['Añadir · eliminar cuadros', 'Con **+ Cuadro** se añade un cuadro de texto nuevo en el centro de la vista actual, y con el botón de **papelera** se elimina el cuadro seleccionado.'],
-            ['Mover de posición', '**Mantén pulsado un cuadro 1 segundo y arrástralo** (en móvil · 0,8 s en la práctica), o arrastra directamente el **tirador de 6 puntos** a la izquierda del cuadro seleccionado (PC). Al mantener pulsado no aparece el menú de pulsación larga del teléfono (Seleccionar todo).'],
-            ['Cambiar tamaño', 'Arrastra la **esquina inferior derecha** del cuadro seleccionado para cambiar su tamaño.'],
-            ['Tamaño de letra', 'Ajusta el tamaño de la letra en pasos de 0,1 con **A− · A+**. **La altura del cuadro cambia en la misma proporción y el centro vertical se mantiene**, así que la letra no se sale del centro de la línea original aunque crezca.'],
-            ['Ver de nuevo cómo se usa', 'Pulsa **?** para repasar cómo tocar un cuadro · mover · cambiar tamaño y letra · añadir y eliminar cuadros · comparar con el original.'],
-          ],
-        },
-        {
-          type: 'callout',
-          tone: 'info',
-          title: 'Si necesitas saltos de línea, usa la pestaña Texto completo',
-          text: 'El editor sobre la imagen tiene un cuadro por línea, así que no admite Enter ni saltos de línea. Si necesitas cambiar el número de líneas, edita en la pestaña **Texto completo**. Cuando cambia el número de líneas aparece un aviso de que el texto posterior puede desplazarse una posición; en documentos densos es más seguro editar en la imagen.',
-        },
-        {
-          type: 'callout',
-          tone: 'warn',
-          title: 'En documentos importantes, compara con el original',
-          text: 'El reconocimiento de texto no garantiza un 100 % de precisión. Antes de guardar contratos, justificantes o registros de trabajo donde la precisión importa, compara una vez con el original.',
-        },
-      ],
+          {
+            type: 'paragraph',
+            text: 'Cuando termina el reconocimiento, abre **Ver texto reconocido** en la página y la pestaña **Editar en la imagen** para corregir el resultado al instante. El editor a pantalla completa se abre con **4× (400%) de zoom por defecto**, con un cuadro de texto por cada línea reconocida sobre la imagen original, y editas ahí mismo.',
+          },
+          {
+            type: 'list',
+            items: [
+              '**Edición línea por línea**: toca un cuadro para corregir una línea allí mismo y mantén pulsado **Ver original** para comparar con las letras originales.',
+              '**Letra y altura vinculadas**: ajustar la letra en pasos de 0,1 con **A− · A+** cambia la altura del cuadro en la misma proporción y mantiene el centro vertical.',
+              '**Añadir · mover · eliminar cuadros**: con **+ Cuadro** añades un cuadro, lo mueves manteniendo pulsado 0,8 s o con el tirador de 6 puntos, cambias el tamaño desde la esquina inferior derecha y lo borras con la papelera.',
+              '**Los saltos de línea, en la pestaña Texto completo**: el editor sobre la imagen tiene un cuadro por línea y no admite Enter ni saltos de línea; para cambiar el número de líneas usa la pestaña **Texto completo**.',
+            ],
+          },
+          {
+            type: 'paragraph',
+            text: 'Consulta la guía paso a paso con capturas reales: [Editor superpuesto en detalle →](/guide/ocr-overlay-editor/)',
+          },
+          {
+            type: 'callout',
+            tone: 'warn',
+            title: 'En documentos importantes, compara con el original',
+            text: 'El reconocimiento de texto no garantiza un 100 % de precisión. Antes de guardar contratos, justificantes o registros de trabajo donde la precisión importa, compara una vez con el original.',
+          },
+        ],
     },
     {
       id: 'check',

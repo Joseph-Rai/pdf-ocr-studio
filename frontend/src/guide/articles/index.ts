@@ -7,7 +7,8 @@ export type { GuideArticle, GuideBlock, GuideCalloutTone, GuideFaqItem, GuideSec
 /**
  * 새 활용 가이드 4편의 본문 — `/guide/api-key/` 는 별도 화면(`ApiKeyGuidePage`)이라 여기 없다.
  *
- * 7개 언어 본문을 **글 × 언어별 동적 `import()` 청크**로 나눠 둔다(lazy loading).
+ * 5편(스캔 PDF · 손글씨 · 책 스캔 · 무료 vs Google API · 오버레이 편집기)의 7개 언어 본문을
+ * **글 × 언어별 동적 `import()` 청크**로 나눠 둔다(lazy loading).
  * - 처음 라우트(`GuideArticlePage`) 청크에는 로더 표만 들어가고, 실제 본문(수십 KB)은
  *   해당 글 · 해당 언어를 열 때만 내려받는다 → 초기 메인 번들 크기는 늘지 않는다.
  * - 한 번 내려받은 본문은 캐시해 두어 언어를 오갈 때 다시 요청하지 않는다.
@@ -52,6 +53,15 @@ const ARTICLE_LOADERS: Record<GuideId, Record<LanguageCode, ArticleLoader>> = {
     'zh-CN': () => import('./locales/zh-CN/freeVsGoogle'),
     ru: () => import('./locales/ru/freeVsGoogle'),
     vi: () => import('./locales/vi/freeVsGoogle'),
+  },
+  overlayEditor: {
+    ko: () => import('./locales/ko/overlayEditor'),
+    en: () => import('./locales/en/overlayEditor'),
+    es: () => import('./locales/es/overlayEditor'),
+    ja: () => import('./locales/ja/overlayEditor'),
+    'zh-CN': () => import('./locales/zh-CN/overlayEditor'),
+    ru: () => import('./locales/ru/overlayEditor'),
+    vi: () => import('./locales/vi/overlayEditor'),
   },
   // apiKey 가이드는 자체 화면(`ApiKeyGuidePage` + messages)이 맡는다.
   apiKey: {} as Record<LanguageCode, ArticleLoader>,

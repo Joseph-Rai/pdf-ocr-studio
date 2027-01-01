@@ -124,32 +124,30 @@ export const freeVsGoogleArticle: GuideArticle = {
       id: 'edit-result',
       title: 'Corregir el resultado directamente sobre la imagen — cómo usar el editor superpuesto',
       blocks: [
-        {
-          type: 'paragraph',
-          text: 'Con cualquiera de los métodos, al terminar el reconocimiento puedes corregir el resultado al instante en la pestaña **Ver texto reconocido** → **Editar en la imagen** de la página. Sobre la imagen original hay un cuadro de texto por cada línea reconocida; toca un cuadro y corrige las letras allí mismo.',
-        },
-        {
-          type: 'list',
-          items: [
-            '**Pantalla completa · 4× de zoom por defecto**: incluso los documentos densos se abren ampliados para que los cuadros de línea se vean a la altura real, y con − · 400% · + cambias la escala (100 · 150 · 200 · 300 · 400 %). Con el **zoom de pinza de dos dedos** ajustas del 100 % al 400 % de forma continua, y con el zoom ampliado arrastras la pantalla para desplazarte.',
-            '**Corregir letras**: toca un cuadro de texto y edita esa línea allí mismo. **No se admiten Enter ni saltos de línea**; para dividir líneas, usa la pestaña Texto completo.',
-            '**Ver original**: solo **mientras mantienes pulsado el botón** los cuadros se aclaran y dejan ver las letras originales para comparar. Al soltar vuelve al estado normal, y la barra de controles y la posición de edición no se mueven.',
-            '**Quitar la selección**: toca un **espacio vacío fuera de los cuadros** y se deselecciona.',
-            '**Añadir · eliminar cuadros**: con **+ Cuadro** se añade un cuadro nuevo en el centro de la vista actual, y con el botón de **papelera** se elimina el cuadro seleccionado.',
-            '**Mover de posición**: **mantén pulsado un cuadro 1 segundo y arrástralo** (en móvil · 0,8 s en la práctica), o arrastra directamente el **tirador de 6 puntos** a la izquierda del cuadro seleccionado (PC). Al mantener pulsado no aparece el menú de pulsación larga del teléfono (Seleccionar todo).',
-            '**Cambiar tamaño**: arrastra la **esquina inferior derecha** del cuadro seleccionado para cambiar su tamaño.',
-            '**Tamaño de letra (A− · A+)**: ajustar la letra en pasos de 0,1 **cambia la altura del cuadro en la misma proporción y mantiene el centro vertical**.',
-            '**Ver de nuevo cómo se usa**: pulsa **?** para repasar cómo tocar un cuadro · mover · cambiar tamaño y letra · añadir y eliminar cuadros · comparar con el original.',
-            '**Pestaña Texto completo**: sirve para editar todo el documento de una vez. Si cambias el número de líneas puede desplazarse el texto posterior, así que se muestra un aviso; en documentos densos es más seguro editar en la imagen.',
-          ],
-        },
-        {
-          type: 'callout',
-          tone: 'tip',
-          title: 'Lo corregido se guarda tal cual',
-          text: 'Lo que corriges sobre la imagen se refleja directamente en el PDF buscable y al guardar en .txt.',
-        },
-      ],
+          {
+            type: 'paragraph',
+            text: 'Al terminar el reconocimiento, corrige el resultado al instante en la pestaña **Ver texto reconocido** → **Editar en la imagen** de la página. El editor a pantalla completa se abre con **4× (400%) de zoom por defecto**, con un cuadro de texto por cada línea reconocida sobre la imagen original, y editas ahí mismo.',
+          },
+          {
+            type: 'list',
+            items: [
+              '**Edición línea por línea**: toca un cuadro para corregir una línea allí mismo y mantén pulsado **Ver original** para comparar con las letras originales.',
+              '**Letra y altura vinculadas**: ajustar la letra en pasos de 0,1 con **A− · A+** cambia la altura del cuadro en la misma proporción y mantiene el centro vertical.',
+              '**Añadir · mover · eliminar cuadros**: con **+ Cuadro** añades un cuadro, lo mueves manteniendo pulsado 0,8 s o con el tirador de 6 puntos, cambias el tamaño desde la esquina inferior derecha y lo borras con la papelera.',
+              '**Los saltos de línea, en la pestaña Texto completo**: el editor sobre la imagen tiene un cuadro por línea y no admite Enter ni saltos de línea; para cambiar el número de líneas usa la pestaña **Texto completo**.',
+            ],
+          },
+          {
+            type: 'paragraph',
+            text: 'Consulta la guía paso a paso con capturas reales: [Editor superpuesto en detalle →](/guide/ocr-overlay-editor/)',
+          },
+          {
+            type: 'callout',
+            tone: 'tip',
+            title: 'Lo corregido se guarda tal cual',
+            text: 'Lo que corriges sobre la imagen se refleja directamente en el PDF buscable y al guardar en .txt.',
+          },
+        ],
     },
     {
       id: 'privacy',

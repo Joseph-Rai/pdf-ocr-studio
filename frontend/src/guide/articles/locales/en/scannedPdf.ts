@@ -109,46 +109,30 @@ export const scannedPdfArticle: GuideArticle = {
       id: 'overlay-edit',
       title: 'Fix recognized text right on the image — using the overlay editor',
       blocks: [
-        {
-          type: 'paragraph',
-          text: 'After recognition, checking each page’s text with your own eyes is important. Open **View recognized text** on the page to see the recognized content; in the **Edit on image** tab, the full-screen editor opens at **4× (400%) by default**. Every recognized line has a text box over the original image, and tapping a box lets you edit just that line in place.',
-        },
-        {
-          type: 'paragraph',
-          text: 'This keeps line positions intact. Because corrected text sits exactly where it was, searching a word in the searchable PDF you create later lands on the right spot. Just point to and fix the parts that are easy to get wrong — numbers, dates, names.',
-        },
-        {
-          type: 'heading',
-          text: 'Editor how-to — by what you want to do',
-        },
-        {
-          type: 'table',
-          headers: ['What you want to do', 'How to do it'],
-          rows: [
-            ['Zoom in / out', 'Use − · 400% · + to pick a zoom level (100 · 150 · 200 · 300 · 400%), or **pinch with two fingers** on the canvas to adjust continuously from 100% to 400%. When zoomed in, drag the canvas to pan.'],
-            ['Fix text', 'Tap a text box to edit that line right there. **Enter and line breaks are not supported** — to split lines, use the Full text tab.'],
-            ['Compare with original', 'Only **while you hold Show original** do the boxes fade to reveal the original letters. Release and it returns to normal, with the control bar and edit position unchanged.'],
-            ['Deselect', 'Tap an **empty spot outside the boxes** to clear the selection.'],
-            ['Add / delete a box', 'Use **+ Box** to add a new text box in the center of the current view, and the **trash** button to delete the selected box.'],
-            ['Move a box', '**Press and hold a box for 1 second, then drag** (mobile · 0.8 seconds in practice), or drag the **6-dot handle** on the left of a selected box right away (PC). Press-and-hold does not bring up the phone’s long-press menu (Select all).'],
-            ['Resize', 'Drag the **bottom-right corner** of the selected box to change its size.'],
-            ['Text size', 'Adjust text size in 0.1 steps with **A− · A+**. **The box height scales by the same ratio and the vertical center stays put**, so larger text never drifts off the original line center.'],
-            ['See the how-to again', 'Press **?** to review tapping a box · moving · resizing and text size · adding and deleting boxes · comparing with the original.'],
-          ],
-        },
-        {
-          type: 'callout',
-          tone: 'info',
-          title: 'Need a line break? Use the Full text tab',
-          text: 'The overlay editor has one box per line, so it can’t insert Enter or line breaks. If you need to change the number of lines itself, edit in the **Full text** tab. When the line count changes, a notice explains that later text can shift down by one position; for dense documents, editing on the image is safer.',
-        },
-        {
-          type: 'callout',
-          tone: 'warn',
-          title: 'For important documents, compare with the original',
-          text: 'Text recognition does not guarantee 100% accuracy. Before saving contracts, receipts or work records where precision matters, compare once against the original.',
-        },
-      ],
+          {
+            type: 'paragraph',
+            text: 'After recognition, open **View recognized text** on the page and then the **Edit on image** tab to fix the result right away. The full-screen editor opens at **4× (400%) by default**, with a text box over every recognized line on the original image, so you edit in place.',
+          },
+          {
+            type: 'list',
+            items: [
+              '**Edit line by line**: tap a box to fix one line on the spot, and hold **Show original** to compare with the original letters.',
+              '**Text size and height linked**: changing text size in 0.1 steps with **A− · A+** also scales the box height by the same ratio while the vertical center stays put.',
+              '**Add · move · delete boxes**: use **+ Box** to add a box, press and hold 0.8 seconds or use the 6-dot handle to move it, drag the bottom-right corner to resize, and the trash button to delete.',
+              '**Line breaks in the Full text tab**: the overlay editor has one box per line, so Enter and line breaks aren’t supported — to change the number of lines, use the **Full text** tab.',
+            ],
+          },
+          {
+            type: 'paragraph',
+            text: 'See the step-by-step guide with real screen captures: [Overlay editor in detail →](/guide/ocr-overlay-editor/)',
+          },
+          {
+            type: 'callout',
+            tone: 'warn',
+            title: 'Compare important documents with the original',
+            text: 'Text recognition does not guarantee 100% accuracy. Before saving contracts, receipts or work records where precision matters, compare once against the original.',
+          },
+        ],
     },
     {
       id: 'check',

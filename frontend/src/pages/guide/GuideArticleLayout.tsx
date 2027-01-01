@@ -183,6 +183,27 @@ function renderBlock(block: GuideBlock, key: number): ReactNode {
           )}
         </div>
       );
+    case 'image':
+      return (
+        <figure key={key} data-testid="guide-image" className="my-1">
+          <div className="mx-auto w-full max-w-[340px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-200/60">
+            <img
+              src={block.src}
+              alt={block.alt}
+              width={720}
+              height={1558}
+              loading="lazy"
+              decoding="async"
+              className="block h-auto w-full"
+            />
+          </div>
+          {block.caption && (
+            <figcaption className="mx-auto mt-2 max-w-[420px] break-keep text-center text-[11.5px] leading-relaxed text-slate-400 md:text-xs">
+              <InlineText text={block.caption} />
+            </figcaption>
+          )}
+        </figure>
+      );
     default:
       return null;
   }

@@ -109,46 +109,30 @@ export const scannedPdfArticle: GuideArticle = {
       id: 'overlay-edit',
       title: 'Sửa chữ đã nhận dạng ngay trên ảnh — cách dùng trình chỉnh sửa phủ lên ảnh',
       blocks: [
-        {
-          type: 'paragraph',
-          text: 'Sau khi nhận dạng, bước quan trọng là xem bằng mắt văn bản của từng trang. Mở **Xem văn bản đã nhận dạng** trên trang để xem nội dung đã nhận dạng; ở thẻ **Sửa trên ảnh**, trình chỉnh sửa toàn màn hình mở với **độ phóng 4× (400%) mặc định**. Trên ảnh gốc, mỗi dòng được nhận dạng có một khung văn bản; chạm vào khung là sửa ngay chữ của dòng đó.',
-        },
-        {
-          type: 'paragraph',
-          text: 'Cách này giữ nguyên vị trí từng dòng. Chữ đã sửa vẫn nằm đúng chỗ cũ, nên trong PDF có thể tìm kiếm tạo ra sau này, khi tìm chữ vị trí gốc không bị lệch. Chỉ cần chú ý sửa những chỗ dễ sai như số, ngày tháng, tên riêng.',
-        },
-        {
-          type: 'heading',
-          text: 'Cách dùng trình chỉnh sửa — theo từng việc muốn làm',
-        },
-        {
-          type: 'table',
-          headers: ['Việc muốn làm', 'Làm như sau'],
-          rows: [
-            ['Phóng to · thu nhỏ', 'Đổi mức phóng bằng − · 400% · + (100 · 150 · 200 · 300 · 400%), hoặc **chụm/xòe hai ngón tay** trên vùng ảnh để chỉnh liên tục từ 100% đến 400%. Khi đã phóng to, kéo màn hình để di chuyển.'],
-            ['Sửa chữ', 'Chạm vào khung văn bản để sửa một dòng ngay tại chỗ. **Không thể nhấn Enter hay xuống dòng** — muốn tách dòng thì dùng thẻ Toàn bộ văn bản.'],
-            ['Đối chiếu bản gốc', 'Chỉ **trong lúc giữ nút Xem bản gốc** các khung mới mờ đi để lộ chữ gốc. Thả tay ra là trở lại như cũ, thanh điều khiển và vị trí thao tác giữ nguyên.'],
-            ['Bỏ chọn', 'Chạm vào **chỗ trống bên ngoài khung** là bỏ chọn.'],
-            ['Thêm · xóa khung', '**+ Khung** thêm khung văn bản mới vào giữa màn hình đang thấy, khung đang chọn thì xóa bằng nút **thùng rác**.'],
-            ['Di chuyển vị trí', '**Giữ khung 1 giây rồi kéo** (trên điện thoại · thực tế 0,8 giây), hoặc kéo ngay **tay nắm 6 chấm** bên trái khung đang chọn (máy tính). Khi giữ sẽ không hiện menu nhấn giữ của điện thoại (Chọn tất cả).'],
-            ['Đổi kích thước', 'Kéo **góc dưới bên phải** của khung đang chọn để đổi kích thước.'],
-            ['Cỡ chữ', 'Chỉnh cỡ chữ theo bước 0,1 bằng **A− · A+**. **Chiều cao khung cũng thay đổi cùng tỷ lệ và tâm dọc giữ nguyên**, nên chữ to lên vẫn không lệch khỏi tâm dòng ban đầu.'],
-            ['Xem lại cách dùng', 'Nhấn nút **?** để xem lại cách chạm khung · di chuyển · chỉnh kích thước và cỡ chữ · thêm và xóa khung · so với bản gốc.'],
-          ],
-        },
-        {
-          type: 'callout',
-          tone: 'info',
-          title: 'Cần xuống dòng thì dùng thẻ Toàn bộ văn bản',
-          text: 'Trình chỉnh sửa trên ảnh có một khung cho mỗi dòng nên không thể nhập Enter hay xuống dòng. Nếu cần thay đổi số dòng, hãy sửa ở thẻ **Toàn bộ văn bản**. Khi số dòng thay đổi sẽ có thông báo rằng văn bản phía sau có thể bị đẩy lệch một ô; tài liệu dày đặc thì sửa trên ảnh an toàn hơn.',
-        },
-        {
-          type: 'callout',
-          tone: 'warn',
-          title: 'Tài liệu quan trọng hãy đối chiếu bản gốc',
-          text: 'Nhận dạng văn bản không đảm bảo chính xác 100%. Với hợp đồng, chứng từ, ghi chép công việc cần độ chính xác cao, hãy đối chiếu một lần với bản gốc trước khi lưu.',
-        },
-      ],
+          {
+            type: 'paragraph',
+            text: 'Khi nhận dạng xong, mở **Xem văn bản đã nhận dạng** trên trang rồi vào thẻ **Sửa trên ảnh** để sửa kết quả ngay. Trình chỉnh sửa toàn màn hình mở với **độ phóng 4× (400%) mặc định**, trên ảnh gốc mỗi dòng được nhận dạng có một khung văn bản để sửa ngay tại chỗ.',
+          },
+          {
+            type: 'list',
+            items: [
+              '**Sửa theo từng dòng**: chạm vào khung để sửa một dòng ngay tại chỗ, giữ **Xem bản gốc** để đối chiếu với chữ gốc.',
+              '**Cỡ chữ và chiều cao liên kết**: chỉnh cỡ chữ theo bước 0,1 bằng **A− · A+** thì chiều cao khung cũng thay đổi cùng tỷ lệ và tâm dọc giữ nguyên.',
+              '**Thêm · di chuyển · xóa khung**: **+ Khung** để thêm khung, giữ 0,8 giây hoặc tay nắm 6 chấm để di chuyển, kéo góc dưới bên phải để đổi kích thước, thùng rác để xóa.',
+              '**Xuống dòng ở thẻ Toàn bộ văn bản**: trình chỉnh sửa trên ảnh có một khung cho mỗi dòng nên không nhập Enter hay xuống dòng được; muốn đổi số dòng hãy dùng thẻ **Toàn bộ văn bản**.',
+            ],
+          },
+          {
+            type: 'paragraph',
+            text: 'Hướng dẫn từng bước bằng ảnh chụp màn hình thật: [Trình chỉnh sửa phủ lên ảnh chi tiết →](/guide/ocr-overlay-editor/)',
+          },
+          {
+            type: 'callout',
+            tone: 'warn',
+            title: 'Tài liệu quan trọng hãy đối chiếu bản gốc',
+            text: 'Nhận dạng văn bản không đảm bảo chính xác 100%. Với hợp đồng, chứng từ, ghi chép công việc cần độ chính xác cao, hãy đối chiếu một lần với bản gốc trước khi lưu.',
+          },
+        ],
     },
     {
       id: 'check',

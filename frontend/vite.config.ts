@@ -91,6 +91,7 @@ export default defineConfig({
           '**/assets/handwriting-*.js',
           '**/assets/bookScan-*.js',
           '**/assets/freeVsGoogle-*.js',
+          '**/assets/overlayEditor-*.js',
         ],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//],

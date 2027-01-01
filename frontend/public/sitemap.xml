@@ -99,11 +99,11 @@
   </url>
   <url>
     <loc>https://pdf.oxstone.net/guide/</loc>
-    <lastmod>2027-01-01</lastmod>
+    <lastmod>2027-01-02</lastmod>
   </url>
   <url>
     <loc>https://pdf.oxstone.net/guide/scanned-pdf-to-searchable-pdf/</loc>
-    <lastmod>2027-01-01</lastmod>
+    <lastmod>2027-01-02</lastmod>
   </url>
   <url>
     <loc>https://pdf.oxstone.net/guide/handwriting-ocr-tips/</loc>
@@ -115,6 +115,10 @@
   </url>
   <url>
     <loc>https://pdf.oxstone.net/guide/free-vs-google-ocr/</loc>
-    <lastmod>2027-01-01</lastmod>
+    <lastmod>2027-01-02</lastmod>
+  </url>
+  <url>
+    <loc>https://pdf.oxstone.net/guide/ocr-overlay-editor/</loc>
+    <lastmod>2027-01-02</lastmod>
   </url>
 </urlset>

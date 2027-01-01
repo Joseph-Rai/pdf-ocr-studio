@@ -9,7 +9,7 @@
 
 ## 1. 30초 요약
 
-> **운영 배포는 Cloudflare Pages(`pdf-ocr-studio` 프로젝트) 하나다 — `main` push → 약 30초 뒤 자동 배포된다. 대표 주소는 커스텀 도메인 `https://pdf.oxstone.net` 이고 `https://pdf-ocr-studio.pages.dev` 도 같은 배포를 서빙한다. 빌드 명령은 `npm run build -- --outDir dist`(`NODE_VERSION=22`), 환경 변수는 `VITE_GA_MEASUREMENT_ID=G-4DLXVGMV82` 와 `VITE_GOOGLE_CLIENT_ID` 다. 루트 `oxstone.net` 은 Cloudflare 리다이렉트 규칙으로 `https://pdf.oxstone.net/…` 로 **302 임시 리다이렉트**하고, `ads.txt`(`ca-pub-8655988473853090`)는 `https://pdf.oxstone.net/ads.txt` 로 200 을 돌려준다. `_headers` 로 `/sw.js` · `/manifest.webmanifest` 는 `no-cache, no-store, must-revalidate`, `/` · `/index.html` 은 `no-cache, must-revalidate` 로 내보내 새 배포가 즉시 반영된다. 빌드 시 `localePagesPlugin` 이 **정적 다국어 HTML 15개**(언어 랜딩 7 · 약관 2 · 가이드 6)를 만들고, `hreflang` 8종 · `sitemap.xml` 15 URL(끝 슬래시 통일) · `robots.txt` · JSON-LD · 네이버 소유 확인 메타가 함께 들어간다. Google Search Console(`sc-domain:oxstone.net` · `sc-domain:pdf.oxstone.net`)에는 `sitemap.xml` 제출이 **성공**했고, GA4 는 파일 내용 없이 **익명 경로 · 동작 이벤트만** 보낸다.**
+> **운영 배포는 Cloudflare Pages(`pdf-ocr-studio` 프로젝트) 하나다 — `main` push → 약 30초 뒤 자동 배포된다. 대표 주소는 커스텀 도메인 `https://pdf.oxstone.net` 이고 `https://pdf-ocr-studio.pages.dev` 도 같은 배포를 서빙한다. 빌드 명령은 `npm run build -- --outDir dist`(`NODE_VERSION=22`), 환경 변수는 `VITE_GA_MEASUREMENT_ID=G-4DLXVGMV82` 와 `VITE_GOOGLE_CLIENT_ID` 다. 루트 `oxstone.net` 은 Cloudflare 리다이렉트 규칙으로 `https://pdf.oxstone.net/…` 로 **302 임시 리다이렉트**하고, `ads.txt`(`ca-pub-8655988473853090`)는 `https://pdf.oxstone.net/ads.txt` 로 200 을 돌려준다. `_headers` 로 `/sw.js` · `/manifest.webmanifest` 는 `no-cache, no-store, must-revalidate`, `/` · `/index.html` 은 `no-cache, must-revalidate` 로 내보내 새 배포가 즉시 반영된다. 빌드 시 `localePagesPlugin` 이 **정적 다국어 HTML 16개**(언어 랜딩 7 · 약관 2 · 가이드 7)를 만들고, `hreflang` 8종 · `sitemap.xml` 16 URL(끝 슬래시 통일) · `robots.txt` · JSON-LD · 네이버 소유 확인 메타가 함께 들어간다. Google Search Console(`sc-domain:oxstone.net` · `sc-domain:pdf.oxstone.net`)에는 `sitemap.xml` 제출이 **성공**했고, GA4 는 파일 내용 없이 **익명 경로 · 동작 이벤트만** 보낸다.**
 
 | 항목 | 값 | 근거 |
 | --- | --- | --- |
@@ -18,8 +18,8 @@
 | 루트 도메인 | `https://oxstone.net/*` → `https://pdf.oxstone.net/*` **302** | Cloudflare Redirect Rule(라이브 `location` 헤더 확인) |
 | 캐시 헤더 | `frontend/public/_headers`(빌드 후 `dist/_headers`) | Cloudflare Pages `_headers` 규칙 |
 | 광고 | `ads.txt` · `<meta name="google-adsense-account">` · **검토 요청 완료** (광고 스크립트는 미삽입) | `public/ads.txt`, `index.html` |
-| 정적 HTML | 언어 랜딩 7 · `/guide/` 허브 + 가이드 5편 · `/privacy/` · `/terms/` = **15개** | `vite-plugins/localePagesPlugin.ts` |
-| 사이트맵 | `https://pdf.oxstone.net/sitemap.xml` **15 URL** · `lastmod 2027-01-01` · 끝 슬래시 통일 | `public/sitemap.xml` |
+| 정적 HTML | 언어 랜딩 7 · `/guide/` 허브 + 가이드 6편 · `/privacy/` · `/terms/` = **16개** | `vite-plugins/localePagesPlugin.ts` |
+| 사이트맵 | `https://pdf.oxstone.net/sitemap.xml` **16 URL** · `lastmod 2027-01-02` · 끝 슬래시 통일 | `public/sitemap.xml` |
 | 검색엔진 | Search Console 2속성 사이트맵 **성공** · 네이버 `naver-site-verification` 메타 | `index.html`, Search Console 제출 기록 |
 | 분석 | GA4 `G-4DLXVGMV82` (`VITE_GA_MEASUREMENT_ID`) · 표준 이벤트 9종 + `page_view` | `src/utils/analytics.ts` |
 
@@ -117,7 +117,7 @@
 
 ## 5. 정적 다국어 HTML · `hreflang` · `sitemap.xml` · `robots.txt`
 
-### 5.1 정적 HTML 15개 (`vite-plugins/localePagesPlugin.ts`)
+### 5.1 정적 HTML 16개 (`vite-plugins/localePagesPlugin.ts`)
 
 `vite build` 의 `closeBundle` 에서 빌드된 `index.html`(인라인 스플래시 · 해시 자산 · 서비스 워커 등록 스크립트 포함)을 복제 · 치환해 만든다. 크롤러가 JS 를 실행하지 않아도 언어별 메타데이터를 받는다.
 
@@ -143,7 +143,7 @@
 
 ### 5.3 `sitemap.xml` · `robots.txt`
 
-- `frontend/public/sitemap.xml` — **15 URL**, 전부 `https://pdf.oxstone.net/` 기준 · 끝 슬래시 통일 · `lastmod 2027-01-01`:
+- `frontend/public/sitemap.xml` — **16 URL**, 전부 `https://pdf.oxstone.net/` 기준 · 끝 슬래시 통일 · `lastmod 2027-01-02`:
   `/`, `/en/`, `/es/`, `/ja/`, `/zh-cn/`, `/ru/`, `/vi/`, `/privacy/`, `/terms/`, `/guide/`, `/guide/api-key/`, `/guide/scanned-pdf-to-searchable-pdf/`, `/guide/handwriting-ocr-tips/`, `/guide/book-scan-mobile-guide/`, `/guide/free-vs-google-ocr/`.
   언어 랜딩 항목에는 `xhtml:link rel="alternate" hreflang` 8종(ko · en · es · ja · zh-CN · ru · vi · x-default)을 함께 단다.
 - `frontend/public/robots.txt`:
@@ -155,7 +155,7 @@ Allow: /
 Sitemap: https://pdf.oxstone.net/sitemap.xml
 ```
 
-- 라이브 확인(2027-01-02): `sitemap.xml` `<loc>` 15개 · 200, `/en/` · `/guide/` · `/privacy/` 200.
+- 라이브 확인(2027-01-02): `sitemap.xml` `<loc>` 16개 · 200, `/en/` · `/guide/` · `/privacy/` 200.
 
 ### 5.4 메타 · 구조화 데이터 (`index.html`)
 
@@ -169,7 +169,7 @@ Sitemap: https://pdf.oxstone.net/sitemap.xml
 
 | 엔진 | 확인 / 등록 | 값 · 상태 |
 | --- | --- | --- |
-| Google Search Console | 도메인 속성 **`sc-domain:pdf.oxstone.net`** · **`sc-domain:oxstone.net`** (DNS TXT 소유 확인) | 두 속성 모두 `https://pdf.oxstone.net/sitemap.xml` 제출 **성공** (제출 당시 10 URL → 가이드 5편 추가 후 15 URL). 홈페이지 색인 등록 확인 + 우선순위 크롤링 재요청 |
+| Google Search Console | 도메인 속성 **`sc-domain:pdf.oxstone.net`** · **`sc-domain:oxstone.net`** (DNS TXT 소유 확인) | 두 속성 모두 `https://pdf.oxstone.net/sitemap.xml` 제출 **성공** (제출 당시 10 URL → 가이드 5편 추가 후 15 URL → 오버레이 편집기 편 추가 후 16 URL). 홈페이지 색인 등록 확인 + 우선순위 크롤링 재요청 |
 | 네이버 서치어드바이저 | HTML 태그 소유 확인 | `frontend/index.html` `<meta name="naver-site-verification" content="ecadabc68973fb513c81c518d1297a268decf0f8" />` — 정적 HTML 에도 복제. 커밋 `da32bbf` |
 | Google AdSense | 도메인 `oxstone.net` 등록 · 검토 요청 완료 | 4절 참고 |
 

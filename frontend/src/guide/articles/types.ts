@@ -14,7 +14,9 @@ export type GuideBlock =
   | { type: 'list'; items: string[] }
   | { type: 'steps'; items: { title: string; text: string }[] }
   | { type: 'callout'; tone: GuideCalloutTone; title: string; text: string }
-  | { type: 'table'; headers: string[]; rows: string[][]; note?: string };
+  | { type: 'table'; headers: string[]; rows: string[][]; note?: string }
+  /** 실제 화면 스크린샷 — `src` 는 `public/` 기준 절대 경로(`/guide/overlay/…webp`), 화면에는 `loading="lazy"` 로 그린다. */
+  | { type: 'image'; src: string; alt: string; caption?: string };
 
 export interface GuideSection {
   /** 목차 앵커 id */

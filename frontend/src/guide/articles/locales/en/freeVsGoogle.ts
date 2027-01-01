@@ -124,32 +124,30 @@ export const freeVsGoogleArticle: GuideArticle = {
       id: 'edit-result',
       title: 'Fix results right on the image — using the overlay editor',
       blocks: [
-        {
-          type: 'paragraph',
-          text: 'With either method, when recognition finishes you can fix the result right away in the page’s **View recognized text** → **Edit on image** tab. Each recognized line has a text box over the original image, and tapping a box lets you edit the text in place.',
-        },
-        {
-          type: 'list',
-          items: [
-            '**Full screen · 4× zoom by default**: even dense documents open zoomed so line boxes show at real line height, and − · 400% · + switches the magnification (100 · 150 · 200 · 300 · 400%). **Two-finger pinch zoom** adjusts continuously from 100% to 400%, and while zoomed you drag to pan.',
-            '**Edit text**: tap a text box to edit one line right there. **Enter and line breaks are not supported** — to split lines, use the Full text tab.',
-            '**Show original**: only **while you hold the button** do the boxes fade so you can compare the original letters. Release and it returns to normal, with the control bar and edit position unchanged.',
-            '**Deselect**: tap an **empty spot outside the boxes** to clear the selection.',
-            '**Add / delete a box**: **+ Box** adds a new text box in the center of the current view, and the **trash** button deletes the selected box.',
-            '**Move**: **press and hold a box for 1 second, then drag** (mobile · 0.8 seconds in practice), or drag the **6-dot handle** on the left of a selected box right away (PC). Press-and-hold does not bring up the phone’s long-press menu (Select all).',
-            '**Resize**: drag the **bottom-right corner** of the selected box to change its size.',
-            '**Text size (A− · A+)**: adjusting text size in 0.1 steps **scales the box height by the same ratio and keeps the vertical center fixed**.',
-            '**See the how-to again**: press **?** to review tapping a box · moving · resizing and text size · adding and deleting boxes · comparing with the original.',
-            '**Full text tab**: use it to edit the whole document at once. Changing the line count can shift later text, so a notice is shown; for dense documents, editing on the image is safer.',
-          ],
-        },
-        {
-          type: 'callout',
-          tone: 'tip',
-          title: 'Your edits are saved as they are',
-          text: 'What you fix on the image is reflected directly in the searchable PDF and .txt save.',
-        },
-      ],
+          {
+            type: 'paragraph',
+            text: 'When recognition finishes, fix the result right away in the page’s **View recognized text** → **Edit on image** tab. The full-screen editor opens at **4× (400%) by default**, with a text box over every recognized line on the original image, so you edit in place.',
+          },
+          {
+            type: 'list',
+            items: [
+              '**Edit line by line**: tap a box to fix one line on the spot, and hold **Show original** to compare with the original letters.',
+              '**Text size and height linked**: changing text size in 0.1 steps with **A− · A+** also scales the box height by the same ratio while the vertical center stays put.',
+              '**Add · move · delete boxes**: use **+ Box** to add a box, press and hold 0.8 seconds or use the 6-dot handle to move it, drag the bottom-right corner to resize, and the trash button to delete.',
+              '**Line breaks in the Full text tab**: the overlay editor has one box per line, so Enter and line breaks aren’t supported — to change the number of lines, use the **Full text** tab.',
+            ],
+          },
+          {
+            type: 'paragraph',
+            text: 'See the step-by-step guide with real screen captures: [Overlay editor in detail →](/guide/ocr-overlay-editor/)',
+          },
+          {
+            type: 'callout',
+            tone: 'tip',
+            title: 'Your edits are saved as they are',
+            text: 'What you fix on the image is reflected directly in the searchable PDF and .txt save.',
+          },
+        ],
     },
     {
       id: 'privacy',

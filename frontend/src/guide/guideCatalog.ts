@@ -9,9 +9,15 @@
  * - 이 파일은 React · 브라우저 API 를 참조하지 않는 순수 데이터 모듈이어야 한다(빌드 플러그인도 import).
  */
 
-export type GuideId = 'scannedPdf' | 'handwriting' | 'bookScan' | 'freeVsGoogle' | 'apiKey';
+export type GuideId =
+  | 'scannedPdf'
+  | 'handwriting'
+  | 'bookScan'
+  | 'freeVsGoogle'
+  | 'overlayEditor'
+  | 'apiKey';
 
-export type GuideAccent = 'blue' | 'violet' | 'emerald' | 'amber' | 'sky';
+export type GuideAccent = 'blue' | 'violet' | 'emerald' | 'amber' | 'rose' | 'sky';
 
 export interface GuideEntry {
   id: GuideId;
@@ -77,6 +83,17 @@ export const GUIDE_ENTRIES: readonly GuideEntry[] = [
     accent: 'amber',
     showOnMain: true,
     nextId: 'apiKey',
+  },
+  {
+    id: 'overlayEditor',
+    slug: 'ocr-overlay-editor',
+    path: '/guide/ocr-overlay-editor/',
+    publishedAt: '2027-01-02',
+    updatedAt: '2027-01-02',
+    readingMinutes: 6,
+    accent: 'rose',
+    showOnMain: false,
+    nextId: 'scannedPdf',
   },
   {
     id: 'apiKey',

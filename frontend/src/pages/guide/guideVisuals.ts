@@ -1,4 +1,4 @@
-import { BookOpen, FileSearch, KeyRound, PenLine, Scale, type LucideIcon } from 'lucide-react';
+import { BookOpen, FileSearch, KeyRound, PenLine, Scale, ScanText, type LucideIcon } from 'lucide-react';
 import type { GuideAccent, GuideId } from '../../guide/guideCatalog';
 
 /** 가이드별 대표 아이콘 (lucide) */
@@ -7,6 +7,7 @@ export const GUIDE_ICONS: Record<GuideId, LucideIcon> = {
   handwriting: PenLine,
   bookScan: BookOpen,
   freeVsGoogle: Scale,
+  overlayEditor: ScanText,
   apiKey: KeyRound,
 };
 
@@ -40,6 +41,11 @@ export const GUIDE_ACCENTS: Record<GuideAccent, GuideAccentStyle> = {
     iconWrap: 'bg-amber-50 text-amber-600 ring-amber-100 group-hover:bg-amber-600 group-hover:text-white',
     hover: 'hover:border-amber-300 hover:shadow-amber-600/10',
     tag: 'border-amber-200 bg-amber-50 text-amber-700',
+  },
+  rose: {
+    iconWrap: 'bg-rose-50 text-rose-600 ring-rose-100 group-hover:bg-rose-600 group-hover:text-white',
+    hover: 'hover:border-rose-300 hover:shadow-rose-600/10',
+    tag: 'border-rose-200 bg-rose-50 text-rose-700',
   },
   sky: {
     iconWrap: 'bg-sky-50 text-sky-600 ring-sky-100 group-hover:bg-sky-600 group-hover:text-white',
