@@ -73,31 +73,31 @@ type CreateWorkerFn = (
   options?: Record<string, unknown>,
 ) => Promise<LocalWorkerLike>;
 
-interface TesseractBboxLike {
+export interface TesseractBboxLike {
   x0: number;
   y0: number;
   x1: number;
   y1: number;
 }
 
-interface TesseractWordLike {
+export interface TesseractWordLike {
   text?: string;
   bbox?: TesseractBboxLike;
 }
 
-interface TesseractLineLike {
+export interface TesseractLineLike {
   words?: TesseractWordLike[];
 }
 
-interface TesseractParagraphLike {
+export interface TesseractParagraphLike {
   lines?: TesseractLineLike[];
 }
 
-interface TesseractBlockLike {
+export interface TesseractBlockLike {
   paragraphs?: TesseractParagraphLike[];
 }
 
-interface TesseractPageLike {
+export interface TesseractPageLike {
   text?: string;
   blocks?: TesseractBlockLike[] | null;
 }
@@ -492,12 +492,175 @@ async function discardWorker(entry: PoolWorker): Promise<void> {
   }
 }
 
+/** 줄 상자 높이가 단어 높이 중앙값의 이 배를 넘으면 잡티·기울기로 부푼 줄로 본다 */
+const LINE_HEIGHT_OUTLIER_RATIO = 1.35;
+/** 보정한 줄 상자 높이 = 단어 높이 중앙값 × 이 배(실제 글자 높이에 가깝게) */
+const LINE_HEIGHT_FIT_RATIO = 1.15;
+/** 단어가 1개뿐인 줄이 페이지 전체 단어 높이 중앙값의 이 배를 넘으면 잡티로 본다 */
+const SINGLE_WORD_OUTLIER_RATIO = 1.8;
+/** 줄 안 단어 높이가 중앙값의 이 배보다 낮으면 비정상적으로 납작한 단어로 본다 */
+const WORD_FLAT_RATIO = 0.8;
+
+function medianNumber(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle];
+}
+
+interface ValidWordBox {
+  y: number;
+  bottom: number;
+  height: number;
+  centerY: number;
+}
+
+/** 단어 상자가 유효한지(빈 글자·0 이하 크기·비유한수 제외) 검사한다 */
+function readValidWordBox(word: TesseractWordLike): ValidWordBox | null {
+  const text = (word.text ?? '').trim();
+  const bbox = word.bbox;
+  if (!text || !bbox) return null;
+  const width = bbox.x1 - bbox.x0;
+  const height = bbox.y1 - bbox.y0;
+  if (![bbox.x0, bbox.y0, bbox.x1, bbox.y1].every(Number.isFinite)) return null;
+  if (!(width > 0) || !(height > 0)) return null;
+  return { y: bbox.y0, bottom: bbox.y1, height, centerY: (bbox.y0 + bbox.y1) / 2 };
+}
+
+/**
+ * 단어 상자의 세로 가운데를 `centerY` 에 그대로 고정한 채 높이만 `height` 로 바꾼다.
+ * 페이지 위·아래(`[0, pageHeight]`)를 넘지 않도록 넘치는 높이는 중심을 기준으로
+ * 위·아래 대칭으로 덜어 낸다 — 줄어들어도 세로 가운데가 흔들리지 않는다.
+ */
+function applyWordHeightCentered(
+  word: TesseractWordLike,
+  centerY: number,
+  height: number,
+  pageHeight: number,
+): void {
+  const bbox = word.bbox;
+  if (!bbox) return;
+  const center = Math.max(0, Math.min(pageHeight, centerY));
+  // 가운데가 페이지 안쪽이면 위·아래 대칭으로만 줄여 가운데를 정확히 유지한다
+  const maxSymmetricHeight = Math.min(center, pageHeight - center) * 2;
+  let targetHeight = Math.min(Math.max(height, 0), pageHeight);
+  if (maxSymmetricHeight > 0) targetHeight = Math.min(targetHeight, maxSymmetricHeight);
+  if (!(targetHeight > 0)) return;
+  // 가운데가 페이지 밖이었던 극단적인 경우에만 페이지 안으로 밀어 넣는다
+  const top = Math.min(Math.max(center - targetHeight / 2, 0), pageHeight - targetHeight);
+  bbox.y0 = top;
+  bbox.y1 = top + targetHeight;
+}
+
+/**
+ * 로컬(Tesseract) OCR 결과의 줄 박스 높이를 보정한다.
+ *
+ * Tesseract 단어 상자는 잡티·기울기 때문에 한 줄 안에서도 높이가 들쭉날쭉해서, 줄을 묶은 박스
+ * (합집합)가 실제 글자보다 부풀은 경우가 많다. 그래서 편집기·PDF 에서 글자 크기와 박스 높이가
+ * 안 맞는다. 여기서 줄 단위로:
+ * - 줄 상자 높이가 단어 높이 중앙값의 1.35배를 넘으면, 높이를 중앙값×1.15 로 줄이고
+ *   세로 가운데는 단어들의 세로 중심 중앙값(`medianWordCenterY`)에 고정한다(위·아래 대칭 축소).
+ * - 줄 안에 중앙값×0.8 보다 유난히 납작한 단어가 있으면 최소 중앙값 높이로 올린다.
+ * - 단어가 1개뿐인 줄은 페이지 전체 단어 높이 중앙값과 비교해 1.8배를 넘는 잡티가 아닌 한
+ *   원본을 그대로 둔다. (큰 제목 줄은 그 줄의 단어 자체가 커서 중앙값도 커지므로 그대로 유지된다)
+ *
+ * 입력 `page` 의 단어 `bbox` 를 제자리에서 고친다. 빈 글자·무효 상자는 건드리지 않는다.
+ */
+export function normalizeTesseractLineBoxes(page: TesseractPageLike, pageHeight: number): void {
+  if (!page || !Number.isFinite(pageHeight) || pageHeight <= 0) return;
+
+  // 1) 페이지 전체 유효 단어 높이 중앙값 — 단어가 1개뿐인 줄의 이상치 판단에 쓴다
+  const pageWordHeights: number[] = [];
+  for (const block of page.blocks ?? []) {
+    for (const paragraph of block.paragraphs ?? []) {
+      for (const line of paragraph.lines ?? []) {
+        for (const word of line.words ?? []) {
+          const box = readValidWordBox(word);
+          if (box) pageWordHeights.push(box.height);
+        }
+      }
+    }
+  }
+  if (pageWordHeights.length === 0) return;
+  const pageMedianWordH = medianNumber(pageWordHeights);
+
+  for (const block of page.blocks ?? []) {
+    for (const paragraph of block.paragraphs ?? []) {
+      for (const line of paragraph.lines ?? []) {
+        const entries: { word: TesseractWordLike; box: ValidWordBox }[] = [];
+        for (const word of line.words ?? []) {
+          const box = readValidWordBox(word);
+          if (box) entries.push({ word, box });
+        }
+        if (entries.length === 0) continue;
+
+        if (entries.length === 1) {
+          const { word, box } = entries[0];
+          // 한 단어뿐인 줄: 페이지 중앙값의 1.8배를 넘는 잡티만 줄인다(있으면 원본 보존)
+          if (pageMedianWordH > 0 && box.height > pageMedianWordH * SINGLE_WORD_OUTLIER_RATIO) {
+            applyWordHeightCentered(word, box.centerY, pageMedianWordH * LINE_HEIGHT_FIT_RATIO, pageHeight);
+          }
+          continue;
+        }
+
+        const medianWordH = medianNumber(entries.map((entry) => entry.box.height));
+        const medianWordCenterY = medianNumber(entries.map((entry) => entry.box.centerY));
+        if (!(medianWordH > 0) || !Number.isFinite(medianWordCenterY)) continue;
+
+        let top = Infinity;
+        let bottom = -Infinity;
+        for (const entry of entries) {
+          top = Math.min(top, entry.box.y);
+          bottom = Math.max(bottom, entry.box.bottom);
+        }
+        const unionHeight = bottom - top;
+
+        if (unionHeight > medianWordH * LINE_HEIGHT_OUTLIER_RATIO) {
+          // 잡티·기울기로 부푼 줄 — 세로 가운데는 단어 중심 중앙값에 두고 위·아래 대칭으로 줄인다
+          const targetHeight = medianWordH * LINE_HEIGHT_FIT_RATIO;
+          for (const entry of entries) {
+            applyWordHeightCentered(entry.word, medianWordCenterY, targetHeight, pageHeight);
+          }
+        } else {
+          // 유난히 납작한 단어만 최소 줄 중앙값 높이로 올린다(그 단어의 세로 중심은 유지)
+          for (const entry of entries) {
+            if (entry.box.height < medianWordH * WORD_FLAT_RATIO) {
+              applyWordHeightCentered(entry.word, entry.box.centerY, medianWordH, pageHeight);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 function parseTesseractPage(data: unknown, item: OcrInputFile): OcrPageResult {
   const page = (data ?? {}) as TesseractPageLike;
   const lines: OcrLine[] = [];
   let maxX = 0;
   let maxY = 0;
 
+  // 먼저 원본 단어 상자로 페이지 크기를 정한다(페이지 높이는 줄 박스 보정의 클램프 기준)
+  for (const block of page.blocks ?? []) {
+    for (const paragraph of block.paragraphs ?? []) {
+      for (const line of paragraph.lines ?? []) {
+        for (const word of line.words ?? []) {
+          const bbox = word.bbox;
+          if (!(word.text ?? '').trim() || !bbox) continue;
+          maxX = Math.max(maxX, bbox.x1);
+          maxY = Math.max(maxY, bbox.y1);
+        }
+      }
+    }
+  }
+  const pageWidth = item.width && item.width > 0 ? item.width : Math.round(maxX);
+  const pageHeight = item.height && item.height > 0 ? item.height : Math.round(maxY);
+
+  // 테서랙트 단어 상자는 잡티·기울기로 높이가 들쭉날쭉하다 — 줄 박스 높이를 글자에 맞춰 보정한다
+  normalizeTesseractLineBoxes(page, pageHeight);
+
+  let lineMaxX = 0;
+  let lineMaxY = 0;
   for (const block of page.blocks ?? []) {
     for (const paragraph of block.paragraphs ?? []) {
       for (const line of paragraph.lines ?? []) {
@@ -512,8 +675,8 @@ function parseTesseractPage(data: unknown, item: OcrInputFile): OcrPageResult {
             text,
             bbox: { x: bbox.x0, y: bbox.y0, width, height },
           });
-          maxX = Math.max(maxX, bbox.x1);
-          maxY = Math.max(maxY, bbox.y1);
+          lineMaxX = Math.max(lineMaxX, bbox.x1);
+          lineMaxY = Math.max(lineMaxY, bbox.y1);
         }
       }
     }
@@ -526,8 +689,8 @@ function parseTesseractPage(data: unknown, item: OcrInputFile): OcrPageResult {
     pageIndex: 1,
     text,
     lines,
-    width: item.width && item.width > 0 ? item.width : Math.round(maxX),
-    height: item.height && item.height > 0 ? item.height : Math.round(maxY),
+    width: pageWidth > 0 ? pageWidth : Math.round(lineMaxX),
+    height: pageHeight > 0 ? pageHeight : Math.round(lineMaxY),
   };
 }
 
