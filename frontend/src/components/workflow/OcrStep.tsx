@@ -60,6 +60,7 @@ export default function OcrStep() {
     setApiKey,
     setOcrRunning,
     applyOcr,
+    updateOcrText,
     skipOcr,
   } = usePdfWorkflowStore();
 
@@ -457,6 +458,14 @@ export default function OcrStep() {
       resultsRef.current.get(textModalTask.fileId)?.text ??
       '')
     : '';
+
+  /** 모달에서 직접 고친 텍스트를 저장 — store(`ocrPages`)와 이 화면의 결과 캐시(resultsRef)를 함께 맞춘다. */
+  const handleSaveOcrText = (fileId: string, nextText: string) => {
+    updateOcrText(fileId, nextText);
+    const updated = usePdfWorkflowStore.getState().ocrPages.find((page) => page.fileId === fileId);
+    if (updated) resultsRef.current.set(fileId, updated);
+    trackEvent('ocr_text_edit');
+  };
 
   return (
     <>
@@ -900,6 +909,7 @@ export default function OcrStep() {
           order={textModalTask.order}
           fileName={textModalTask.fileName}
           text={textModalText}
+          onSave={(nextText) => handleSaveOcrText(textModalTask.fileId, nextText)}
           onClose={() => setTextModalFileId(null)}
         />
       )}

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { prepareFiles, readImageSize } from '../utils/imageFiles';
 import type { OcrLine } from '../utils/ocr';
+import { rebuildEditedOcrLines } from '../utils/ocrTextEdit';
 import type { ScanFilterMode } from '../utils/docScan';
 import i18n from '../i18n';
 
@@ -186,6 +187,11 @@ export interface WorkflowActions {
   setApiKey: (value: string) => void;
   setOcrRunning: (value: boolean) => void;
   applyOcr: (pages: OcrPageResult[]) => void;
+  /**
+   * 인식된 텍스트를 이용자가 직접 고친 결과를 반영한다 — `.txt`(text) 와 Searchable PDF 텍스트 레이어(`lines`)를
+   * 함께 갱신하고, 줄 수가 그대로면 원본 줄의 Bounding Box 위치를 그대로 보존한다.
+   */
+  updateOcrText: (fileId: string, text: string) => void;
   skipOcr: () => void;
   setPdfOptions: (value: Partial<PdfOptions>) => void;
   setImageOptions: (value: Partial<ImageOptions>) => void;
@@ -484,6 +490,20 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
   setOcrRunning: (value) => set({ ocrRunning: value }),
 
   applyOcr: (pages) => set({ ocrEnabled: true, ocrPages: pages }),
+
+  updateOcrText: (fileId, text) => {
+    const nextText = text.replace(/\r\n?/g, '\n');
+    set((state) => ({
+      ocrPages: state.ocrPages.map((page) => {
+        if (page.fileId !== fileId || page.text === nextText) return page;
+        return {
+          ...page,
+          text: nextText,
+          lines: rebuildEditedOcrLines(page.text, page.lines, nextText, page.width, page.height),
+        };
+      }),
+    }));
+  },
 
   skipOcr: () => set({ ocrEnabled: false, ocrPages: [] }),
 

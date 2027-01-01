@@ -25,6 +25,7 @@ import PdfToImageSettings, { defaultPdfImageBaseName } from './PdfToImageSetting
 import MobileActionBar from '../ui/MobileActionBar';
 import { useGridMultiDrag } from './upload/useGridMultiDrag';
 import { useFileSort } from './upload/useFileSort';
+import { useClipboardPaste } from './upload/useClipboardPaste';
 import {
   usePdfWorkflowStore,
   type ScanResultMeta,
@@ -72,6 +73,8 @@ export default function UploadStep() {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [enhanceSource, setEnhanceSource] = useState<EnhanceSource | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  /** 클립보드 붙여넣기(`Ctrl+V` · `⌘+V`) 핸들러 — 아래 handleIncoming 을 그대로 쓴다. */
+  const pasteHandlerRef = useRef<(files: File[]) => void>(() => {});
   // 카메라 모달이 실제로 열려 있는지(비동기 촬영 완료 시점의 경합 판단용 — 동기 ref)
   const cameraOpenRef = useRef(false);
   // 수동 · 자동 촬영을 가리지 않고 카메라가 열려 있는 동안 바둑판에만 추가해 둔 페이지 id 들.
@@ -141,6 +144,12 @@ export default function UploadStep() {
     onChangeCriterion: handleSortCriterion,
     onToggleDirection: toggleSortDirection,
   } = useFileSort();
+
+  // PC Ctrl+V / ⌘+V 클립보드 이미지 붙여넣기 — 변환 중 · 카메라 · 보정 모달이 열려 있으면 듣지 않는다.
+  useClipboardPaste({
+    enabled: Boolean(mode) && !convertRunning && !cameraOpen && !enhanceSource && !busy && !restoring,
+    onFiles: (pasted) => pasteHandlerRef.current(pasted),
+  });
 
   if (!mode) return <Navigate to="/" replace />;
 
@@ -261,6 +270,23 @@ export default function UploadStep() {
       setImportProgress(null);
       if (inputRef.current) inputRef.current.value = '';
     }
+  };
+
+  // 클립보드 붙여넣기 — 드래그 앤 드롭 · 파일 선택과 같은 handleIncoming 경로로 첨부한다.
+  pasteHandlerRef.current = (pasted) => {
+    if (pasted.length === 0) return;
+    if (!isImageMode) {
+      const pdfs = pasted.filter(
+        (file) => file.type.toLowerCase() === 'application/pdf' || /\.pdf$/i.test(file.name),
+      );
+      if (pdfs.length === 0) {
+        setErrors([t('upload.paste.imageNotAllowed')]);
+        return;
+      }
+      void handleIncoming(pdfs);
+      return;
+    }
+    void handleIncoming(pasted);
   };
 
   // Image → PDF 는 텍스트 인식 단계로 넘어간다. PDF → Image 는 이 화면에서 바로 변환한다(handleConvertNow).

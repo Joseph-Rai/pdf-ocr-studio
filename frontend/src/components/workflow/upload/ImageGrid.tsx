@@ -269,6 +269,9 @@ export function ImageDropZone({
 }: ImageDropZoneProps) {
   const { t } = useTranslation();
   const [dragActive, setDragActive] = useState(false);
+  const isMac =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(`${navigator.platform ?? ''} ${navigator.userAgent ?? ''}`);
+  const pasteHint = t('upload.dropzone.pasteHint', { 0: isMac ? '⌘+V' : 'Ctrl+V' });
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -308,6 +311,14 @@ export function ImageDropZone({
           <p className="mt-1 text-[11px] text-slate-500 md:text-sm">
             {isImageMode ? t('upload.dropzone.hintImage') : t('upload.dropzone.hintPdf')}
           </p>
+          {isImageMode && (
+            <p
+              data-testid="dropzone-paste-hint"
+              className="mt-1 hidden text-[11px] font-medium text-slate-400 md:block"
+            >
+              {pasteHint}
+            </p>
+          )}
           <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2 md:mt-5">
             <Button
               variant="outline"
@@ -349,6 +360,14 @@ export function ImageDropZone({
           <p className="min-w-0 flex-1 break-keep text-[12px] text-slate-500 md:text-[13px]">
             {isImageMode ? t('upload.dropzone.dropHintImage') : t('upload.dropzone.dropHintPdf')}
           </p>
+          {isImageMode && (
+            <span
+              data-testid="dropzone-paste-hint-compact"
+              className="hidden shrink-0 text-[11px] font-medium text-slate-400 lg:inline"
+            >
+              {pasteHint}
+            </span>
+          )}
         </div>
       )}
       <input
