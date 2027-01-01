@@ -94,6 +94,34 @@ function groupOriginalLineBoxes(originalText: string, originalLines: OcrLine[]):
   return rows;
 }
 
+/**
+ * 인식 원문과 단어별 상자(`lines`)를 앞에서부터 묶어 **줄 단위 상자**(`text` + 원본 `bbox`)로 돌려준다.
+ * `rebuildEditedOcrLines(원문, 상자, 원문, ...)` 와 같은 묶음 규칙을 쓰므로, 이미지 위 편집기에서
+ * 보여 주는 박스가 저장 후 PDF 텍스트 레이어의 줄 영역과 1:1 로 같다.
+ */
+export function buildLineBoxes(
+  originalText: string,
+  originalLines: OcrLine[],
+  width: number,
+  height: number,
+): OcrLine[] {
+  return rebuildEditedOcrLines(originalText, originalLines, originalText, width, height);
+}
+
+/**
+ * 이미지 위 편집기에서 고친 줄 텍스트를 원본 줄 `bbox` 그대로 유지한 `lines` 로 만든다.
+ * 비운 줄은 빼고, 남은 줄은 각자 원래 박스 위치를 그대로 쓴다 — 줄 위치가 밀리지 않는다.
+ */
+export function buildEditedLineBoxes(boxes: OcrLine[], values: string[]): OcrLine[] {
+  const lines: OcrLine[] = [];
+  for (let index = 0; index < boxes.length; index += 1) {
+    const text = (values[index] ?? '').replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    lines.push({ text, bbox: { ...boxes[index].bbox } });
+  }
+  return lines;
+}
+
 /** 원본 상자들이 없을 때(또는 크기가 0일 때) 쓰는 본문 영역 — 페이지 가장자리 6% 여백. */
 function fallbackContentBox(width: number, height: number): OcrTextBox {
   const pageW = width > 0 ? width : 1000;

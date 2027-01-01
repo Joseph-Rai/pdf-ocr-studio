@@ -205,6 +205,11 @@ export interface WorkflowActions {
    * 함께 갱신하고, 줄 수가 그대로면 원본 줄의 Bounding Box 위치를 그대로 보존한다.
    */
   updateOcrText: (fileId: string, text: string) => void;
+  /**
+   * 이미지 위 편집기에서 고친 결과를 반영한다 — 각 줄의 원본 `bbox` 를 그대로 유지한 `lines` 를
+   * 함께 받아 `.txt`(text) 와 Searchable PDF 텍스트 레이어(`lines`)를 정확히 1:1 로 바꾼다.
+   */
+  updateOcrLines: (fileId: string, text: string, lines: OcrLine[]) => void;
   skipOcr: () => void;
   setPdfOptions: (value: Partial<PdfOptions>) => void;
   setImageOptions: (value: Partial<ImageOptions>) => void;
@@ -520,6 +525,16 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
           text: nextText,
           lines: rebuildEditedOcrLines(page.text, page.lines, nextText, page.width, page.height),
         };
+      }),
+    }));
+  },
+
+  updateOcrLines: (fileId, text, lines) => {
+    const nextText = text.replace(/\r\n?/g, '\n');
+    set((state) => ({
+      ocrPages: state.ocrPages.map((page) => {
+        if (page.fileId !== fileId) return page;
+        return { ...page, text: nextText, lines };
       }),
     }));
   },

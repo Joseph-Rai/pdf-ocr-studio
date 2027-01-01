@@ -32,7 +32,7 @@ import { useGoogleAuthStore } from '../../store/useGoogleAuthStore';
 import { cn } from '../../utils/cn';
 import { trackEvent } from '../../utils/analytics';
 import { classifyOcrError } from '../../utils/ocrError';
-import { createOcrTask, OCR_MAX_CONCURRENCY, type OcrQueuedTask } from '../../utils/ocr';
+import { createOcrTask, OCR_MAX_CONCURRENCY, type OcrLine, type OcrQueuedTask } from '../../utils/ocr';
 import {
   createLocalOcrTask,
   disposeLocalOcrWorker,
@@ -79,6 +79,7 @@ export default function OcrStep() {
     setOcrRunning,
     applyOcr,
     updateOcrText,
+    updateOcrLines,
     skipOcr,
   } = usePdfWorkflowStore();
 
@@ -545,15 +546,19 @@ export default function OcrStep() {
   const textModalTask = textModalFileId
     ? tasks.find((item) => item.fileId === textModalFileId && item.status === 'success')
     : undefined;
-  const textModalText = textModalTask
-    ? (ocrPageByFile.get(textModalTask.fileId)?.text ??
-      resultsRef.current.get(textModalTask.fileId)?.text ??
-      '')
-    : '';
+  const textModalFile = textModalTask ? fileById.get(textModalTask.fileId) : undefined;
+  const textModalPage = textModalTask
+    ? (ocrPageByFile.get(textModalTask.fileId) ?? resultsRef.current.get(textModalTask.fileId))
+    : undefined;
+  const textModalText = textModalPage?.text ?? '';
 
-  /** 모달에서 직접 고친 텍스트를 저장 — store(`ocrPages`)와 이 화면의 결과 캐시(resultsRef)를 함께 맞춘다. */
-  const handleSaveOcrText = (fileId: string, nextText: string) => {
-    updateOcrText(fileId, nextText);
+  /**
+   * 모달에서 직접 고친 텍스트를 저장 — store(`ocrPages`)와 이 화면의 결과 캐시(resultsRef)를 함께 맞춘다.
+   * `nextLines` 를 함께 받으면(이미지 위 박스 편집) 각 줄의 원본 위치를 그대로 유지한 lines 로 반영한다.
+   */
+  const handleSaveOcrText = (fileId: string, nextText: string, nextLines?: OcrLine[]) => {
+    if (nextLines) updateOcrLines(fileId, nextText, nextLines);
+    else updateOcrText(fileId, nextText);
     const updated = usePdfWorkflowStore.getState().ocrPages.find((page) => page.fileId === fileId);
     if (updated) resultsRef.current.set(fileId, updated);
     trackEvent('ocr_text_edit');
@@ -1032,13 +1037,20 @@ export default function OcrStep() {
         )}
       </MobileActionBar>
 
-      {/* 인식 완료 타일의 `T` 버튼 → 인식된 텍스트 미리보기 모달 */}
+      {/* 인식 완료 타일의 `T` 버튼 → 인식된 텍스트 미리보기·편집 모달 */}
       {textModalTask && (
         <OcrTextModal
+          key={textModalTask.fileId}
           order={textModalTask.order}
           fileName={textModalTask.fileName}
           text={textModalText}
-          onSave={(nextText) => handleSaveOcrText(textModalTask.fileId, nextText)}
+          lines={textModalPage?.lines ?? []}
+          imageUrl={textModalFile?.previewUrl}
+          imageWidth={textModalPage?.width || textModalFile?.width || 0}
+          imageHeight={textModalPage?.height || textModalFile?.height || 0}
+          onSave={(nextText, nextLines) =>
+            handleSaveOcrText(textModalTask.fileId, nextText, nextLines)
+          }
           onClose={() => setTextModalFileId(null)}
         />
       )}

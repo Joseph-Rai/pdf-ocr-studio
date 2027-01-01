@@ -1,13 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, Download, FileText, Info, Pencil, X } from 'lucide-react';
+import { Check, Copy, Download, FileText, Image as ImageIcon, Info, Pencil, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import Button from '../../ui/Button';
 import { cn } from '../../../utils/cn';
 import { useModalHistoryBack } from '../../../hooks/useModalHistoryBack';
 import { downloadTextFile, ocrTxtFileName } from '../../../utils/ocrTextFile';
-import { countTextLines } from '../../../utils/ocrTextEdit';
+import {
+  buildEditedLineBoxes,
+  buildLineBoxes,
+  countTextLines,
+} from '../../../utils/ocrTextEdit';
+import type { OcrLine } from '../../../utils/ocr';
 import { trackEvent } from '../../../utils/analytics';
+import OcrOverlayEditor from './OcrOverlayEditor';
 
 export interface OcrTextModalProps {
   /** 1-based 표시 순서 */
@@ -15,12 +21,23 @@ export interface OcrTextModalProps {
   fileName: string;
   /** 인식된 텍스트 원문 (줄바꿈 보존) */
   text: string;
-  /** 편집한 텍스트를 저장할 때 부른다 — 주면 텍스트 편집(`편집` → `저장`)을 연다. */
-  onSave?: (nextText: string) => void;
+  /** 인식된 단어별 상자 — 있으면 `이미지에서 수정` 오버레이 편집기를 연다 */
+  lines?: OcrLine[];
+  /** 편집할 페이지 이미지 (object URL) */
+  imageUrl?: string;
+  /** 인식 결과의 페이지 크기(px) */
+  imageWidth?: number;
+  imageHeight?: number;
+  /**
+   * 편집한 텍스트를 저장할 때 부른다 — 주면 편집(`편집`, 이미지 위 박스 수정)을 연다.
+   * `nextLines` 를 함께 주면 각 줄의 원본 `bbox` 를 그대로 유지한 결과다.
+   */
+  onSave?: (nextText: string, nextLines?: OcrLine[]) => void;
   onClose: () => void;
 }
 
 type CopyState = 'idle' | 'ok' | 'fail';
+type ModalTab = 'overlay' | 'text';
 
 /** 클립보드 API 가 없는 환경(비보안 컨텍스트 등)을 위한 textarea 선택 복사 폴백 */
 function legacyCopy(value: string): boolean {
@@ -42,18 +59,52 @@ function legacyCopy(value: string): boolean {
 }
 
 /**
- * 3단계 텍스트 인식 화면에서 타일 우하단 `T` 버튼으로 여는 인식 텍스트 미리보기 모달.
+ * 3단계 텍스트 인식 화면에서 타일 우하단 `T` 버튼으로 여는 인식 텍스트 미리보기·편집 모달.
  *
  * - 어두운 반투명 배경 + 흰 카드(모바일은 하단 시트형으로 올라와 버튼이 엄지 영역에 붙는다).
- * - 헤더: 페이지 번호 · 파일명, 본문: 줄바꿈 보존 스크롤 영역, 푸터: `닫기` · `복사` · `TXT 저장`.
+ * - 헤더: 페이지 번호 · 파일명, 본문: 두 탭 — `이미지에서 수정`(기본, 흰 박스를 이미지 위에서 바로 고침) /
+ *   `전체 텍스트`(원문 보기 · 복사 · TXT 저장 · 직접 입력 편집), 푸터: 탭별 액션.
  * - 바깥 배경 탭 · `ESC` · 우상단 `×` · 모바일 뒤로가기(`popstate`)로 닫힌다.
  */
-export default function OcrTextModal({ order, fileName, text, onSave, onClose }: OcrTextModalProps) {
+export default function OcrTextModal({
+  order,
+  fileName,
+  text,
+  lines = [],
+  imageUrl,
+  imageWidth = 0,
+  imageHeight = 0,
+  onSave,
+  onClose,
+}: OcrTextModalProps) {
   const { t } = useTranslation();
   const [copyState, setCopyState] = useState<CopyState>('idle');
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(text);
   const copyTimerRef = useRef<number | null>(null);
+
+  // 줄 단위 박스 — 인식 원문과 단어별 상자를 묶어 원본 줄 위치에 1:1 로 고정한다.
+  const overlayBoxes = useMemo(
+    () =>
+      imageUrl && lines.length > 0
+        ? buildLineBoxes(text, lines, imageWidth, imageHeight)
+        : [],
+    [imageUrl, lines, text, imageWidth, imageHeight],
+  );
+  const canOverlay = Boolean(imageUrl) && overlayBoxes.length > 0;
+  const [tab, setTab] = useState<ModalTab>(() => (canOverlay ? 'overlay' : 'text'));
+  const activeTab: ModalTab = canOverlay ? tab : 'text';
+
+  // 이미지 위 편집기 초안 — `저장` 전까지는 store 를 건드리지 않는다.
+  const savedValues = useMemo(() => overlayBoxes.map((box) => box.text), [overlayBoxes]);
+  const [overlayDrafts, setOverlayDrafts] = useState<string[] | null>(null);
+  const overlayValues = overlayDrafts ?? savedValues;
+  const overlayEdited = useMemo(
+    () => overlayValues.map((value, index) => value.trim() !== (savedValues[index] ?? '').trim()),
+    [overlayValues, savedValues],
+  );
+  const overlayDirty = overlayEdited.some(Boolean);
+
   const hasText = text.trim().length > 0;
   const canEdit = Boolean(onSave);
   /** 줄 수가 바뀌면 PDF 안 텍스트 위치가 원본과 달라질 수 있다 — 편집 중에만 안내한다. */
@@ -76,7 +127,29 @@ export default function OcrTextModal({ order, fileName, text, onSave, onClose }:
     setEditing(false);
   };
 
-  // ESC 닫기 + 배경 스크롤 잠금 (편집 중에는 ESC 가 편집만 취소한다)
+  const handleOverlayChange = (index: number, value: string) => {
+    setOverlayDrafts((previous) => {
+      const base = previous ?? savedValues;
+      const next = [...base];
+      next[index] = value;
+      return next;
+    });
+  };
+
+  const handleOverlayCancel = () => {
+    setOverlayDrafts(null);
+  };
+
+  const handleOverlaySave = () => {
+    if (!onSave) return;
+    // 각 박스의 원본 bbox 를 그대로 유지한 줄 목록 — 줄 위치가 밀리지 않는다.
+    const nextLines = buildEditedLineBoxes(overlayBoxes, overlayValues);
+    const nextText = nextLines.map((line) => line.text).join('\n');
+    onSave(nextText, nextLines);
+    setOverlayDrafts(null);
+  };
+
+  // ESC 닫기 + 배경 스크롤 잠금 (텍스트 편집 중에는 ESC 가 편집만 취소한다)
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -137,9 +210,12 @@ export default function OcrTextModal({ order, fileName, text, onSave, onClose }:
 
   if (typeof document === 'undefined') return null;
 
+  const isOverlayTab = activeTab === 'overlay';
+
   return createPortal(
     <div
       data-testid="ocr-text-modal"
+      data-tab={activeTab}
       role="dialog"
       aria-modal="true"
       aria-label={t('ocr.textModal.aria', { 0: order, 1: fileName })}
@@ -150,7 +226,10 @@ export default function OcrTextModal({ order, fileName, text, onSave, onClose }:
     >
       <div
         data-testid="ocr-text-dialog"
-        className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl ring-1 ring-slate-900/10 sm:max-h-[82vh] sm:rounded-2xl"
+        className={cn(
+          'flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl ring-1 ring-slate-900/10 sm:rounded-2xl',
+          isOverlayTab ? 'sm:max-h-[86vh] sm:max-w-3xl' : 'sm:max-h-[82vh] sm:max-w-lg',
+        )}
         onClick={(event) => event.stopPropagation()}
       >
         {/* 헤더: 페이지 번호 · 파일명 */}
@@ -164,7 +243,7 @@ export default function OcrTextModal({ order, fileName, text, onSave, onClose }:
               {fileName}
             </p>
           </div>
-          {canEdit && !editing && (
+          {canEdit && !isOverlayTab && !editing && (
             <button
               type="button"
               data-testid="ocr-text-edit"
@@ -187,15 +266,74 @@ export default function OcrTextModal({ order, fileName, text, onSave, onClose }:
           </button>
         </div>
 
-        {/* 본문: 스크롤 가능 · 줄바꿈 보존 — 편집 중에는 직접 고치는 입력란 */}
+        {/* 두 탭 전환: 이미지에서 수정(오버레이 편집기) | 전체 텍스트 */}
+        {canOverlay && (
+          <div className="border-b border-slate-200 bg-white px-4 py-2 sm:px-5">
+            <div
+              role="tablist"
+              aria-label={t('ocr.textModal.tabAria')}
+              className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'overlay'}
+                data-testid="ocr-tab-overlay"
+                onClick={() => setTab('overlay')}
+                className={cn(
+                  'flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+                  activeTab === 'overlay'
+                    ? 'bg-white text-blue-600 shadow-sm ring-1 ring-slate-200'
+                    : 'text-slate-500 hover:text-slate-800',
+                )}
+              >
+                <ImageIcon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                {t('ocr.textModal.tab.overlay')}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'text'}
+                data-testid="ocr-tab-text"
+                onClick={() => setTab('text')}
+                className={cn(
+                  'flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+                  activeTab === 'text'
+                    ? 'bg-white text-blue-600 shadow-sm ring-1 ring-slate-200'
+                    : 'text-slate-500 hover:text-slate-800',
+                )}
+              >
+                <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                {t('ocr.textModal.tab.text')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 본문: 이미지 위 편집기 또는 전체 텍스트(보기 · 직접 편집) */}
         <div
           data-testid="ocr-text-scroll"
           className={cn(
-            'min-h-0 flex-1 px-4 py-3 sm:px-5',
-            editing ? 'bg-slate-50' : 'overflow-y-auto overscroll-contain bg-slate-50',
+            'min-h-0 flex-1',
+            isOverlayTab
+              ? 'flex flex-col overflow-hidden bg-slate-50'
+              : editing
+                ? 'bg-slate-50 px-4 py-3 sm:px-5'
+                : 'overflow-y-auto overscroll-contain bg-slate-50 px-4 py-3 sm:px-5',
           )}
         >
-          {editing ? (
+          {isOverlayTab ? (
+            <OcrOverlayEditor
+              imageUrl={imageUrl ?? ''}
+              boxes={overlayBoxes}
+              imageWidth={imageWidth}
+              imageHeight={imageHeight}
+              values={overlayValues}
+              edited={overlayEdited}
+              onChange={handleOverlayChange}
+              readOnly={!canEdit}
+            />
+          ) : editing ? (
             <div className="flex flex-col gap-2">
               <textarea
                 data-testid="ocr-text-editor"
@@ -237,9 +375,31 @@ export default function OcrTextModal({ order, fileName, text, onSave, onClose }:
           )}
         </div>
 
-        {/* 푸터: 보기 — 닫기 · 복사 · TXT 저장 / 편집 — 취소 · 저장 (모바일 하단 안전 여백 포함) */}
+        {/* 푸터: 이미지 편집 — 취소 · 저장 / 텍스트 보기 — 닫기 · 복사 · TXT 저장 / 편집 — 취소 · 저장 */}
         <div className="flex items-center gap-2 border-t border-slate-200 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
-          {editing ? (
+          {isOverlayTab ? (
+            <>
+              <Button
+                variant="secondary"
+                size="md"
+                data-testid="ocr-overlay-cancel"
+                onClick={handleOverlayCancel}
+                className="flex-1"
+              >
+                {t('action.cancel')}
+              </Button>
+              <Button
+                size="md"
+                data-testid="ocr-overlay-save"
+                disabled={!overlayDirty || !canEdit}
+                onClick={handleOverlaySave}
+                icon={<Check className="h-4 w-4" aria-hidden />}
+                className="min-w-0 flex-[1.4]"
+              >
+                {t('ocr.textModal.save')}
+              </Button>
+            </>
+          ) : editing ? (
             <>
               <Button
                 variant="secondary"
