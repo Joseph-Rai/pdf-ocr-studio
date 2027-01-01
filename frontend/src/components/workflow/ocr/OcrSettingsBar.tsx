@@ -25,13 +25,27 @@ import GoogleKeySync from './GoogleKeySync';
 export interface OcrRunBarProps {
   filesCount: number;
   busy: boolean;
+  /** 메모리에 API 키가 준비되어 있는지 — 있으면 요약 옆에 `API Key 변경` 을 둔다. */
+  hasKey: boolean;
   onPrev: () => void;
   onSkip: () => void;
   onRun: () => void;
+  onKeyChange: () => void;
 }
 
-/** 상단 고정 액션 바의 실행 전 영역 — 장수 · 텍스트 인식 요약 + 이전 · 건너뛰기 · 텍스트 인식 실행 (md 이상) */
-export function OcrRunBar({ filesCount, busy, onPrev, onSkip, onRun }: OcrRunBarProps) {
+/**
+ * 상단 고정 액션 바의 실행 전 영역 — 장수 · 텍스트 인식 요약 + `API Key 변경` · 이전 · 건너뛰기 · 텍스트 인식.
+ * 모바일에서는 보조 액션(이전 · 건너뛰기)과 실행 버튼을 하단 고정 바가 맡으므로 `API Key 변경` 만 남긴다.
+ */
+export function OcrRunBar({
+  filesCount,
+  busy,
+  hasKey,
+  onPrev,
+  onSkip,
+  onRun,
+  onKeyChange,
+}: OcrRunBarProps) {
   return (
     <div className="flex items-center gap-2">
       <p className="mr-auto inline-flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-slate-600 md:text-[13px]">
@@ -39,6 +53,19 @@ export function OcrRunBar({ filesCount, busy, onPrev, onSkip, onRun }: OcrRunBar
         <span className="truncate">{filesCount}장 · 텍스트 인식</span>
       </p>
       <div className="flex items-center gap-1.5">
+        {hasKey && (
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="ocr-key-change"
+            aria-label="API Key 변경"
+            onClick={onKeyChange}
+            icon={<KeyRound className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />}
+            className="shrink-0"
+          >
+            API Key 변경
+          </Button>
+        )}
         <span className="hidden shrink-0 md:contents">
           <Button
             variant="secondary"
@@ -51,16 +78,18 @@ export function OcrRunBar({ filesCount, busy, onPrev, onSkip, onRun }: OcrRunBar
             <ArrowLeft className="h-5 w-5 shrink-0 text-slate-700" strokeWidth={2.2} aria-hidden />
           </Button>
         </span>
-        <Button
-          variant="secondary"
-          size="sm"
-          data-testid="ocr-skip-button"
-          onClick={onSkip}
-          disabled={busy}
-          icon={<SkipForward className="h-3.5 w-3.5" aria-hidden />}
-        >
-          {ko.actions.skip}
-        </Button>
+        <span className="hidden shrink-0 md:contents">
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="ocr-skip-button"
+            onClick={onSkip}
+            disabled={busy}
+            icon={<SkipForward className="h-3.5 w-3.5" aria-hidden />}
+          >
+            {ko.actions.skip}
+          </Button>
+        </span>
         <span className="hidden shrink-0 md:contents">
           <Button
             size="sm"

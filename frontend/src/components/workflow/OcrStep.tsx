@@ -91,7 +91,7 @@ export default function OcrStep() {
 
   const counts = useMemo(() => {
     const next = { total: tasks.length, running: 0, queued: 0, success: 0, error: 0 };
-    for (const task of tasks) next[task.status] += 1;
+    for (const task of tasks) if (task.status !== 'idle') next[task.status] += 1;
     return next;
   }, [tasks]);
 
@@ -112,6 +112,18 @@ export default function OcrStep() {
   const visibleTasks = useMemo(
     () => (filter === 'all' ? tasks : tasks.filter((task) => task.status === filter)),
     [tasks, filter],
+  );
+  /** 인식 전(idle) 바둑판 — 아직 실행하지 않았거나 다시 돌아온 화면에서는 파일 썸네일을 그대로 보여 준다(T 배지 없음). */
+  const idleTasks = useMemo<OcrTaskView[]>(
+    () =>
+      files.map((file, index) => ({
+        fileId: file.id,
+        fileName: file.file.name,
+        order: index + 1,
+        status: 'idle',
+        attempt: 0,
+      })),
+    [files],
   );
 
   // 선택 재시도 바둑판이 열려 있는 동안 새로 실패한 항목은 자동으로 선택에 추가한다.
@@ -136,8 +148,12 @@ export default function OcrStep() {
 
   const active = tasks.length > 0;
   const busy = counts.running > 0 || counts.queued > 0;
+  /** 끝난 항목(성공 + 실패) 수 — 실행 중 버튼의 `인식 중… N / M` 진행 표시에 쓴다. */
+  const doneCount = counts.success + counts.error;
   /** 메모리에 이미 API 키가 준비되어 있는지 */
   const hasKey = Boolean(ocrApiKey.trim());
+  /** 바둑판에 넣을 타일 — 실행 전에는 깨끗한 썸네일(idle), 실행 후에는 실제 태스크 상태 */
+  const gridTasks = active ? visibleTasks : idleTasks;
   // 텍스트 인식 큐 실행 상태를 전역 스토어에 반영한다(새로고침 · 이탈 경고 활성 조건).
   useEffect(() => {
     setOcrRunning(busy);
@@ -181,10 +197,10 @@ export default function OcrStep() {
   const handleRun = async () => {
     if (busy) return;
     if (!ocrApiKey.trim()) {
-      setError(
-        'Google Cloud Vision API 키를 입력하거나, "건너뛰고 다음으로"를 눌러 텍스트 인식 없이 진행해 주세요.',
-      );
+      // 키가 없으면 이동하지 않고 키 입력칸으로 시선을 모은다.
+      setError('Google Cloud Vision API 키를 입력하거나, ‘건너뛰기’로 텍스트 인식 없이 진행해 주세요.');
       keyInputRef.current?.focus();
+      keyInputRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return;
     }
     setError(null);
@@ -391,7 +407,7 @@ export default function OcrStep() {
         <p
           className={cn(
             'mt-1 text-[13px] text-slate-500 md:text-sm',
-            active && 'hidden md:block',
+            (active || (hasKey && keyFormSkipped)) && 'hidden md:block',
           )}
         >
           스캔한 이미지나 PDF의 글자를 읽어 검색 가능한 텍스트로 바꿉니다. 원하지 않으면 그냥 건너뛰세요.
@@ -431,9 +447,11 @@ export default function OcrStep() {
             <OcrRunBar
               filesCount={files.length}
               busy={busy}
+              hasKey={hasKey}
               onPrev={() => navigate('/upload')}
               onSkip={handleSkip}
               onRun={() => void handleRun()}
+              onKeyChange={openKeyEditor}
             />
           ) : (
             <div data-testid="ocr-progress" className="space-y-1.5">
@@ -497,10 +515,10 @@ export default function OcrStep() {
               {/* 상태 필터 칩 — 1,000장 중 실패·진행 중 항목만 바로 추려 본다 */}
               <OcrFilterBar filter={filter} filterCounts={filterCounts} onFilterChange={setFilter} />
 
-              {/* 주요 액션 버튼 */}
+              {/* 주요 액션 버튼 — 주 버튼(건너뛰기 · 인식 중 · 다음 단계)은 모바일에서 하단 바가 맡고, 여기는 데스크톱(md 이상)과 실패 재시도만 둔다 */}
               <div className="flex flex-wrap items-center gap-1.5">
                 {busy && (
-                  <>
+                  <span className="hidden md:contents">
                     <Button
                       variant="secondary"
                       size="sm"
@@ -514,9 +532,9 @@ export default function OcrStep() {
                       loading
                       icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
                     >
-                      텍스트 인식 실행 중…
+                      인식 중… {doneCount} / {counts.total}
                     </Button>
-                  </>
+                  </span>
                 )}
                 {!busy && allSuccess && (
                   <Button
@@ -532,16 +550,18 @@ export default function OcrStep() {
                 {hasFailures && !retryPickerOpen && (
                   <>
                     {!busy && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        data-testid="ocr-proceed-partial"
-                        onClick={handleProceed}
-                      >
-                        {counts.success > 0
-                          ? `성공한 ${counts.success}장으로 다음 단계`
-                          : '텍스트 인식 없이 다음 단계'}
-                      </Button>
+                      <span className="hidden md:contents">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          data-testid="ocr-proceed-partial"
+                          onClick={handleProceed}
+                        >
+                          {counts.success > 0
+                            ? `성공한 ${counts.success}장으로 다음 단계`
+                            : '텍스트 인식 없이 다음 단계'}
+                        </Button>
+                      </span>
                     )}
                     {/* 실행 중(busy)에도 실패 항목이 있으면 즉시 재시도 선택을 열 수 있다 */}
                     <Button
@@ -592,37 +612,6 @@ export default function OcrStep() {
           </div>
         )}
 
-        {!active && !keyEditorOpen && keyFormSkipped && hasKey && (
-          <section
-            data-testid="ocr-key-ready"
-            className="mt-4 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 sm:flex-row sm:items-center md:mt-5 md:p-5"
-          >
-            <div className="flex min-w-0 flex-1 items-center gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200">
-                <CheckCircle2 className="h-4 w-4" aria-hidden />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="break-keep text-[13px] font-semibold text-slate-800 md:text-sm">
-                  API 키가 이미 설정되어 있어요
-                </p>
-                <p className="mt-0.5 break-keep text-[11.5px] leading-relaxed text-slate-500 md:text-xs">
-                  설정된 키로 바로 텍스트 인식을 실행할 수 있어요. 키를 바꾸려면 ‘API Key 변경’을
-                  누르세요.
-                </p>
-              </div>
-            </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              data-testid="ocr-key-change"
-              className="w-full shrink-0 sm:w-auto"
-              onClick={openKeyEditor}
-            >
-              API Key 변경
-            </Button>
-          </section>
-        )}
-
         {(keyEditorOpen || (!active && !(keyFormSkipped && hasKey))) && (
           <OcrSettingsBar
             ocrApiKey={ocrApiKey}
@@ -641,10 +630,10 @@ export default function OcrStep() {
           />
         )}
 
-        {active && !keyEditorOpen && (
+        {!keyEditorOpen && (
           <>
             {/* 실패 항목 선택 재시도 바둑판 — 메인 바둑판 위쪽에서 바로 열린다 */}
-            {retryPickerOpen && failedTasks.length > 0 && (
+            {active && retryPickerOpen && failedTasks.length > 0 && (
               <OcrRetryPicker
                 failedTasks={failedTasks}
                 fileById={fileById}
@@ -658,16 +647,17 @@ export default function OcrStep() {
               />
             )}
 
+            {/* 실행 전에는 원본 썸네일만(idle · T 배지 없음), 실행 중에는 타일 위 T 스피너 커버, 완료되면 T 버튼 */}
             <OcrTaskGrid
-              visibleTasks={visibleTasks}
-              filter={filter}
+              visibleTasks={gridTasks}
+              filter={active ? filter : 'all'}
               fileById={fileById}
               onErrorTileClick={(fileId) => {
                 if (retryPickerOpen) toggleRetrySelection(fileId);
                 else openRetryPicker();
               }}
               onShowAll={() => setFilter('all')}
-              onOpenText={(fileId) => setTextModalFileId(fileId)}
+              onOpenText={active ? (fileId) => setTextModalFileId(fileId) : undefined}
             />
 
             {/* 전체 성공 안내 */}
@@ -739,34 +729,48 @@ export default function OcrStep() {
               <ArrowLeft className="h-[22px] w-[22px] shrink-0 text-slate-700" strokeWidth={2.2} aria-hidden />
             </Button>
             {!active ? (
-              <Button
-                size="lg"
-                data-testid="ocr-run-button-mobile"
-                loading={busy}
-                onClick={() => void handleRun()}
-                icon={<Sparkles className="h-5 w-5" aria-hidden />}
-                className="flex-1"
-              >
-                {ko.actions.runOcr}
-              </Button>
+              <>
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  data-testid="ocr-skip-button-mobile"
+                  disabled={busy}
+                  onClick={handleSkip}
+                  icon={<SkipForward className="h-5 w-5 shrink-0" aria-hidden />}
+                  className="shrink-0 px-3.5"
+                >
+                  건너뛰기
+                </Button>
+                <Button
+                  size="lg"
+                  data-testid="ocr-run-button-mobile"
+                  loading={busy}
+                  onClick={() => void handleRun()}
+                  icon={<Sparkles className="h-5 w-5 shrink-0" aria-hidden />}
+                  className="min-w-0 flex-1"
+                >
+                  {ko.actions.runOcr}
+                </Button>
+              </>
             ) : busy ? (
               <Button
                 size="lg"
                 data-testid="ocr-busy-button-mobile"
                 loading
-                className="flex-1"
+                disabled
+                className="min-w-0 flex-1 tabular-nums"
               >
-                텍스트 인식 실행 중…
+                인식 중… {doneCount} / {counts.total}
               </Button>
             ) : (
               <Button
                 size="lg"
                 data-testid="ocr-next-button-mobile"
                 onClick={handleProceed}
-                className="flex-1"
+                className="min-w-0 flex-1"
               >
                 다음 단계
-                <ArrowRight className="h-5 w-5" aria-hidden />
+                <ArrowRight className="h-5 w-5 shrink-0" aria-hidden />
               </Button>
             )}
           </>

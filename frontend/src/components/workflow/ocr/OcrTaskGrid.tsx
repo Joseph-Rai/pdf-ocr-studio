@@ -5,7 +5,17 @@ import type { OcrErrorInfo } from '../../../utils/ocrError';
 import type { TaskStatus } from '../../../utils/taskQueue';
 import type { WorkflowFile } from '../../../store/usePdfWorkflowStore';
 
-const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
+/**
+ * 타일이 보여 주는 상태.
+ * - `idle`: 아직 텍스트 인식을 시작하지 않은 상태 — 원본 썸네일만 깨끗하게 보여 주고 `T` 배지 · 커버를 두지 않는다.
+ * - `queued` · `running`: 인식 배치가 도는 동안 타일 위에 `T` 스피너 커버를 덮는다.
+ * - `success`: 커버를 벗기고 우하단 `T` 버튼으로 인식된 텍스트를 연다.
+ * - `error`: 붉은 오류 커버 · 배지 (기존 그대로).
+ */
+export type OcrTileStatus = TaskStatus | 'idle';
+
+const TASK_STATUS_LABEL: Record<OcrTileStatus, string> = {
+  idle: '인식 전',
   queued: '대기 중',
   running: '인식 중',
   success: '인식 완료',
@@ -45,7 +55,7 @@ export interface OcrTaskView {
   fileName: string;
   /** 1-based 표시 순서 */
   order: number;
-  status: TaskStatus;
+  status: OcrTileStatus;
   /** 실행 회차 (최초 1) */
   attempt: number;
   error?: OcrErrorInfo;
@@ -174,22 +184,23 @@ export default function OcrTaskGrid({
                     </span>
                   )}
 
-                  {/* 대기 중: 연한 반투명 커버 + 무채색 T 원형 */}
-                  {task.status === 'queued' && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-slate-200/75 backdrop-blur-[1px]">
-                      <TextRecognitionSpinner status="queued" size="md" />
-                      <span className="rounded-full bg-white/90 px-2 py-0.5 text-[10.5px] font-semibold text-slate-600 shadow-sm">
-                        대기 중
-                      </span>
-                    </div>
-                  )}
-
-                  {/* 진행 중: 반투명 커버 + 녹색 회전 T 스피너 */}
-                  {task.status === 'running' && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-slate-900/45 backdrop-blur-[1px]">
-                      <TextRecognitionSpinner status="running" size="md" />
-                      <span className="rounded-full bg-emerald-500 px-2 py-0.5 text-[10.5px] font-semibold text-white shadow-sm">
-                        인식 중…
+                  {/* 인식 중(대기 · 진행): ✨ 스캔 보정 커버와 같은 반투명 슬레이트 커버 + T 스피너를 타일 위에 바로 덮는다 */}
+                  {(task.status === 'queued' || task.status === 'running') && (
+                    <div
+                      data-testid="ocr-tile-cover"
+                      data-status={task.status}
+                      className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-slate-900/45 backdrop-blur-[1px]"
+                    >
+                      <TextRecognitionSpinner status={task.status} size="md" />
+                      <span
+                        className={cn(
+                          'rounded-full px-2 py-0.5 text-[10.5px] font-semibold shadow-sm',
+                          task.status === 'running'
+                            ? 'bg-emerald-500 text-white'
+                            : 'bg-white/90 text-slate-600',
+                        )}
+                      >
+                        {task.status === 'running' ? '인식 중…' : '대기 중'}
                       </span>
                     </div>
                   )}
