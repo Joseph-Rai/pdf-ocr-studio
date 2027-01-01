@@ -27,6 +27,11 @@ PDF ↔ 이미지 변환과 카메라 스캔 보정은 **100% 브라우저 안�
 
 첫 화면에서 **Image → PDF** 또는 **PDF → Image**를 고릅니다. 로그인 없이 바로 시작합니다.
 
+<p>
+  <img src=".docs/images/guide/00-main-mode-desktop.png" width="640" alt="작업 선택 화면 (데스크톱) — Image → PDF · PDF → Image" />
+  <img src=".docs/images/guide/00-main-mode-mobile.png" width="185" alt="작업 선택 화면 (모바일) — Image → PDF · PDF → Image" />
+</p>
+
 ### ② 파일 추가 & 카메라 스캔하기
 
 <p>
