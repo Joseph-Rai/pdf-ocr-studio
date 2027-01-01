@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -16,8 +17,10 @@ import {
   XCircle,
   ZoomIn,
 } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import AppHeader from '../components/ui/AppHeader';
+import { useModalHistoryBack } from '../hooks/useModalHistoryBack';
+import { usePdfWorkflowStore } from '../store/usePdfWorkflowStore';
 import { cn } from '../utils/cn';
 import { GUIDE_FAQ, GUIDE_STEPS, type GuideMode, type GuideShot } from './apiKeyGuide.data';
 
@@ -41,28 +44,43 @@ const BILLING_POINTS = [
 ];
 
 /**
- * `/guide/api-key` — Google Cloud Vision API 키 발급 가이드.
+ * API 키 발급 가이드 본문 — 모달(`variant="modal"`)과 독립 페이지(`variant="page"`)가 함께 쓴다.
  *
  * - 실제 Google Cloud 콘솔을 로그인해 캡처하지 않고, 개인정보 없는 재구성 목업 이미지를 쓴다
  *   (`frontend/public/guide/api-key/*.png`).
  * - 화면 폭 768px 미만이면 `모바일 화면`을 기본으로 고르고, PC에서는 `PC 화면`을 기본으로 고른다.
  *   사용자가 상단 토글로 언제든 바꿀 수 있다.
- * - `/ocr` 에서 새 탭(`target="_blank"`)으로 열리므로, 돌아가기 · 텍스트 인식으로 돌아가기 버튼을 둔다.
+ * - 상단 바(뒤로/닫기 + 제목)와 단계 바로가기는 스크롤해도 고정된다.
+ *   - 모달: 사이트 헤더가 없으므로 `top-0`(바 높이 49px) / 단계 바 `top-[49px]`
+ *   - 페이지: 사이트 헤더(56/64px + 1px 보더) 아래 `top-[57px] md:top-[65px]` / 단계 바 `top-[106px] md:top-[114px]`
+ * - 모달에서는 `onClose` 로 닫아 `/ocr` 의 API 키 입력란(첨부 이미지·상태 그대로)으로 돌아가고,
+ *   페이지에서는 `onClose`(첫 화면으로) · 하단 CTA 로 `/upload`(Image → PDF)에 들어간다.
  */
-export default function ApiKeyGuidePage() {
+export function ApiKeyGuideContent({
+  variant,
+  onClose,
+}: {
+  variant: 'modal' | 'page';
+  onClose: () => void;
+}) {
+  const isModal = variant === 'modal';
   const navigate = useNavigate();
-  const [mode, setMode] = useState<GuideMode>(() =>
+  const workflowMode = usePdfWorkflowStore((state) => state.mode);
+  const setWorkflowMode = usePdfWorkflowStore((state) => state.setMode);
+  const [screenMode, setScreenMode] = useState<GuideMode>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'mobile' : 'desktop',
   );
   const [zoom, setZoom] = useState<{ shot: GuideShot; mode: GuideMode } | null>(null);
 
+  // 페이지(SEO·직접 링크)일 때만 문서 제목을 바꾼다 — 모달은 `/ocr` 의 제목을 그대로 둔다.
   useEffect(() => {
+    if (isModal) return;
     const prev = document.title;
     document.title = 'Cloud Vision API 키 발급 가이드 | PDF OCR Studio';
     return () => {
       document.title = prev;
     };
-  }, []);
+  }, [isModal]);
 
   useEffect(() => {
     if (!zoom) return;
@@ -78,19 +96,59 @@ export default function ApiKeyGuidePage() {
     };
   }, [zoom]);
 
+  // 모달에서 Esc — 라이트박스가 열려 있으면 라이트박스만 닫고, 아니면 가이드 모달을 닫는다.
+  useEffect(() => {
+    if (!isModal) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || zoom) return;
+      onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isModal, zoom, onClose]);
+
   const scrollToStep = useCallback((id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, []);
 
-  const goBack = useCallback(() => {
-    // /ocr 에서 새 탭으로 열었으면 이 탭의 history 가 1개뿐 → 텍스트 인식 화면으로 이동한다.
-    if (window.history.length > 1) navigate(-1);
-    else navigate('/ocr');
-  }, [navigate]);
+  /** 직접 열린 페이지의 하단 CTA — 워크플로 가드(`/ocr` → `/`)에 막히지 않게 `/upload` 로 보낸다. */
+  const goToUpload = useCallback(() => {
+    if (!workflowMode) setWorkflowMode('image-to-pdf');
+    navigate('/upload');
+  }, [workflowMode, setWorkflowMode, navigate]);
 
   return (
-    <div data-testid="guide-page" className="flex min-h-screen flex-col bg-slate-50">
-      <AppHeader />
+    <>
+      {/* 스크롤해도 상단에 고정되는 컴팩트 바 */}
+      <div
+        data-testid="guide-sticky-bar"
+        className={cn(
+          'sticky z-30 border-b border-slate-200/70 bg-white/85 shadow-sm shadow-slate-300/25 backdrop-blur-md',
+          isModal ? 'top-0' : 'top-[57px] md:top-[65px]',
+        )}
+      >
+        <div className="mx-auto flex h-12 w-full max-w-4xl items-center justify-between gap-2 px-4 md:px-6">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="guide-back-button"
+              onClick={onClose}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[13px] font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+            >
+              <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden />
+              {isModal ? '닫기' : '첫 화면으로'}
+            </button>
+            <span aria-hidden className="h-4 w-px shrink-0 bg-slate-200" />
+            <span className="truncate text-[12.5px] font-semibold tracking-tight text-slate-800 md:text-[13.5px]">
+              API 키 발급 가이드
+            </span>
+          </div>
+          <span className="hidden shrink-0 items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 sm:inline-flex">
+            <KeyRound className="h-3 w-3" aria-hidden />
+            Google Cloud Vision API
+          </span>
+        </div>
+      </div>
 
       <main className="relative flex-1">
         <div
@@ -98,29 +156,8 @@ export default function ApiKeyGuidePage() {
           className="pointer-events-none absolute inset-x-0 top-0 -z-0 h-64 bg-gradient-to-b from-blue-50/80 via-white/40 to-transparent"
         />
         <div className="relative mx-auto w-full max-w-4xl px-4 pb-12 pt-3 md:px-6 md:pb-16 md:pt-5">
-          {/* 뒤로 가기 */}
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              data-testid="guide-back-button"
-              onClick={goBack}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden />
-              돌아가기
-            </button>
-            <Link
-              to="/ocr"
-              data-testid="guide-back-to-ocr"
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-[12.5px] font-semibold text-slate-700 shadow-sm transition-colors hover:border-blue-300 hover:text-blue-700"
-            >
-              텍스트 인식으로 돌아가기
-              <ArrowUpRight className="h-3.5 w-3.5 text-blue-600" aria-hidden />
-            </Link>
-          </div>
-
           {/* 히어로 */}
-          <header className="mt-3 md:mt-4">
+          <header className="mt-1 md:mt-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-[11.5px] font-semibold text-blue-700 md:text-xs">
               <KeyRound className="h-3.5 w-3.5" aria-hidden />
               Google Cloud Vision API
@@ -192,11 +229,14 @@ export default function ApiKeyGuidePage() {
             </ul>
           </section>
 
-          {/* 단계 바로가기 (sticky) */}
+          {/* 단계 바로가기 (sticky) — 상단 바(48px) 바로 아래에 붙는다 */}
           <nav
             aria-label="단계 바로가기"
             data-testid="guide-step-nav"
-            className="sticky top-14 z-30 -mx-4 mt-4 border-y border-slate-200/80 bg-slate-50/95 px-4 py-2 backdrop-blur md:top-16 md:mx-0 md:rounded-2xl md:border md:px-2.5 md:shadow-sm md:shadow-slate-200/50"
+            className={cn(
+              'sticky z-20 -mx-4 mt-4 border-y border-slate-200/80 bg-slate-50/95 px-4 py-2 backdrop-blur md:mx-0 md:rounded-2xl md:border md:px-2.5 md:shadow-sm md:shadow-slate-200/50',
+              isModal ? 'top-[49px]' : 'top-[106px] md:top-[114px]',
+            )}
           >
             <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
               {GUIDE_STEPS.map((step) => (
@@ -238,12 +278,12 @@ export default function ApiKeyGuidePage() {
               <button
                 type="button"
                 role="radio"
-                aria-checked={mode === 'desktop'}
+                aria-checked={screenMode === 'desktop'}
                 data-testid="guide-mode-desktop"
-                onClick={() => setMode('desktop')}
+                onClick={() => setScreenMode('desktop')}
                 className={cn(
                   'inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold transition-all duration-150',
-                  mode === 'desktop'
+                  screenMode === 'desktop'
                     ? 'bg-white text-blue-700 shadow-sm ring-1 ring-slate-200'
                     : 'text-slate-500 hover:text-slate-700',
                 )}
@@ -254,12 +294,12 @@ export default function ApiKeyGuidePage() {
               <button
                 type="button"
                 role="radio"
-                aria-checked={mode === 'mobile'}
+                aria-checked={screenMode === 'mobile'}
                 data-testid="guide-mode-mobile"
-                onClick={() => setMode('mobile')}
+                onClick={() => setScreenMode('mobile')}
                 className={cn(
                   'inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold transition-all duration-150',
-                  mode === 'mobile'
+                  screenMode === 'mobile'
                     ? 'bg-white text-blue-700 shadow-sm ring-1 ring-slate-200'
                     : 'text-slate-500 hover:text-slate-700',
                 )}
@@ -272,13 +312,13 @@ export default function ApiKeyGuidePage() {
 
           {/* 5단계 */}
           {GUIDE_STEPS.map((step) => {
-            const content = mode === 'desktop' ? step.desktop : step.mobile;
+            const content = screenMode === 'desktop' ? step.desktop : step.mobile;
             return (
               <section
                 key={step.id}
                 id={step.id}
                 data-testid={`guide-${step.id}`}
-                className="scroll-mt-32 md:scroll-mt-36"
+                className={isModal ? 'scroll-mt-[104px]' : 'scroll-mt-[172px]'}
               >
                 <article className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:mt-5 md:p-7">
                   <div className="flex items-start gap-3">
@@ -306,7 +346,7 @@ export default function ApiKeyGuidePage() {
 
                   {/* 번호는 안내 이미지 속 빨간/파란 번호와 1:1로 맞춘다 */}
                   <ol
-                    data-testid={`guide-instructions-${step.id}-${mode}`}
+                    data-testid={`guide-instructions-${step.id}-${screenMode}`}
                     className="mt-3.5 space-y-2 md:mt-4"
                   >
                     {content.instructions.map((line, index) => (
@@ -327,10 +367,10 @@ export default function ApiKeyGuidePage() {
                       <ShotFigure
                         key={shot.src}
                         shot={shot}
-                        mode={mode}
+                        mode={screenMode}
                         stepNum={step.num}
                         index={index}
-                        onZoom={() => setZoom({ shot, mode })}
+                        onZoom={() => setZoom({ shot, mode: screenMode })}
                       />
                     ))}
                   </div>
@@ -380,7 +420,7 @@ export default function ApiKeyGuidePage() {
             </div>
           </section>
 
-          {/* 마무리 CTA */}
+          {/* 마무리 CTA — 버튼은 하나만 */}
           <section
             data-testid="guide-cta"
             className="mt-8 rounded-2xl border border-blue-200 bg-blue-50/70 p-4 md:mt-10 md:p-6"
@@ -389,26 +429,32 @@ export default function ApiKeyGuidePage() {
               키를 발급했으면, 이제 텍스트 인식을 해 볼까요?
             </h2>
             <p className="mt-1.5 break-keep text-[12.5px] leading-relaxed text-slate-600 md:text-[13.5px]">
-              텍스트 인식 화면으로 돌아가 API 키를 붙여 넣고 실행해 보세요. 이 가이드를 새 탭으로
-              열었다면 이 탭만 닫아도 원래 작업과 첨부한 이미지가 그대로 남아 있어요.
+              {isModal
+                ? 'API 키 입력 화면으로 돌아가 키를 붙여 넣고 실행해 보세요. 첨부한 이미지와 작업 상태는 그대로 남아 있어요.'
+                : '이미지를 첨부한 뒤 텍스트 인식 화면에서 발급받은 API 키를 붙여 넣고 실행해 보세요. API 키는 서버에 저장되지 않아요.'}
             </p>
             <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-              <Link
-                to="/ocr"
-                data-testid="guide-cta-ocr"
-                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-5 text-[13.5px] font-semibold text-white shadow-sm shadow-blue-600/25 transition-colors hover:bg-blue-700"
-              >
-                텍스트 인식으로 돌아가기
-                <ArrowUpRight className="h-4 w-4" aria-hidden />
-              </Link>
-              <button
-                type="button"
-                onClick={goBack}
-                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-5 text-[13.5px] font-semibold text-slate-700 shadow-sm transition-colors hover:border-slate-300 hover:bg-slate-50"
-              >
-                <ArrowLeft className="h-4 w-4" aria-hidden />
-                돌아가기
-              </button>
+              {isModal ? (
+                <button
+                  type="button"
+                  data-testid="guide-cta-primary"
+                  onClick={onClose}
+                  className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-5 text-[13.5px] font-semibold text-white shadow-sm shadow-blue-600/25 transition-colors hover:bg-blue-700"
+                >
+                  API 키 입력하러 돌아가기
+                  <ArrowLeft className="h-4 w-4" aria-hidden />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="guide-cta-primary"
+                  onClick={goToUpload}
+                  className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-5 text-[13.5px] font-semibold text-white shadow-sm shadow-blue-600/25 transition-colors hover:bg-blue-700"
+                >
+                  이미지 첨부하고 시작하기
+                  <ArrowUpRight className="h-4 w-4" aria-hidden />
+                </button>
+              )}
             </div>
           </section>
 
@@ -461,6 +507,56 @@ export default function ApiKeyGuidePage() {
           </div>
         </div>
       )}
+    </>
+  );
+}
+
+/**
+ * `/ocr` 에서 여는 전체 화면 가이드 모달 — 같은 탭 안에서 포털로 띄운다.
+ * - body 스크롤 잠금 · Android 뒤로가기(`useModalHistoryBack`) · Esc 로 닫힘.
+ * - 닫으면 첨부 이미지와 작업 상태가 그대로 있는 `/ocr` 키 입력란으로 돌아간다.
+ */
+export function ApiKeyGuideModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  if (!open) return null;
+  return createPortal(<ApiKeyGuideModalInner onClose={onClose} />, document.body);
+}
+
+/** 열려 있을 때만 마운트 — `useModalHistoryBack` 가 열림 동안만 history 가드 엔트리를 쌓는다. */
+function ApiKeyGuideModalInner({ onClose }: { onClose: () => void }) {
+  useModalHistoryBack(onClose);
+
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
+
+  return (
+    <div
+      data-testid="guide-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="API 키 발급 가이드"
+      className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-slate-50"
+    >
+      <ApiKeyGuideContent variant="modal" onClose={onClose} />
+    </div>
+  );
+}
+
+/** `/guide/api-key` — Google Cloud Vision API 키 발급 가이드 독립 페이지(SEO · 직접 링크용) */
+export default function ApiKeyGuidePage() {
+  const navigate = useNavigate();
+  const goHome = useCallback(() => {
+    navigate('/');
+  }, [navigate]);
+
+  return (
+    <div data-testid="guide-page" className="flex min-h-screen flex-col bg-slate-50">
+      <AppHeader />
+      <ApiKeyGuideContent variant="page" onClose={goHome} />
     </div>
   );
 }

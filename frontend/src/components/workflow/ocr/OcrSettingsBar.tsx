@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { useState, type RefObject } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -19,6 +19,7 @@ import { ko } from '../../../i18n/ko';
 import { OCR_MAX_CONCURRENCY } from '../../../utils/ocr';
 import { trackEvent } from '../../../utils/analytics';
 import { useGoogleAuthStore } from '../../../store/useGoogleAuthStore';
+import { ApiKeyGuideModal } from '../../../pages/ApiKeyGuidePage';
 import GoogleKeySync from './GoogleKeySync';
 
 export interface OcrRunBarProps {
@@ -105,6 +106,7 @@ export default function OcrSettingsBar({
   onKeyReady,
 }: OcrSettingsBarProps) {
   const driveSelected = useGoogleAuthStore((state) => state.keyStorageMode === 'drive');
+  const [guideOpen, setGuideOpen] = useState(false);
   return (
     <>
       {/* 건너뛰기 안내 배너 */}
@@ -187,20 +189,22 @@ export default function OcrSettingsBar({
             {showKey ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
           </button>
         </div>
-        {/* API 키 발급 가이드 — 새 탭으로 열어 첨부 이미지·작업 상태를 그대로 보존한다 */}
+        {/* API 키 발급 가이드 — 같은 탭 안의 전체 화면 모달로 열어 첨부 이미지·작업 상태를 그대로 보존한다 */}
         <div className="mt-1.5 flex justify-end">
-          <a
-            href="/guide/api-key"
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
             data-testid="api-key-guide-link"
-            onClick={() => trackEvent('guide_open', { source: 'ocr' })}
+            onClick={() => {
+              trackEvent('guide_open', { source: 'ocr' });
+              setGuideOpen(true);
+            }}
             className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-[12px] font-semibold text-blue-600 underline-offset-4 transition-colors hover:text-blue-700 hover:underline"
           >
             API 키 발급 방법 보기
             <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          </a>
+          </button>
         </div>
+        <ApiKeyGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
         {/* Cloud Vision API vs Vision AI API 구분 안내 */}
         <p
           data-testid="vision-api-service-guide"
