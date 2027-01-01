@@ -1,19 +1,38 @@
 @import "tailwindcss";
 
+/*
+ * 본문 글꼴: Pretendard Variable(한국어 · 라틴)을 CDN 동적 서브셋으로 불러온다.
+ * (index.html 의 <link> — 외부 CDN 이라 PWA precache 에 포함되지 않는다)
+ * Pretendard 가 없는 문자권(키릴 · 베트남어 · 일본어 · 중국어)은 뒤의 산세리프 대체 글꼴이
+ * 받아, 어떤 환경에서도 Times · Liberation Serif 로 떨어지지 않는다.
+ */
 @theme {
   --font-sans:
-    'Pretendard', 'Pretendard Variable', system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans KR',
-    'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+    'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
+    'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans KR', 'Noto Sans JP', 'Noto Sans SC',
+    'Noto Sans', 'Malgun Gothic', sans-serif;
 }
 
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   body {
-    @apply min-h-screen bg-slate-50 font-sans text-slate-900 antialiased;
+    @apply min-h-screen bg-slate-50 text-slate-900 antialiased;
+    font-family: var(--font-sans);
+  }
+
+  /* 폼 요소는 UA 기본 글꼴을 쓰지 않고 본문 글꼴을 따라간다 */
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
   }
 
   button:not(:disabled),
@@ -64,7 +83,7 @@
  * Tailwind preflight 와 섞이지 않도록 `.legacy-scope` 아래로 범위를 좁혔다.
  */
 .legacy-scope {
-  font-family: 'Pretendard', system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans KR', sans-serif;
+  font-family: var(--font-sans);
   line-height: 1.5;
   color: #1f2933;
   background-color: #f5f7fa;
