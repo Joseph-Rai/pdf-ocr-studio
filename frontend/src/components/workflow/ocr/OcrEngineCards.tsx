@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowRight, Check, ScanText, Sparkles, ThumbsUp } from 'lucide-react';
+import { ArrowRight, Check, Info, ScanText, Sparkles, ThumbsUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../../utils/cn';
 import type { OcrEngine } from '../../../store/usePdfWorkflowStore';
@@ -57,6 +57,8 @@ export default function OcrEngineCards({ engine, disabled = false, onSelect }: O
     title: string;
     description: string;
     fit: string;
+    multilang: string;
+    multilangTone: string;
     icon: ReactNode;
   }> = [
     {
@@ -64,6 +66,8 @@ export default function OcrEngineCards({ engine, disabled = false, onSelect }: O
       title: t('ocr.engine.free.title'),
       description: t('ocr.engine.free.desc'),
       fit: t('ocr.engine.free.fit'),
+      multilang: t('ocr.engine.free.multilang'),
+      multilangTone: 'border-amber-200 bg-amber-50 text-amber-900',
       icon: <ScanText className="h-6 w-6 md:h-8 md:w-8" aria-hidden />,
     },
     {
@@ -71,6 +75,8 @@ export default function OcrEngineCards({ engine, disabled = false, onSelect }: O
       title: t('ocr.engine.google.title'),
       description: t('ocr.engine.google.desc'),
       fit: t('ocr.engine.google.fit'),
+      multilang: t('ocr.engine.google.multilang'),
+      multilangTone: 'border-blue-200 bg-blue-50 text-blue-900',
       icon: <Sparkles className="h-6 w-6 md:h-8 md:w-8" aria-hidden />,
     },
   ];
@@ -139,6 +145,18 @@ export default function OcrEngineCards({ engine, disabled = false, onSelect }: O
                 <span className="min-w-0">{item.fit}</span>
               </p>
             </div>
+
+            {/* 여러 언어가 섞인 문서(멀티 언어) 안내 — 무료 카드는 Google API 로 안내 */}
+            <p
+              data-testid={`ocr-engine-card-${item.key}-multilang`}
+              className={cn(
+                'mt-2.5 flex items-start gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-semibold leading-snug break-keep md:mt-3 md:px-2.5 md:py-2 md:text-[12px]',
+                item.multilangTone,
+              )}
+            >
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 md:h-4 md:w-4" aria-hidden />
+              <span className="min-w-0">{item.multilang}</span>
+            </p>
 
             <ul className="mt-3 flex flex-wrap gap-1.5 md:mt-4 md:gap-2">
               {ENGINE_PILL_KEYS[item.key].map((pillKey) => (

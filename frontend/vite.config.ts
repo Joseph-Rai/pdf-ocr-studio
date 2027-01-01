@@ -48,7 +48,7 @@ export default defineConfig({
     tailwindcss(),
     // PWA: 앱 셸(index.html · JS/CSS · 아이콘)만 precache 한다.
     // AI 모델(`.onnx`) · 런타임(`.wasm`) · 외부 CDN 은 `globPatterns` 에 없고 `runtimeCaching` 도 두지 않는다
-    // → 모델 캐시는 기존 `Cache API: pdf-ocr-models-v1`(`src/utils/modelLoader.ts`) 단독 관리(이중 캐싱 방지).
+    // → 모델 캐시는 `Cache API: pdf-ocr-models-v1` · `pdf-ocr-paddle-v1`(`src/utils/modelLoader.ts` 경유) 단독 관리(이중 캐싱 방지).
     // `prompt`: 새 서비스 워커가 대기 상태에 머물고, 앱이 `virtual:pwa-register` 의
     // `onNeedRefresh` 를 받아 "새 버전이 있어요" 토스트를 띄운다. 사용자가 `업데이트` 를 누르면
     // 그때 새 워커를 활성화(skipWaiting)하고 새로고침한다 — 작업 중인 화면을 갑자기 새로 불러오지 않는다.
@@ -88,23 +88,9 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         // skipWaiting · clientsClaim 은 넣지 않는다 — 새 버전이 생기면 기다렸다가
         // 사용자가 업데이트를 누를 때만 새 워커로 넘어간다(registerType: 'prompt').
-        // 무료 텍스트 인식의 언어 데이터(외부 CDN, 약 0.3~5MB)는 **precache 에 넣지 않는다**.
-        // 첫 사용 때만 내려받고, 페이지가 미리 받아 `Cache API(pdf-ocr-lang-v1)` 에 넣어 둔 응답을
-        // CacheFirst 로 그대로 돌려준다(같은 캐시를 공유 → 오프라인에서도 로컬 인식 가능).
-        // (경로의 `4.0.0_best_int` 구조만으로 식별한다 — precache 목록에는 어떤 언어 데이터도 없다)
-        // 언어 카탈로그가 120종이 넘어가므로 만료 상한을 넉넉히 둔다 — 사용자가 `+ 언어 추가` 로
-        // 여러 언어를 쓰다가 먼저 받아 둔 언어가 밀려나지 않게 한다.
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/npm\/@[^/]+\/[^/]+\/4\.0\.0_best_int\//,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'pdf-ocr-lang-v1',
-              cacheableResponse: { statuses: [200] },
-              expiration: { maxEntries: 64 },
-            },
-          },
-        ],
+        // 무료 AI 텍스트 인식 모델(PP-OCRv5 ONNX, 약 12~21MB)도 **precache 에 넣지 않는다** —
+        // 첫 사용 때만 Hugging Face 에서 내려받아 `Cache API(pdf-ocr-paddle-v1)`(`src/utils/localOcr.ts`)이
+        // 직접 관리한다(스캔 보정 모델 `pdf-ocr-models-v1` 과 같은 방식 · Workbox runtimeCaching 없음).
       },
     }),
     // 빌드 후 언어별 정적 HTML(/en/ · /ja/ …)과 /privacy · /terms 정적 head 생성 — PWA 플러그인 뒤에 돌아야

@@ -5,25 +5,47 @@ import { useTranslation } from 'react-i18next';
 export interface OcrToolPrepareToastProps {
   /** 0~100 진행률 */
   percent: number;
-  /** 준비 중인 대상 언어 이름 (예: 한국어 · 영어) */
+  /** 준비 중인 대상 언어 이름 (예: 한국어 (영어 포함)) */
   langsLabel: string;
+  /** 내려받은 바이트 — 있으면 실제 MB 진행을 함께 보여 준다 */
+  loadedBytes?: number;
+  /** 전체 바이트 */
+  totalBytes?: number;
+}
+
+function formatMb(bytes: number): string {
+  return (Math.max(0, bytes) / (1024 * 1024)).toFixed(1);
 }
 
 /**
- * 무료 텍스트 인식 도구 준비 상단 토스트 배너.
+ * 무료 AI 텍스트 인식 도구 준비 상단 토스트 배너.
  *
  * - `ModelProgressBar` · `ScanQueueProgressBar` 와 같은 상단 고정(`fixed`) 논블로킹 토스트 레이어
  *   (`pointer-events-none`, 화면을 어둡게 가리지 않는다)로 띄운다.
- * - 선택한 언어의 인식 데이터가 아직 이 기기에 없어 실제로 내려받는 동안에만 뜬다
+ * - 선택한 언어의 인식 모델이 아직 이 기기에 없어 실제로 내려받는 동안에만 뜬다
  *   (`localProgress.phase === 'downloading'`). 이미 저장돼 있으면 이 단계가 없어 깜빡임이 없다.
- * - 제목 · 짧은 안내 문장과 0%→100% 진행률 바를 보여 주고, 내려받기가 끝나면
- *   (다음 단계로 넘어가면) 저절로 사라져 각 페이지 타일 위 스피너 인식으로 이어진다.
+ * - 제목 · 짧은 안내 문장과 0%→100% 진행률 바를 보여 주고, 내려받은 용량(MB)을 함께 표시한다
+ *   (예: `3.2 / 18.2 MB · 18%`). 내려받기가 끝나면 저절로 사라져 각 페이지 타일 위 스피너 인식으로 이어진다.
  * - 화면 문구에 기술 용어를 쓰지 않는다.
  */
-export default function OcrToolPrepareToast({ percent, langsLabel }: OcrToolPrepareToastProps) {
+export default function OcrToolPrepareToast({
+  percent,
+  langsLabel,
+  loadedBytes,
+  totalBytes,
+}: OcrToolPrepareToastProps) {
   const { t } = useTranslation();
   if (typeof document === 'undefined') return null;
   const clamped = Math.max(0, Math.min(100, Math.round(Number.isFinite(percent) ? percent : 0)));
+  const hasBytes =
+    typeof loadedBytes === 'number' &&
+    typeof totalBytes === 'number' &&
+    Number.isFinite(loadedBytes) &&
+    Number.isFinite(totalBytes) &&
+    totalBytes > 0;
+  const progressText = hasBytes
+    ? `${formatMb(loadedBytes)} / ${formatMb(totalBytes)} MB · ${clamped}%`
+    : `${clamped}%`;
 
   return createPortal(
     <div
@@ -33,6 +55,8 @@ export default function OcrToolPrepareToast({ percent, langsLabel }: OcrToolPrep
       <div
         data-testid="ocr-tool-prepare-toast"
         data-percent={clamped}
+        data-loaded-bytes={hasBytes ? Math.round(loadedBytes) : undefined}
+        data-total-bytes={hasBytes ? Math.round(totalBytes) : undefined}
         role="status"
         aria-live="polite"
         aria-label={t('ocr.tool.prepareAria')}
@@ -46,7 +70,7 @@ export default function OcrToolPrepareToast({ percent, langsLabel }: OcrToolPrep
           >
             {t('ocr.tool.prepareTitle')}{' '}
             <span data-testid="ocr-tool-prepare-percent" className="tabular-nums text-blue-700">
-              ({clamped}%)
+              ({progressText})
             </span>
           </p>
         </div>
