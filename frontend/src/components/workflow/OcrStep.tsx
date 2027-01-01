@@ -19,7 +19,7 @@ import StickyActionBar from './StickyActionBar';
 import OcrSettingsBar, { OcrRunBar } from './ocr/OcrSettingsBar';
 import OcrRetryPicker from './ocr/OcrRetryPicker';
 import OcrTextModal from './ocr/OcrTextModal';
-import OcrToolPrepareModal from './ocr/OcrToolPrepareModal';
+import OcrToolPrepareToast from './ocr/OcrToolPrepareToast';
 import OcrTaskGrid, { OcrFilterBar, type OcrFilter, type OcrTaskView } from './ocr/OcrTaskGrid';
 import OcrEngineCards from './ocr/OcrEngineCards';
 import LocalOcrPanel from './ocr/LocalOcrPanel';
@@ -1191,9 +1191,9 @@ export default function OcrStep() {
         />
       )}
 
-      {/* 처음 쓰는 언어의 인식 데이터를 내려받는 동안만 중앙 진행 팝업 — 캐시돼 있으면 뜨지 않는다 */}
+      {/* 처음 쓰는 언어의 인식 데이터를 내려받는 동안만 상단 토스트 배너 — 캐시돼 있으면 뜨지 않는다 */}
       {busy && ocrEngine === 'free' && localProgress?.phase === 'downloading' && (
-        <OcrToolPrepareModal percent={localProgress.percent} langsLabel={langLabel} />
+        <OcrToolPrepareToast percent={localProgress.percent} langsLabel={langLabel} />
       )}
     </>
   );

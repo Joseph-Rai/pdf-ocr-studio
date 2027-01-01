@@ -26,7 +26,7 @@ export interface LocalOcrPanelProps {
  * - 브라우저 안에서만 처리된다는 안내 + Searchable PDF 안내
  *
  * 처음 쓰는 언어의 인식 데이터 다운로드 진행은 정적 안내 박스 대신, `텍스트 인식` 을 누른 뒤
- * 중앙 진행 팝업(`OcrToolPrepareModal`)으로 보여 준다 — 카드 화면은 깔끔하게 유지한다.
+ * 상단 토스트 배너(`OcrToolPrepareToast`)로 보여 준다 — 카드 화면은 깔끔하게 유지한다.
  */
 export default function LocalOcrPanel({
   langs,
