@@ -250,6 +250,7 @@ buildPdfFromImages({
 - **태스크**: `createLocalOcrTask()` 가 같은 `TaskQueue` 에 들어가는 `LocalOcrQueuedTask`(`execute(signal)`)를 만든다 — `LOCAL_OCR_TASK_TIMEOUT_MS = 180_000`(180초). 결과는 `parseTesseractPage()` 로 Vision 과 같은 `OcrPageResult` 모양(`text` + 단어별 `lines[].bbox`)으로 변환된다.
 - **실행 중 안내**: 무료 인식이 실행 중(`busy && ocrEngine === 'free'`)일 때는 상단 고정 바에 **화면 이탈 주의 배너**(`ocr-local-stay-notice` · amber · `인식이 끝날 때까지 이 화면을 벗어나지 말아 주세요. 다른 앱으로 이동하거나 탭을 내리면 작업이 멈출 수 있어요.`)가 표시된다. Google API 실행 중에는 서버에서 계속 처리되므로 이 배너를 보여 주지 않는다. 진행 배지에는 `최대 N개 병렬` 또는 1장이면 `한 장씩 순서대로 인식` 을 표시한다.
 - **실패 · 재시도**: 실패한 항목은 커버에 `무료 인식 오류` 배지로 표시되고, 실패 항목 선택 재시도(7.7)로 같은 큐에 다시 넣는다. 오류 안내(`ocr.error.local.hint`)는 인터넷 연결(처음 받는 언어 데이터)과 이미지 상태를 확인하게 한다.
+- **실행 중 중단**: 실행 중(`busy`)에는 상단 진행 요약 옆(`ocr-stop-button`)과 모바일 하단 바(`ocr-stop-button-mobile`)에 **`중단`** 버튼이 보인다(무료 · Google API 공통). 누르면 `handleStop` 이 `queueRef.current?.cancel()` · `disposeLocalOcrWorker()` 를 즉시 호출하고 진행 중·대기 중 항목만 `idle` 로 되돌린다 — **스캔한 이미지 · 이미 성공한 페이지(결과 · 태스크) · 실패 표시는 그대로 유지**한다. 실행 세대(`runSeqRef`)를 올려 중단 직후 준비 중이던 이전 실행이 뒤늦게 큐를 시작하지 못하게 하고, 멈추면 `ocr-stopped-notice`(`인식을 중단했습니다. 이미 완료된 페이지는 그대로 유지되며, 방식 변경으로 다른 방식으로 다시 인식할 수 있어요.`) 안내와 함께 상단 `방식 변경`(`ocr-engine-change`)이 즉시 다시 보여 다른 방식으로 재실행할 수 있다. 실측(모바일 390×844 · 6장 · 성공 2장 시점): 중단 후 69ms 안에 `running 0 · queued 0 · success 2 · idle 4`, 성공 배지 · 텍스트 버튼 2개 유지, 콘솔 오류 0건.
 - **화면 문구**: 무료 인식 안내에는 기술 용어를 쓰지 않는다 — `무료 인식은 브라우저에서 처리되어 이용 요금이 없습니다.`, `이미지와 인식 결과는 이 브라우저 안에서만 처리되며 서버로 전송되지 않습니다.` 등.
 
 ### Google API (고품질) — Cloud Vision (BYOK)
@@ -368,7 +369,7 @@ sequenceDiagram
 
 ### 7.7 화면 표시 — `OcrStep` · `ocr/*`
 
-- **상단 고정 바** (`StickyActionBar testId="ocr-sticky-bar"`): 실행 전에는 장수 · 텍스트 인식 요약 + `이전` · `건너뛰기` · `텍스트 인식 실행`. 실행 후에는 `전체 N · 진행 중 · 대기 · 완료 · 실패` 요약(`role="status" aria-live="polite"`), 현재 방식 칩, 병렬 배지(Google API `최대 5개 병렬` / 무료 `최대 N개 병렬` · 1장이면 `한 장씩 순서대로 인식`), 진행 바(성공 초록 · 실패 빨강 · 진행 중 연초록 펄스), 상태 필터 칩(`전체` · `진행 중` · `대기` · `완료` · `실패`), `설정 변경`(실행 중 아닐 때). 무료 실행 중에는 맨 위에 `ocr-local-stay-notice` 이탈 주의 배너가 붙는다.
+- **상단 고정 바** (`StickyActionBar testId="ocr-sticky-bar"`): 실행 전에는 장수 · 텍스트 인식 요약 + `이전` · `건너뛰기` · `텍스트 인식 실행`. 실행 후에는 `전체 N · 진행 중 · 대기 · 완료 · 실패` 요약(`role="status" aria-live="polite"`), 현재 방식 칩, 병렬 배지(Google API `최대 5개 병렬` / 무료 `최대 N개 병렬` · 1장이면 `한 장씩 순서대로 인식`), 실행 중이면 진행 요약 옆 **`중단`** 버튼(`ocr-stop-button`), 진행 바(성공 초록 · 실패 빨강 · 진행 중 연초록 펄스), 상태 필터 칩(`전체` · `진행 중` · `대기` · `완료` · `실패`), `방식 변경`(실행 중 아닐 때). 무료 실행 중에는 맨 위에 `ocr-local-stay-notice` 이탈 주의 배너가 붙는다.
 - **타일 상태** (`OcrTaskGrid`, `TextRecognitionSpinner` — 가운데 `T` 가 든 원형 배지 + 외곽 회전 원호):
   - `대기 중` — 연한 반투명 커버 + 무채색(slate) `T` 원형(회전 없음)
   - `인식 중…` — 반투명 커버 + 녹색(emerald) 회전 `T` 스피너
@@ -378,7 +379,7 @@ sequenceDiagram
 - **엔진 카드 · 무료 언어 패널 · 준비 토스트 · 이탈 주의**: 실행 전에는 `OcrEngineCards`(두 카드 + 추천 한 줄 `data-testid="ocr-engine-card-free-fit"` · `ocr-engine-card-google-fit`) — 무료를 고르면 `LocalOcrPanel`(`ocr-local-panel` · 체크카드 `ocr-local-lang-<code>` · `ocr-local-lang-count` `N / 2` · `ocr-lang-add` → `LanguagePickerSheet` · 제한 안내 `ocr-lang-notice`), Google API를 고르면 `OcrSettingsBar`. 언어 데이터를 내려받는 동안에는 `OcrToolPrepareToast`(`ocr-tool-prepare-toast` · 상단 토스트 배너 · `0%→100%`)가 뜨고, 무료 인식 실행 중에는 상단 고정 바에 `ocr-local-stay-notice` 이탈 주의 배너가 표시된다. 상단 고정 바 오른쪽에는 현재 방식 칩(`ocr-engine-chip`)이 붙는다.
 - **이미지 위 텍스트 편집기 (`OcrTextModal` → `OcrOverlayEditor` · `OcrOverlayHelpSheet`)**: 인식된 페이지의 **텍스트 보기** → **이미지에서 수정** 탭은 **전체화면** 편집기로 열린다. 배율 단계는 `ZOOM_STEPS = [100, 150, 200, 300, 400]` 이고 **기본 배율은 4배(400%)**(`DEFAULT_ZOOM_INDEX` = 마지막). `원문 보기`(`ocr.overlay.peek`)는 누르고 있는 동안에만 텍스트 박스를 흐리게 해 원본 글자를 보여 주고, 손을 떼면 커서가 있던 자리로 돌아온다. 박스를 누르면 그 자리에서 한 줄 텍스트를 편집하고(엔터 · 줄바꿈 불가), `+ 박스` 로 새 박스를 추가, 모바일은 1초 꾹 눌러 이동 · PC는 왼쪽 6점 손잡이로 이동, 우하단 모서리로 크기 조절, `A−` · `A+` 로 글씨 크기(`fontScale`), 휴지통으로 삭제한다. `?` 버튼은 편집 사용법 시트(`OcrOverlayHelpSheet` — 박스 누르기 · 이동 · 크기/글씨 · 원문 비교 · 추가/삭제)를 연다. `전체 텍스트` 탭은 문서 전체 편집용이고, 줄 수가 바뀌면 뒤쪽 텍스트 위치가 밀릴 수 있어 안내(`ocr.textModal.lineCountNote`)를 보여 준다. 수정 내용은 `updateOcrLines`/`updateOcrText` 로 `ocrPages` 에 반영되어 Searchable PDF 와 .txt 저장에 그대로 쓰인다.
 - **전체 성공 배너** `ocr-complete-banner` — `전체 N장 텍스트 인식을 완료했습니다. 이미지를 확인한 뒤 ‘다음 단계’로 진행하세요.`
-- **후속 동작**: 스크롤 `> 600px` 이면 `↑ 맨 위로` 플로팅 버튼. 모바일 하단 고정 바(`ocr-mobile-bar`)는 왼쪽 `←` 이전(작게, `w-12`) + 오른쪽 주 액션(크게, `flex-1 h-12`).
+- **후속 동작**: 스크롤 `> 600px` 이면 `↑ 맨 위로` 플로팅 버튼. 모바일 하단 고정 바(`ocr-mobile-bar`)는 왼쪽 `←` 이전(작게, `w-12`) + 오른쪽 주 액션(크게, `flex-1 h-12`). 실행 중에는 진행 버튼(`ocr-busy-button-mobile`) 옆에 **`중단`** 버튼(`ocr-stop-button-mobile` · 빨간 테두리)이 함께 붙는다.
 - PDF → Image 모드에서는 `OcrStep` · `MergeStep` 이 아예 `/upload` 로 리다이렉트되고, 텍스트 인식 배지 · `CompleteStep` 의 텍스트 인식 행은 `mode === 'image-to-pdf'` 일 때만 보인다.
 
 ---
@@ -392,6 +393,7 @@ sequenceDiagram
 | OCR 두 방식 | 무료(로컬 Tesseract.js) + Google API(Vision BYOK) | 무료는 키 · 요금 · 외부 전송이 없지만 인쇄체 · 소량에 맞고 느리며 화면을 벗어나면 멈출 수 있다. Google API는 손글씨 · 복잡한 양식 · 대량에 강하고 빠르지만 키와 인터넷이 필요하다 | `localOcr.ts`, `ocr.ts`, `OcrEngineCards` |
 | 무료 OCR 병렬 | 적응형 워커 풀 — 모바일 · 저메모리 최대 2, 데스크톱 최대 4, 장 수를 넘지 않음 | 기기 메모리 · 코어에 맞춰 조절한다. 언어 데이터는 언어별 Cache API `pdf-ocr-lang-v1` 단일 비행 · 워커는 같은 조합이면 배치 동안 재사용한다 | `getLocalOcrConcurrency`, `localOcr.ts` |
 | 무료 OCR 안내 | 상단 토스트 준비 배너 + 실행 중 이탈 주의 배너 | 무료는 기기 안에서 도는 작업이라 화면을 떠나면 멈출 수 있어 명시한다. Google API에는 이 배너가 없다 | `OcrToolPrepareToast`, `OcrStep` |
+| 실행 중 중단 | 상단 진행 요약 옆 + 모바일 하단 바 `중단` 버튼(`handleStop`) | 큐 취소 · 로컬 워커 정리 후 진행·대기 항목만 `idle` 로. 성공 페이지 · 실패 표시 · 스캔 이미지는 보존하고 `방식 변경` 으로 즉시 전환할 수 있다. 오래 걸리는 무료 인식에서 Google API로 갈아탈 기회를 남긴다 | `OcrStep.handleStop`, `TaskQueue.cancel`, `disposeLocalOcrWorker` |
 | 결과 편집 | 전체화면 이미지 위 편집기 — 기본 4배 · 원문 보기 · 박스 편집 | 줄 위치를 유지한 채 고치고, 줄바꿈이 필요한 전체 편집은 `전체 텍스트` 탭이 맡는다(줄 수 변경 시 뒤쪽 위치 밀림 안내) | `OcrOverlayEditor`, `OcrTextModal` |
 | OCR 호출 | 브라우저 → Google Vision 직접 POST(BYOK) | 키가 요청 URL 에 실리므로 메모리 밖(저장소 · 로그)에 남기지 않는다. 인터넷과 사용자 GCP 키 · Cloud Vision API 활성화가 필요하다 | `ocr.ts`, `taskQueue.ts` 주석 |
 | OCR 동시성(Google) | 최대 5병렬 슬라이딩 윈도우 · 30초 타임아웃 | 큰 목록에서 429(요청 한도 초과)가 나면 실패 항목만 선택 재시도. 1장이 끝나면 곧바로 다음을 시작해 처리량 유지 | `OCR_MAX_CONCURRENCY`, `TaskQueue` |

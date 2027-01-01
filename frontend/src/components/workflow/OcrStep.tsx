@@ -8,10 +8,12 @@ import {
   ArrowRight,
   ArrowUp,
   CheckCircle2,
+  Info,
   Layers,
   RotateCcw,
   SkipForward,
   Sparkles,
+  Square,
   X,
 } from 'lucide-react';
 import Button from '../ui/Button';
@@ -125,6 +127,10 @@ export default function OcrStep() {
   const langNoticeTimerRef = useRef<number | null>(null);
   /** `+ 언어 추가` 하단 시트 열림 여부 */
   const [langSheetOpen, setLangSheetOpen] = useState(false);
+  /** 실행 중 `중단` 을 눌러 멈춘 뒤의 안내 — 완료된 페이지 보존 · 다른 방식으로 재실행을 알린다. */
+  const [stoppedNotice, setStoppedNotice] = useState(false);
+  /** 실행 세대 — 중단 직후 준비 중이던 이전 실행이 뒤늦게 큐를 시작하지 않게 막는다. */
+  const runSeqRef = useRef(0);
 
   const keyInputRef = useRef<HTMLInputElement>(null);
   const cardsRef = useRef<HTMLDivElement>(null);
@@ -391,7 +397,9 @@ export default function OcrStep() {
       keyInputRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return;
     }
+    const runSeq = ++runSeqRef.current;
     setError(null);
+    setStoppedNotice(false);
     // 방식 · 설정 편집 중이었다면 스냅샷을 버리고 편집 패널을 닫은 뒤 실행한다.
     engineSnapshotRef.current = null;
     setEnginePickerOpen(false);
@@ -471,7 +479,7 @@ export default function OcrStep() {
           }
         }),
       );
-      if (disposedRef.current) return;
+      if (disposedRef.current || runSeq !== runSeqRef.current) return;
 
       for (const item of prepared) {
         if ('task' in item && item.task) {
@@ -538,6 +546,37 @@ export default function OcrStep() {
     });
     queueRef.current = queue;
     queue.enqueue(queuedTasks);
+  };
+
+  /**
+   * 실행 중 `중단` — 진행 중 · 대기 중인 작업과 로컬 워커를 즉시 멈춘다.
+   * 스캔한 이미지와 이미 성공한 페이지(결과 · 태스크 상태)는 그대로 두고, 멈춘 항목만 `idle` 로 되돌린다.
+   * 멈추면 상단 `방식 변경` 이 다시 보여 다른 방식(예: Google API)으로 바로 다시 실행할 수 있다.
+   */
+  const handleStop = () => {
+    if (!busy) return;
+    runSeqRef.current += 1;
+    const queue = queueRef.current;
+    queueRef.current = null;
+    queue?.cancel();
+    void disposeLocalOcrWorker();
+    localTaskProgressRef.current.clear();
+    localDoneKeysRef.current.clear();
+    localBatchRef.current = { total: 0, done: 0 };
+    setLocalProgress(null);
+    setRetryPickerOpen(false);
+    setRetrySelected(new Set());
+    knownFailedRef.current = new Set();
+    setTasks((prev) =>
+      prev.map((task) =>
+        task.status === 'running' || task.status === 'queued'
+          ? { ...task, status: 'idle' }
+          : task,
+      ),
+    );
+    setFilter((prev) => (prev === 'running' || prev === 'queued' ? 'all' : prev));
+    setStoppedNotice(true);
+    trackEvent('ocr_stop', { engine: ocrEngine ?? 'free', completed: counts.success });
   };
 
   /** 무료 또는 Google API 카드 선택 — 실행 전에는 고른 카드의 설정 패널로 내려간다. */
@@ -844,6 +883,18 @@ export default function OcrStep() {
                     {t('ocr.engine.change')}
                   </button>
                 )}
+                {busy && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    data-testid="ocr-stop-button"
+                    onClick={handleStop}
+                    icon={<Square className="h-3 w-3" fill="currentColor" aria-hidden />}
+                    className="ml-auto h-8 shrink-0 border-red-200 px-2.5 text-[11.5px] text-red-700 hover:border-red-300 hover:bg-red-50 active:bg-red-100 md:h-9 md:px-3 md:text-[13px]"
+                  >
+                    {t('ocr.action.stop')}
+                  </Button>
+                )}
               </div>
               {busy && ocrEngine === 'free' && localProgressText && (
                 <p
@@ -1029,6 +1080,19 @@ export default function OcrStep() {
           </div>
         )}
 
+        {/* 실행 중 중단 안내 — 완료된 페이지는 유지되고 다른 방식으로 다시 실행할 수 있다 */}
+        {stoppedNotice && !busy && (
+          <div
+            data-testid="ocr-stopped-notice"
+            role="status"
+            aria-live="polite"
+            className="mt-3 flex items-start gap-2.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-3 text-[12.5px] font-medium text-blue-800 md:text-[13px]"
+          >
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" aria-hidden />
+            <p className="min-w-0 break-keep">{t('ocr.stoppedNotice')}</p>
+          </div>
+        )}
+
         {/* 텍스트 인식 방식 선택 — 큰 카드 2장(무료 · Google API) */}
         {showSetup && (
           <div ref={cardsRef} className="scroll-mt-28">
@@ -1184,15 +1248,27 @@ export default function OcrStep() {
                 )}
               </>
             ) : busy ? (
-              <Button
-                size="lg"
-                data-testid="ocr-busy-button-mobile"
-                loading
-                disabled
-                className="min-w-0 flex-1 tabular-nums"
-              >
-                {t('ocr.progress.running', { 0: doneCount, 1: counts.total })}
-              </Button>
+              <>
+                <Button
+                  size="lg"
+                  data-testid="ocr-busy-button-mobile"
+                  loading
+                  disabled
+                  className="min-w-0 flex-1 tabular-nums"
+                >
+                  {t('ocr.progress.running', { 0: doneCount, 1: counts.total })}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="lg"
+                  data-testid="ocr-stop-button-mobile"
+                  onClick={handleStop}
+                  icon={<Square className="h-4 w-4" fill="currentColor" aria-hidden />}
+                  className="shrink-0 border-red-200 px-4 text-red-700 hover:border-red-300 hover:bg-red-50 active:bg-red-100"
+                >
+                  {t('ocr.action.stop')}
+                </Button>
+              </>
             ) : hasIdle ? (
               <>
                 <Button
