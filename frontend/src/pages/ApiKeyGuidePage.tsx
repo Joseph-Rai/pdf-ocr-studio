@@ -33,7 +33,7 @@ const BILLING_POINT_KEYS = ['bp1', 'bp2', 'bp3'] as const;
  * API 키 발급 가이드 본문 — 모달(`variant="modal"`)과 독립 페이지(`variant="page"`)가 함께 쓴다.
  *
  * - 실제 Google Cloud 콘솔을 로그인해 캡처하지 않고, 개인정보 없는 재구성 목업 이미지를 쓴다
- *   (`frontend/public/guide/api-key/*.png`).
+ *   (`frontend/public/guide/api-key/*.png` — 비한국어 언어는 `.../en/*.png`).
  * - 화면 폭 768px 미만이면 `모바일 화면`을 기본으로 고르고, PC에서는 `PC 화면`을 기본으로 고른다.
  *   사용자가 상단 토글로 언제든 바꿀 수 있다.
  * - 상단 바(뒤로/닫기 + 제목)와 단계 바로가기는 스크롤해도 고정된다.
