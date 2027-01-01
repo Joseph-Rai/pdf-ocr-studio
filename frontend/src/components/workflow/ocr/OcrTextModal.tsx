@@ -61,7 +61,8 @@ function legacyCopy(value: string): boolean {
 /**
  * 3단계 텍스트 인식 화면에서 타일 우하단 `T` 버튼으로 여는 인식 텍스트 미리보기·편집 모달.
  *
- * - 어두운 반투명 배경 + 흰 카드(모바일은 하단 시트형으로 올라와 버튼이 엄지 영역에 붙는다).
+ * - `이미지에서 수정` 탭은 모바일 · 데스크톱 모두 **전체 화면**(`fixed inset-0`, 여백 · 둥근 모서리 없음)으로
+ *   열어 편집 무대가 남은 공간을 전부 쓴다. `전체 텍스트` 탭은 기존 모달 크기(모바일 하단 시트형)로 보인다.
  * - 헤더: 페이지 번호 · 파일명, 본문: 두 탭 — `이미지에서 수정`(기본, 흰 박스를 이미지 위에서 바로 고침) /
  *   `전체 텍스트`(원문 보기 · 복사 · TXT 저장 · 직접 입력 편집), 푸터: 탭별 액션.
  * - 바깥 배경 탭 · `ESC` · 우상단 `×` · 모바일 뒤로가기(`popstate`)로 닫힌다.
@@ -219,21 +220,32 @@ export default function OcrTextModal({
       role="dialog"
       aria-modal="true"
       aria-label={t('ocr.textModal.aria', { 0: order, 1: fileName })}
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/60 backdrop-blur-sm sm:items-center sm:p-6"
+      className={cn(
+        'fixed inset-0 z-[70] flex justify-center bg-slate-950/60 backdrop-blur-sm',
+        isOverlayTab ? 'items-stretch' : 'items-end sm:items-center sm:p-6',
+      )}
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <div
         data-testid="ocr-text-dialog"
+        data-fullscreen={isOverlayTab ? 'true' : 'false'}
         className={cn(
-          'flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl ring-1 ring-slate-900/10 sm:rounded-2xl',
-          isOverlayTab ? 'sm:max-h-[86vh] sm:max-w-3xl' : 'sm:max-h-[82vh] sm:max-w-lg',
+          'flex flex-col overflow-hidden bg-white',
+          isOverlayTab
+            ? 'h-[100dvh] max-h-[100dvh] w-full rounded-none'
+            : 'max-h-[88dvh] w-full rounded-t-2xl shadow-2xl ring-1 ring-slate-900/10 sm:max-h-[82vh] sm:max-w-lg sm:rounded-2xl',
         )}
         onClick={(event) => event.stopPropagation()}
       >
         {/* 헤더: 페이지 번호 · 파일명 */}
-        <div className="flex items-start gap-2.5 border-b border-slate-200 px-4 py-3 sm:px-5">
+        <div
+          className={cn(
+            'flex shrink-0 items-start gap-2.5 border-b border-slate-200 px-4 sm:px-5',
+            isOverlayTab ? 'py-2' : 'py-3',
+          )}
+        >
           <span className="mt-0.5 flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-blue-600 px-1.5 text-[11px] font-bold text-white">
             {order}
           </span>
@@ -268,7 +280,7 @@ export default function OcrTextModal({
 
         {/* 두 탭 전환: 이미지에서 수정(오버레이 편집기) | 전체 텍스트 */}
         {canOverlay && (
-          <div className="border-b border-slate-200 bg-white px-4 py-2 sm:px-5">
+          <div className="shrink-0 border-b border-slate-200 bg-white px-4 py-2 sm:px-5">
             <div
               role="tablist"
               aria-label={t('ocr.textModal.tabAria')}
@@ -307,6 +319,21 @@ export default function OcrTextModal({
                 {t('ocr.textModal.tab.text')}
               </button>
             </div>
+          </div>
+        )}
+
+        {/* 전체 텍스트 탭 상단 안내 — 오타 수정은 위치가 그대로지만 줄 수가 바뀌면 뒤쪽이 밀릴 수 있다 */}
+        {!isOverlayTab && (
+          <div
+            data-testid="ocr-text-layout-notice"
+            className="flex shrink-0 items-start gap-1.5 border-b border-slate-200 bg-slate-50 px-4 py-2 text-[11.5px] font-medium leading-snug text-slate-600 sm:px-5"
+          >
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+            <span className="break-keep">
+              {canOverlay
+                ? t('ocr.textModal.lineLayoutNotice')
+                : t('ocr.textModal.lineLayoutNoticePlain')}
+            </span>
           </div>
         )}
 
@@ -350,10 +377,15 @@ export default function OcrTextModal({
                 <p
                   data-testid="ocr-text-line-note"
                   role="status"
-                  className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11.5px] leading-relaxed text-amber-800"
+                  className="flex items-start gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11.5px] font-semibold leading-relaxed text-amber-900"
                 >
                   <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                  <span className="break-keep">{t('ocr.textModal.lineCountNote')}</span>
+                  <span className="break-keep">
+                    {t('ocr.textModal.lineCountNote', {
+                      0: countTextLines(text),
+                      1: countTextLines(draft),
+                    })}
+                  </span>
                 </p>
               )}
             </div>
@@ -376,7 +408,7 @@ export default function OcrTextModal({
         </div>
 
         {/* 푸터: 이미지 편집 — 취소 · 저장 / 텍스트 보기 — 닫기 · 복사 · TXT 저장 / 편집 — 취소 · 저장 */}
-        <div className="flex items-center gap-2 border-t border-slate-200 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
+        <div className="flex shrink-0 items-center gap-2 border-t border-slate-200 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
           {isOverlayTab ? (
             <>
               <Button
