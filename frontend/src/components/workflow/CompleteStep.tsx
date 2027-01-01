@@ -369,9 +369,25 @@ export default function CompleteStep() {
           </div>
         </div>
 
-        <div className="mt-5 grid gap-4 md:mt-8 md:grid-cols-[minmax(0,1fr)_340px] md:gap-5">
-          {/* 미리보기 (모바일에서는 요약 아래) */}
-          <section className="order-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm shadow-slate-200/60 md:order-1 md:p-5">
+        <div className="mt-5 grid gap-4 md:mt-6 md:grid-cols-[minmax(0,1fr)_340px] md:gap-5">
+          {/* 새로운 작업 시작하기 — 수천 페이지 문서도 미리보기에 밀려 숨지 않도록 미리보기 카드 위에 둔다.
+              모바일: 요약 · 인식된 텍스트 카드 아래 → 미리보기 위 / 데스크톱: 미리보기 카드 바로 위(왼쪽 열) */}
+          <div data-testid="done-start-new-area" className="order-2 md:col-start-1 md:row-start-1">
+            <Button
+              variant="outline"
+              size="lg"
+              block
+              data-testid="done-start-new-button"
+              className="h-12 w-full"
+              onClick={handleRestart}
+              icon={<RotateCcw className="h-4 w-4 shrink-0" aria-hidden />}
+            >
+              {t('complete.startNew')}
+            </Button>
+          </div>
+
+          {/* 미리보기 (모바일에서는 요약 · 새 작업 시작 아래) */}
+          <section className="order-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm shadow-slate-200/60 md:col-start-1 md:row-start-2 md:p-5">
             <div className="mb-3 flex items-center justify-between gap-2 px-0.5 md:mb-4">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
                 {isPdf ? t('complete.preview') : t('complete.convertedImages')}
@@ -478,7 +494,7 @@ export default function CompleteStep() {
           </section>
 
           {/* 요약 + 다운로드 */}
-          <aside className="order-1 flex flex-col gap-4 md:order-2">
+          <aside className="order-1 flex flex-col gap-4 md:col-start-2 md:row-span-2 md:row-start-1">
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:p-5">
               <h2 className="text-sm font-semibold text-slate-800">{t('complete.result')}</h2>
               <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-3 md:mt-4 md:grid-cols-1 md:gap-y-3">
@@ -518,7 +534,7 @@ export default function CompleteStep() {
                 )}
               </dl>
 
-              {/* 데스크톱: `← 이전 단계` · `Drive 저장` · `다운로드` 한 줄 (새 작업 시작은 본문 아래 전체 너비 버튼) */}
+              {/* 데스크톱: `← 이전 단계` · `Drive 저장` · `다운로드` 한 줄 (새 작업 시작은 미리보기 카드 위 전체 너비 버튼) */}
               <div className="mt-4 hidden items-center gap-2 md:mt-5 md:flex">
                 <Button
                   variant="secondary"
@@ -623,21 +639,6 @@ export default function CompleteStep() {
               </div>
             )}
           </aside>
-        </div>
-
-        {/* 본문 하단 전체 너비 — 파일 · 보정 · 인식 결과를 모두 버우고 처음부터 새로 시작할 때만 누른다 */}
-        <div data-testid="done-start-new-area" className="mt-5 md:mt-8">
-          <Button
-            variant="outline"
-            size="lg"
-            block
-            data-testid="done-start-new-button"
-            className="h-12 w-full"
-            onClick={handleRestart}
-            icon={<RotateCcw className="h-4 w-4 shrink-0" aria-hidden />}
-          >
-            {t('complete.startNew')}
-          </Button>
         </div>
 
         {/* "홈 화면에 추가" 조용한 한 줄 — 이미 앱처럼 열고 있으면 숨긴다 */}
