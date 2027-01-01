@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   SkipForward,
   Sparkles,
+  X,
 } from 'lucide-react';
 import Button from '../../ui/Button';
 import { ko } from '../../../i18n/ko';
@@ -80,6 +81,12 @@ export interface OcrSettingsBarProps {
   showKey: boolean;
   onToggleShowKey: () => void;
   previousPageCount: number;
+  /** `API Key 변경` 으로 연 편집 상태 — 취소 · 완료 버튼을 보여 준다. */
+  editingKey?: boolean;
+  onCancelKeyEdit?: () => void;
+  onDoneKeyEdit?: () => void;
+  /** Google Drive 에서 키를 불러와 준비되면 호출 — 키 입력 패널을 넘긴다. */
+  onKeyReady?: () => void;
 }
 
 /** 실행 전 설정 영역 — 건너뛰기 안내 · Google Cloud Vision API 키 · 인식 언어 힌트 · Searchable PDF 안내 */
@@ -90,6 +97,10 @@ export default function OcrSettingsBar({
   showKey,
   onToggleShowKey,
   previousPageCount,
+  editingKey = false,
+  onCancelKeyEdit,
+  onDoneKeyEdit,
+  onKeyReady,
 }: OcrSettingsBarProps) {
   const driveSelected = useGoogleAuthStore((state) => state.keyStorageMode === 'drive');
   return (
@@ -112,8 +123,31 @@ export default function OcrSettingsBar({
       </div>
 
       <section className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:mt-5 md:p-7">
+        {/* API Key 변경 편집 헤더 — 취소하면 기존 키·인식 결과를 그대로 둔 채 돌아간다 */}
+        {editingKey && (
+          <div
+            data-testid="ocr-key-edit-header"
+            className="mb-3.5 flex items-center justify-between gap-2 border-b border-slate-100 pb-3"
+          >
+            <p className="text-sm font-semibold text-slate-800">API 키 변경</p>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                variant="secondary"
+                size="sm"
+                data-testid="ocr-key-edit-cancel"
+                onClick={onCancelKeyEdit}
+                icon={<X className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+              >
+                취소
+              </Button>
+              <Button size="sm" data-testid="ocr-key-edit-done" onClick={onDoneKeyEdit}>
+                완료
+              </Button>
+            </div>
+          </div>
+        )}
         {/* 저장 방식 라디오 (임시 미저장 · Google Drive) — API 키 입력창 위 */}
-        <GoogleKeySync />
+        <GoogleKeySync onKeyReady={onKeyReady} />
 
         {/* API 키 */}
         <div className="flex flex-wrap items-center justify-between gap-2">

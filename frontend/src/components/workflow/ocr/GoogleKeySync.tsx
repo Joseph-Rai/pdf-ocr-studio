@@ -1,5 +1,8 @@
+import { useEffect } from 'react';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import { useGoogleAuthStore } from '../../../store/useGoogleAuthStore';
+import { usePdfWorkflowStore } from '../../../store/usePdfWorkflowStore';
+import { preloadGisScript } from '../../../utils/googleDrive';
 import { cn } from '../../../utils/cn';
 
 /**
@@ -34,7 +37,7 @@ export function GoogleDriveLogo({ className }: { className?: string }) {
  *   · 미연결이면 동의 창을 띄우고, 닫거나 실패하면 `임시 (미저장)` 으로 되돌린다.
  * - 연동 후에는 `✓ 계정 연동됨` 배지와 작은 보조 링크(`키 삭제` · `연결 해제`)만 둔다.
  */
-export default function GoogleKeySync() {
+export default function GoogleKeySync({ onKeyReady }: { onKeyReady?: () => void } = {}) {
   const accessToken = useGoogleAuthStore((state) => state.accessToken);
   const isConnecting = useGoogleAuthStore((state) => state.isConnecting);
   const isSyncing = useGoogleAuthStore((state) => state.isSyncing);
@@ -45,6 +48,12 @@ export default function GoogleKeySync() {
   const connectAndSyncApiKey = useGoogleAuthStore((state) => state.connectAndSyncApiKey);
   const deleteSyncedApiKey = useGoogleAuthStore((state) => state.deleteSyncedApiKey);
   const disconnect = useGoogleAuthStore((state) => state.disconnect);
+  const isConfigured = useGoogleAuthStore((state) => state.isConfigured);
+
+  // `Google Drive` 를 누르기 전에 GIS 스크립트를 미리 불러 둔다 → 클릭 순간 팝업이 바로 열린다.
+  useEffect(() => {
+    if (isConfigured) preloadGisScript();
+  }, [isConfigured]);
 
   const connected = Boolean(accessToken);
   const driveSelected = keyStorageMode === 'drive';
@@ -60,6 +69,11 @@ export default function GoogleKeySync() {
     if (busy) return;
     setKeyStorageMode('drive');
     await connectAndSyncApiKey();
+    // 로그인 후 Drive 에 등록된 키를 불러왔거나(또는 입력해 둔 키를 저장했거나) 키가 준비되면
+    // 키 입력 패널을 자동으로 넘긴다. Drive 에 저장된 키가 없고 입력도 비어 있으면 그대로 둔다.
+    const auth = useGoogleAuthStore.getState();
+    const readyKey = usePdfWorkflowStore.getState().ocrApiKey.trim();
+    if (!auth.error && readyKey) onKeyReady?.();
   };
 
   const handleDisconnect = async () => {
@@ -153,8 +167,8 @@ export default function GoogleKeySync() {
       ) : (
         <p className="mt-2 break-keep px-0.5 text-[11px] leading-relaxed text-slate-500">
           {driveSelected
-            ? 'Google 계정을 연동하면 키를 내 Drive에 저장해 다른 기기에서도 불러옵니다.'
-            : 'Google Drive를 선택하면 키를 Drive에 저장해 다른 기기에서도 불러올 수 있어요.'}
+            ? 'Google 계정을 연동하면 내 Drive의 앱 전용 폴더(권한 1개)에 키를 저장해 다른 기기에서도 불러옵니다.'
+            : 'Google Drive를 선택하면 내 Drive의 앱 전용 폴더(권한 1개)에 키를 저장해 다른 기기에서도 불러올 수 있어요.'}
         </p>
       )}
 

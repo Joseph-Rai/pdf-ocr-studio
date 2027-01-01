@@ -29,7 +29,7 @@ import { cn } from '../../utils/cn';
 import { promptZipFileName } from '../../utils/alerts';
 import { downloadBlob } from '../../utils/download';
 import { buildCombinedOcrText, downloadTextFile, ocrTxtFileName } from '../../utils/ocrTextFile';
-import { GoogleDriveError } from '../../utils/googleDrive';
+import { GoogleDriveError, preloadGisScript } from '../../utils/googleDrive';
 import { baseName, formatBytes, formatDuration, middleTruncate } from '../../utils/format';
 import { useDownloadFeedback, type DownloadFeedbackState } from '../../hooks/useDownloadFeedback';
 
@@ -98,6 +98,7 @@ export default function CompleteStep() {
   const { result, reset } = usePdfWorkflowStore();
   const isInstalled = usePwaInstallStore((state) => state.isInstalled);
   const openInstallGuide = usePwaInstallStore((state) => state.openGuide);
+  const isGoogleConfigured = useGoogleAuthStore((state) => state.isConfigured);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [ocrOpen, setOcrOpen] = useState(false);
   const [driveStatus, setDriveStatus] = useState<'idle' | 'uploading' | 'done' | 'error'>('idle');
@@ -107,6 +108,11 @@ export default function CompleteStep() {
   const mainDownload = useDownloadFeedback();
   /** 선택 플로팅 바의 `선택한 N장 다운로드 (ZIP)` 버튼 피드백 */
   const selectionDownload = useDownloadFeedback();
+
+  // `Drive 저장` 을 누르기 전에 GIS 스크립트를 미리 불러 둔다 → 클릭 순간 팝업이 바로 열린다.
+  useEffect(() => {
+    if (isGoogleConfigured) preloadGisScript();
+  }, [isGoogleConfigured]);
 
   useEffect(() => {
     setSelectedIds(new Set());

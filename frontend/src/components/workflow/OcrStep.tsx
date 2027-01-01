@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ArrowUp,
   CheckCircle2,
+  KeyRound,
   Layers,
   RotateCcw,
   SkipForward,
@@ -49,6 +50,18 @@ export default function OcrStep() {
   const [showBackToTop, setShowBackToTop] = useState(false);
   /** `T` 버튼으로 인식된 텍스트 모달을 열어 둔 파일 ID */
   const [textModalFileId, setTextModalFileId] = useState<string | null>(null);
+  /**
+   * `API Key 변경` 으로 연 키 편집 상태.
+   * 인식 결과(태스크 · ocrPages)는 그대로 둔 채 키 입력 패널만 보여 준다 — 취소하면 결과 화면으로 바로 돌아온다.
+   */
+  const [keyEditorOpen, setKeyEditorOpen] = useState(false);
+  /**
+   * 키 입력 패널을 건너뛰고 OCR 화면으로 바로 들어갈지 여부.
+   * 이미 키가 준비된 상태(메모리에 있음 · Drive 에서 불러옴)면 true — 처음 빈 입력탄에서 타이핑하는 중에는 false 로 남는다.
+   */
+  const [keyFormSkipped, setKeyFormSkipped] = useState<boolean>(() => Boolean(ocrApiKey.trim()));
+  /** 편집을 열기 전의 API 키 스냅샷 — `취소` 시 기존 키를 건드리지 않는다. */
+  const keyBeforeEditRef = useRef<string | null>(null);
 
   const keyInputRef = useRef<HTMLInputElement>(null);
   const queueRef = useRef<TaskQueue<OcrPageResult, OcrQueuedTask> | null>(null);
@@ -122,6 +135,8 @@ export default function OcrStep() {
 
   const active = tasks.length > 0;
   const busy = counts.running > 0 || counts.queued > 0;
+  /** 메모리에 이미 API 키가 준비되어 있는지 */
+  const hasKey = Boolean(ocrApiKey.trim());
   // 텍스트 인식 큐 실행 상태를 전역 스토어에 반영한다(새로고침 · 이탈 경고 활성 조건).
   useEffect(() => {
     setOcrRunning(busy);
@@ -172,6 +187,9 @@ export default function OcrStep() {
       return;
     }
     setError(null);
+    // 키 편집 중이었다면 입력 패널을 닫고 새 실행으로 들어간다.
+    keyBeforeEditRef.current = null;
+    setKeyEditorOpen(false);
     resetTaskState();
     // 새 실행을 시작하면 이전 텍스트 인식 결과는 비운다.
     skipOcr();
@@ -309,11 +327,37 @@ export default function OcrStep() {
     navigate('/merge');
   };
 
-  const handleResetTasks = () => {
-    resetTaskState();
-    setTextModalFileId(null);
-    skipOcr();
+  /** `API Key 변경` — 인식 결과는 그대로 두고 키 편집 패널만 연다. */
+  const openKeyEditor = () => {
+    if (busy) return;
+    keyBeforeEditRef.current = ocrApiKey;
     setError(null);
+    setKeyEditorOpen(true);
+  };
+
+  /** 키 편집 취소 — 편집 중에 바뀐 내용을 되돌리고 기존 키 · 결과를 유지한 채 닫는다. */
+  const cancelKeyEdit = () => {
+    if (keyBeforeEditRef.current !== null) setApiKey(keyBeforeEditRef.current);
+    keyBeforeEditRef.current = null;
+    setError(null);
+    useGoogleAuthStore.getState().clearError();
+    setKeyEditorOpen(false);
+  };
+
+  /** 키 편집 완료 — 입력한 키를 유지한 채 패널만 닫는다. */
+  const doneKeyEdit = () => {
+    keyBeforeEditRef.current = null;
+    setError(null);
+    useGoogleAuthStore.getState().clearError();
+    setKeyFormSkipped(Boolean(ocrApiKey.trim()));
+    setKeyEditorOpen(false);
+  };
+
+  /** Google Drive 에서 키를 불러와 준비되면 키 입력 패널을 넘긴다. */
+  const handleKeyReady = () => {
+    keyBeforeEditRef.current = null;
+    setKeyFormSkipped(true);
+    setKeyEditorOpen(false);
   };
 
   /** `T` 버튼으로 연 모달에 보여 줄 성공 타일과 그 인식 텍스트 */
@@ -352,7 +396,35 @@ export default function OcrStep() {
 
         {/* 상단 고정 액션 바 — 스크롤 중에도 버튼·진행 요약·상태 필터가 항상 상단에 남는다 */}
         <StickyActionBar testId="ocr-sticky-bar" className="mt-3 md:mt-4">
-          {!active ? (
+          {keyEditorOpen ? (
+            <div data-testid="ocr-key-edit-bar" className="flex items-center gap-2">
+              <p className="mr-auto inline-flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-slate-600 md:text-[13px]">
+                <KeyRound className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />
+                <span className="truncate">API 키 변경</span>
+              </p>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="ocr-key-edit-cancel-top"
+                  onClick={cancelKeyEdit}
+                  icon={<X className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+                >
+                  취소
+                </Button>
+                <span className="hidden shrink-0 md:contents">
+                  <Button
+                    size="sm"
+                    data-testid="ocr-key-edit-run-top"
+                    onClick={() => void handleRun()}
+                    icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}
+                  >
+                    {ko.actions.runOcr}
+                  </Button>
+                </span>
+              </div>
+            </div>
+          ) : !active ? (
             <OcrRunBar
               filesCount={files.length}
               busy={busy}
@@ -382,10 +454,10 @@ export default function OcrStep() {
                   <button
                     type="button"
                     data-testid="ocr-reset-tasks"
-                    onClick={handleResetTasks}
+                    onClick={openKeyEditor}
                     className="text-[11px] font-semibold text-slate-500 underline underline-offset-2 hover:text-slate-700"
                   >
-                    설정 변경
+                    API Key 변경
                   </button>
                 )}
               </div>
@@ -517,7 +589,38 @@ export default function OcrStep() {
           </div>
         )}
 
-        {!active && (
+        {!active && !keyEditorOpen && keyFormSkipped && hasKey && (
+          <section
+            data-testid="ocr-key-ready"
+            className="mt-4 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 sm:flex-row sm:items-center md:mt-5 md:p-5"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200">
+                <CheckCircle2 className="h-4 w-4" aria-hidden />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="break-keep text-[13px] font-semibold text-slate-800 md:text-sm">
+                  API 키가 이미 설정되어 있어요
+                </p>
+                <p className="mt-0.5 break-keep text-[11.5px] leading-relaxed text-slate-500 md:text-xs">
+                  설정된 키로 바로 텍스트 인식을 실행할 수 있어요. 키를 바꾸려면 ‘API Key 변경’을
+                  누르세요.
+                </p>
+              </div>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid="ocr-key-change"
+              className="w-full shrink-0 sm:w-auto"
+              onClick={openKeyEditor}
+            >
+              API Key 변경
+            </Button>
+          </section>
+        )}
+
+        {(keyEditorOpen || (!active && !(keyFormSkipped && hasKey))) && (
           <OcrSettingsBar
             ocrApiKey={ocrApiKey}
             onApiKeyChange={(value) => {
@@ -528,10 +631,14 @@ export default function OcrStep() {
             showKey={showKey}
             onToggleShowKey={() => setShowKey((value) => !value)}
             previousPageCount={ocrPages.length}
+            editingKey={keyEditorOpen}
+            onCancelKeyEdit={cancelKeyEdit}
+            onDoneKeyEdit={doneKeyEdit}
+            onKeyReady={handleKeyReady}
           />
         )}
 
-        {active && (
+        {active && !keyEditorOpen && (
           <>
             {/* 실패 항목 선택 재시도 바둑판 — 메인 바둑판 위쪽에서 바로 열린다 */}
             {retryPickerOpen && failedTasks.length > 0 && (
@@ -593,47 +700,73 @@ export default function OcrStep() {
 
       {/* 모바일 하단 고정 바 — 왼쪽 `←` 이전(작게) · 오른쪽 주 액션(크게, flex-1 h-12) */}
       <MobileActionBar testId="ocr-mobile-bar">
-        <Button
-          variant="secondary"
-          size="lg"
-          aria-label="이전 단계"
-          data-testid="ocr-prev-button-mobile"
-          className="w-12 shrink-0 p-0"
-          disabled={busy}
-          onClick={() => navigate('/upload')}
-        >
-          <ArrowLeft className="h-[22px] w-[22px] shrink-0 text-slate-700" strokeWidth={2.2} aria-hidden />
-        </Button>
-        {!active ? (
-          <Button
-            size="lg"
-            data-testid="ocr-run-button-mobile"
-            loading={busy}
-            onClick={() => void handleRun()}
-            icon={<Sparkles className="h-5 w-5" aria-hidden />}
-            className="flex-1"
-          >
-            {ko.actions.runOcr}
-          </Button>
-        ) : busy ? (
-          <Button
-            size="lg"
-            data-testid="ocr-busy-button-mobile"
-            loading
-            className="flex-1"
-          >
-            텍스트 인식 실행 중…
-          </Button>
+        {keyEditorOpen ? (
+          <>
+            <Button
+              variant="secondary"
+              size="lg"
+              data-testid="ocr-key-edit-cancel-mobile"
+              className="flex-1"
+              onClick={cancelKeyEdit}
+            >
+              취소
+            </Button>
+            <Button
+              size="lg"
+              data-testid="ocr-key-edit-run-mobile"
+              loading={busy}
+              onClick={() => void handleRun()}
+              icon={<Sparkles className="h-5 w-5" aria-hidden />}
+              className="flex-1"
+            >
+              {ko.actions.runOcr}
+            </Button>
+          </>
         ) : (
-          <Button
-            size="lg"
-            data-testid="ocr-next-button-mobile"
-            onClick={handleProceed}
-            className="flex-1"
-          >
-            다음 단계
-            <ArrowRight className="h-5 w-5" aria-hidden />
-          </Button>
+          <>
+            <Button
+              variant="secondary"
+              size="lg"
+              aria-label="이전 단계"
+              data-testid="ocr-prev-button-mobile"
+              className="w-12 shrink-0 p-0"
+              disabled={busy}
+              onClick={() => navigate('/upload')}
+            >
+              <ArrowLeft className="h-[22px] w-[22px] shrink-0 text-slate-700" strokeWidth={2.2} aria-hidden />
+            </Button>
+            {!active ? (
+              <Button
+                size="lg"
+                data-testid="ocr-run-button-mobile"
+                loading={busy}
+                onClick={() => void handleRun()}
+                icon={<Sparkles className="h-5 w-5" aria-hidden />}
+                className="flex-1"
+              >
+                {ko.actions.runOcr}
+              </Button>
+            ) : busy ? (
+              <Button
+                size="lg"
+                data-testid="ocr-busy-button-mobile"
+                loading
+                className="flex-1"
+              >
+                텍스트 인식 실행 중…
+              </Button>
+            ) : (
+              <Button
+                size="lg"
+                data-testid="ocr-next-button-mobile"
+                onClick={handleProceed}
+                className="flex-1"
+              >
+                다음 단계
+                <ArrowRight className="h-5 w-5" aria-hidden />
+              </Button>
+            )}
+          </>
         )}
       </MobileActionBar>
 

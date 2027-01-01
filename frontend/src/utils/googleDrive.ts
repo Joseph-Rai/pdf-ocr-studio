@@ -5,12 +5,19 @@
  * - GIS 스크립트(`accounts.google.com/gsi/client`)는 실제로 필요할 때만 1회 지연 로드한다.
  *   → Google 연동을 쓰지 않는 사용자의 초기 로딩 · 오프라인 동작에 영향을 주지 않는다.
  * - 토큰 · API 키는 어디에도 저장하지 않는다(호출부 스토어의 메모리에만 보관).
- * - Drive 스코프는 비민감 최소 권한 2개만 사용한다.
+ * - Drive 스코프는 비민감 최소 권한 2개만 사용하며, 기능별로 따로 요청한다.
  *     · drive.appdata — 앱 전용 숨김 폴더(API 키 설정 파일)
  *     · drive.file    — 이 앱이 만든 파일(완성 PDF · ZIP 업로드)
+ *   두 스코프를 한 번에 요청하면 세부 동의 화면에서 한쪽 체크박스를 해제했을 때
+ *   원했던 기능까지 403 으로 막히므로 기능별로 하나씩만 요청한다.
  */
-export const DRIVE_SCOPES =
-  'https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file';
+export const DRIVE_APPDATA_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+/** 두 스코프를 합친 값(호환용) — 실제 요청에는 기능별 스코프만 쓴다. */
+export const DRIVE_SCOPES = `${DRIVE_APPDATA_SCOPE} ${DRIVE_FILE_SCOPE}`;
+
+/** `preloadGisScript()` 가 로드 여부를 판단할 때 쓰는 빌드 시 설정값 */
+const CONFIGURED_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '').trim();
 
 /** `drive.appdata` 앱 전용 폴더에 두는 API 키 설정 파일 이름 */
 export const APP_DATA_CONFIG_NAME = 'pdf-ocr-studio-config.json';
@@ -19,6 +26,7 @@ export type GoogleDriveErrorCode =
   | 'NOT_CONFIGURED'
   | 'GIS_LOAD_FAILED'
   | 'GIS_UNAVAILABLE'
+  | 'INSUFFICIENT_SCOPE'
   | 'TOKEN_FAILED'
   | 'popup_closed'
   | 'popup_failed_to_open'
@@ -34,12 +42,20 @@ export type GoogleDriveErrorCode =
 export class GoogleDriveError extends Error {
   code: GoogleDriveErrorCode | string;
   status?: number;
+  /** Drive API 오류 본문의 reason (예: `insufficientPermissions` · `accessNotConfigured`) */
+  reason?: string;
 
-  constructor(code: GoogleDriveErrorCode | string, message?: string, status?: number) {
+  constructor(
+    code: GoogleDriveErrorCode | string,
+    message?: string,
+    status?: number,
+    reason?: string,
+  ) {
     super(message ?? code);
     this.name = 'GoogleDriveError';
     this.code = code;
     this.status = status;
+    this.reason = reason;
   }
 }
 
@@ -84,11 +100,14 @@ declare global {
 // ---------------------------------------------------------------------------
 
 const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
+/** 스크립트가 응답 없이 멈춰 있어도 무한 대기하지 않도록 하는 로드 제한 시간 */
+const GIS_LOAD_TIMEOUT_MS = 12_000;
 let gisLoader: Promise<void> | null = null;
 
 /**
  * Google Identity Services 스크립트를 1회만 지연 로드한다.
- * 이미 로드돼 있으면 즉시 완료되고, 실패하면 다음 호출에서 다시 시도할 수 있게 상태를 초기화한다.
+ * 이미 로드돼 있으면 즉시 완료되고, 실패 · 시간 초과하면 상태를 초기화하고
+ * `<script>` 태그를 제거해 다음 호출에서 다시 시도할 수 있게 한다.
  */
 export function loadGisScript(): Promise<void> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -100,29 +119,32 @@ export function loadGisScript(): Promise<void> {
   gisLoader = new Promise<void>((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>('script[data-gis-loader="true"]');
     const script = existing ?? document.createElement('script');
+    let timer: number | undefined;
 
     const cleanup = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
       script.removeEventListener('load', handleLoad);
       script.removeEventListener('error', handleError);
     };
-    const handleLoad = () => {
-      cleanup();
-      if (window.google?.accounts?.oauth2) {
-        resolve();
-      } else {
-        gisLoader = null;
-        reject(new GoogleDriveError('GIS_UNAVAILABLE'));
-      }
-    };
-    const handleError = () => {
+    const fail = (code: GoogleDriveErrorCode) => {
       cleanup();
       script.remove();
       gisLoader = null;
-      reject(new GoogleDriveError('GIS_LOAD_FAILED'));
+      reject(new GoogleDriveError(code));
     };
+    const handleLoad = () => {
+      if (window.google?.accounts?.oauth2) {
+        cleanup();
+        resolve();
+      } else {
+        fail('GIS_UNAVAILABLE');
+      }
+    };
+    const handleError = () => fail('GIS_LOAD_FAILED');
 
     script.addEventListener('load', handleLoad);
     script.addEventListener('error', handleError);
+    timer = window.setTimeout(() => fail('GIS_LOAD_FAILED'), GIS_LOAD_TIMEOUT_MS);
 
     if (!existing) {
       script.src = GIS_SCRIPT_URL;
@@ -134,6 +156,19 @@ export function loadGisScript(): Promise<void> {
   });
 
   return gisLoader;
+}
+
+/**
+ * GIS 스크립트를 미리 불러 둔다(사용자가 `Google Drive` · `Drive 저장` 을 누르기 전에).
+ * - 설정값(`VITE_GOOGLE_CLIENT_ID`)이 없거나 오프라인이면 조용히 아무것도 하지 않는다.
+ * - 실패해도 화면에 알리지 않는다 — 실제 클릭 시 "GIS_LOAD_FAILED" 로 안내된다.
+ */
+export function preloadGisScript(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (!CONFIGURED_CLIENT_ID) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (window.google?.accounts?.oauth2) return;
+  void loadGisScript().catch(() => {});
 }
 
 // ---------------------------------------------------------------------------
@@ -148,41 +183,44 @@ export interface DriveToken {
 }
 
 export interface RequestDriveTokenOptions {
+  /** 요청할 스코프 — 기본값은 API 키 동기화용 `drive.appdata` 하나뿐이다. */
+  scope?: string;
   /** ''(기본, 필요할 때만 동의 창) · 'none' · 'consent' · 'select_account' */
   prompt?: '' | 'none' | 'consent' | 'select_account';
 }
 
 /**
- * Google 동의 창을 띄워 Drive 접근 토큰을 받는다(또는 이미 동의한 경우 조용히 발급받는다).
- * 반환된 토큰은 호출부가 메모리에만 보관해야 한다.
+ * GIS 가 이미 로드돼 있을 때 실제 토큰 요청을 만든다.
+ * `requestAccessToken()` 은 이 함수가 호출된 같은 스택에서 즉시 실행된다.
  */
-export async function requestDriveAccessToken(
+function requestTokenWithOauth2(
+  oauth2: GoogleOauth2,
   clientId: string,
-  options: RequestDriveTokenOptions = {},
+  scope: string,
+  options: RequestDriveTokenOptions,
 ): Promise<DriveToken> {
-  if (!clientId) throw new GoogleDriveError('NOT_CONFIGURED');
-  await loadGisScript();
-  const oauth2 = window.google?.accounts?.oauth2;
-  if (!oauth2) throw new GoogleDriveError('GIS_UNAVAILABLE');
-
   return new Promise<DriveToken>((resolve, reject) => {
     let settled = false;
     const client = oauth2.initTokenClient({
       client_id: clientId,
-      scope: DRIVE_SCOPES,
+      scope,
       prompt: options.prompt ?? '',
+      include_granted_scopes: true,
       callback: (response) => {
         if (settled) return;
         settled = true;
         if (!response || response.error || !response.access_token) {
-          reject(new GoogleDriveError(response?.error || 'TOKEN_FAILED'));
+          const code = response?.error || 'TOKEN_FAILED';
+          const description = response?.error_description;
+          reject(new GoogleDriveError(code, description ? `${code}: ${description}` : code));
           return;
         }
         const expiresIn = Number(response.expires_in ?? 3600);
         resolve({
           accessToken: response.access_token,
           expiresAt: Date.now() + (Number.isFinite(expiresIn) ? expiresIn : 3600) * 1000,
-          scope: response.scope ?? DRIVE_SCOPES,
+          // Google 이 실제로 허용한 스코프만 담는다 — 요청한 스코프를 다 받았다고 가정하지 않는다.
+          scope: typeof response.scope === 'string' ? response.scope : '',
         });
       },
       error_callback: (error) => {
@@ -200,10 +238,46 @@ export async function requestDriveAccessToken(
     } catch (error) {
       if (!settled) {
         settled = true;
-        reject(new GoogleDriveError('TOKEN_FAILED', String(error)));
+        reject(
+          new GoogleDriveError(
+            'TOKEN_FAILED',
+            error instanceof Error ? error.message : String(error),
+          ),
+        );
       }
     }
   });
+}
+
+/**
+ * Google 동의 창을 띄워 요청한 스코프의 Drive 접근 토큰을 받는다(이미 동의했으면 조용히 발급).
+ * - GIS 스크립트가 이미 로드돼 있으면 `requestAccessToken()` 을 지금 호출 스택에서 즉시 호출한다
+ *   (await 뒤로 미루면 브라우저가 사용자 클릭 제스처를 잃어 모바일 · 엄격한 브라우저에서
+ *   팝업이 차단될 수 있다).
+ * - 아직 로드 전일 때만 스크립트를 기다린다.
+ * - 반환된 토큰은 호출부가 메모리에만 보관해야 한다.
+ */
+export function requestDriveAccessToken(
+  clientId: string,
+  options: RequestDriveTokenOptions = {},
+): Promise<DriveToken> {
+  if (!clientId) return Promise.reject(new GoogleDriveError('NOT_CONFIGURED'));
+  if (typeof window === 'undefined') return Promise.reject(new GoogleDriveError('GIS_UNAVAILABLE'));
+  const scope = options.scope ?? DRIVE_APPDATA_SCOPE;
+  const ready = window.google?.accounts?.oauth2;
+  if (ready) return requestTokenWithOauth2(ready, clientId, scope, options);
+
+  return loadGisScript().then(() => {
+    const oauth2 = window.google?.accounts?.oauth2;
+    if (!oauth2) throw new GoogleDriveError('GIS_UNAVAILABLE');
+    return requestTokenWithOauth2(oauth2, clientId, scope, options);
+  });
+}
+
+/** 공백으로 구분된 부여 스코프 문자열에 `requiredScope` 가 실제로 들어 있는지 확인한다. */
+export function hasScope(grantedScope: string, requiredScope: string): boolean {
+  if (!grantedScope || !requiredScope) return false;
+  return grantedScope.split(/\s+/).includes(requiredScope);
 }
 
 /** 연결 해제 시 토큰을 Google 쪽에서도 폐기한다. 실패해도 조용히 넘어간다(호출부가 메모리를 비운다). */
@@ -243,6 +317,43 @@ export async function revokeGoogleToken(token: string): Promise<void> {
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 
+interface GoogleApiErrorPayload {
+  error?: {
+    status?: string;
+    message?: string;
+    errors?: Array<{ reason?: string }>;
+  };
+}
+
+/** Google API 오류 본문에서 reason 을 꺼낸다(없으면 error.status). 토큰 · 키는 담지 않는다. */
+async function readDriveErrorReason(response: Response): Promise<string | undefined> {
+  try {
+    const text = await response.text();
+    if (!text) return undefined;
+    const body = JSON.parse(text) as GoogleApiErrorPayload;
+    const error = body?.error;
+    if (!error || typeof error !== 'object') return undefined;
+    const firstReason = Array.isArray(error.errors)
+      ? error.errors.find((item) => typeof item?.reason === 'string' && item.reason)?.reason
+      : undefined;
+    if (firstReason) return firstReason;
+    if (typeof error.status === 'string' && error.status) return error.status;
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function buildDriveHttpError(response: Response, label: string): Promise<GoogleDriveError> {
+  const reason = await readDriveErrorReason(response);
+  return new GoogleDriveError(
+    'HTTP_ERROR',
+    `${label} (${response.status}${reason ? ` ${reason}` : ''})`,
+    response.status,
+    reason,
+  );
+}
+
 async function driveFetch(token: string, url: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${token}`);
@@ -256,7 +367,7 @@ async function driveFetch(token: string, url: string, init: RequestInit = {}): P
     throw new GoogleDriveError('UNAUTHORIZED', 'Google token expired or revoked', 401);
   }
   if (!response.ok) {
-    throw new GoogleDriveError('HTTP_ERROR', `Google Drive request failed (${response.status})`, response.status);
+    throw await buildDriveHttpError(response, 'Google Drive request failed');
   }
   return response;
 }
@@ -376,7 +487,7 @@ export async function deleteApiKeyFromAppData(token: string): Promise<boolean> {
   }
   if (response.status === 404) return false;
   if (!response.ok) {
-    throw new GoogleDriveError('HTTP_ERROR', `Google Drive delete failed (${response.status})`, response.status);
+    throw await buildDriveHttpError(response, 'Google Drive delete failed');
   }
   return true;
 }

@@ -3,7 +3,10 @@ import { usePdfWorkflowStore } from './usePdfWorkflowStore';
 import {
   clearDriveFolderCache,
   deleteApiKeyFromAppData,
+  DRIVE_APPDATA_SCOPE,
+  DRIVE_FILE_SCOPE,
   GoogleDriveError,
+  hasScope,
   loadApiKeyFromAppData,
   requestDriveAccessToken,
   revokeGoogleToken,
@@ -27,16 +30,45 @@ const CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '').trim();
 const TOKEN_REFRESH_MARGIN_MS = 60_000;
 
 const NOT_CONFIGURED_MESSAGE = 'Google 키 저장 기능이 아직 설정되지 않았어요.';
+const INSUFFICIENT_SCOPE_MESSAGE =
+  'Google Drive 권한 체크박스가 선택되지 않았어요. 다시 연결할 때 권한에 체크해 주세요.';
 
-/** 실패 원인을 화면에 보여 줄 쉬운 한국어로 바꾼다(기술 용어 · 상태 코드 노출 금지). */
+/** Drive REST 실패(HTTP 상태 · Google `reason`)를 원인별로 구체적인 안내 문구로 바꾼다. */
+function describeDriveHttpError(error: GoogleDriveError): string {
+  const { reason, status } = error;
+  if (reason === 'insufficientPermissions') return INSUFFICIENT_SCOPE_MESSAGE;
+  if (reason === 'accessNotConfigured') {
+    return 'Google Drive API가 아직 활성화되지 않았어요. Cloud 콘솔에서 설정을 확인해 주세요.';
+  }
+  if (reason === 'storageQuotaExceeded' || reason === 'quotaExceeded') {
+    return 'Google Drive 저장 공간이 부족해요. 용량을 비운 뒤 다시 시도해 주세요.';
+  }
+  if (
+    reason === 'rateLimitExceeded' ||
+    reason === 'userRateLimitExceeded' ||
+    reason === 'dailyLimitExceeded' ||
+    status === 429
+  ) {
+    return '요청이 잠시 몰렸어요. 몇 초 뒤 다시 시도해 주세요.';
+  }
+  if (status === 403) return INSUFFICIENT_SCOPE_MESSAGE;
+  if (typeof status === 'number') {
+    return `Google Drive 요청에 실패했어요 (${status}). 잠시 후 다시 시도해 주세요.`;
+  }
+  return 'Google Drive 작업을 마치지 못했어요. 잠시 후 다시 시도해 주세요.';
+}
+
+/** 실패 원인을 화면에 보여 줄 쉬운 한국어로 바꾼다(기술 용어 · 토큰 노출 금지). */
 export function describeGoogleError(error: unknown): string {
   if (error instanceof GoogleDriveError) {
     switch (error.code) {
       case 'NOT_CONFIGURED':
         return NOT_CONFIGURED_MESSAGE;
+      case 'INSUFFICIENT_SCOPE':
+        return INSUFFICIENT_SCOPE_MESSAGE;
       case 'GIS_LOAD_FAILED':
       case 'GIS_UNAVAILABLE':
-        return 'Google 연결을 불러오지 못했어요. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.';
+        return 'Google 연결을 불러오지 못했어요. 인터넷 연결이나 광고 차단을 확인한 뒤 다시 시도해 주세요.';
       case 'popup_closed':
         return 'Google 연결 창을 닫아서 연결이 취소되었어요.';
       case 'popup_failed_to_open':
@@ -51,8 +83,12 @@ export function describeGoogleError(error: unknown): string {
         return 'Google Drive에서 응답을 읽지 못했어요. 잠시 후 다시 시도해 주세요.';
       case 'BUSY':
         return '다른 저장 작업이 진행 중이에요. 잠시 후 다시 시도해 주세요.';
+      case 'HTTP_ERROR':
+        return describeDriveHttpError(error);
       default:
-        return 'Google Drive 작업을 마치지 못했어요. 잠시 후 다시 시도해 주세요.';
+        return typeof error.status === 'number'
+          ? describeDriveHttpError(error)
+          : 'Google Drive 작업을 마치지 못했어요. 잠시 후 다시 시도해 주세요.';
     }
   }
   return 'Google Drive 작업을 마치지 못했어요. 잠시 후 다시 시도해 주세요.';
@@ -62,6 +98,11 @@ export interface GoogleAuthState {
   accessToken: string | null;
   /** 토큰 만료 시각 (epoch ms) */
   expiresAt: number | null;
+  /**
+   * Google 이 실제로 허용한 스코프 목록(메모리 전용).
+   * 요청한 스코프가 들어 있는지 확인한 뒤에만 Drive 호출에 쓴다.
+   */
+  grantedScopes: string[];
   isConnecting: boolean;
   isSyncing: boolean;
   /**
@@ -93,8 +134,8 @@ export interface GoogleAuthActions {
   deleteSyncedApiKey: () => Promise<boolean>;
   /** 연결 해제 — Google 쪽 토큰 폐기 후 메모리 상태를 비운다. */
   disconnect: () => Promise<void>;
-  /** 유효한 토큰을 돌려준다. 만료 1분 전부터(또는 force 시) 새로 발급받는다. */
-  ensureToken: (force?: boolean) => Promise<string>;
+  /** 유효한 토큰을 돌려준다. 필요 스코프가 빠졌거나 만료 1분 전부터(또는 force 시) 새로 발급받는다. */
+  ensureToken: (requiredScope?: string, force?: boolean) => Promise<string>;
   /** 완성 파일을 Drive 에 업로드한다. 미연결이면 동의 창을 띄워 연결과 업로드를 한 번에 처리한다. */
   uploadFile: (blob: Blob, filename: string, mimeType: string) => Promise<DriveUploadResult>;
   clearError: () => void;
@@ -102,18 +143,21 @@ export interface GoogleAuthActions {
 
 export type GoogleAuthStore = GoogleAuthState & GoogleAuthActions;
 
-/** 진행 중인 토큰 요청(중복 요청 방지 — 메모리 전용) */
-let inflightTokenRequest: Promise<string> | null = null;
+/** 진행 중인 토큰 요청(스코프별 중복 요청 방지 — 메모리 전용) */
+const inflightTokenRequests = new Map<string, Promise<string>>();
 
 export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
-  /** Drive 호출 공통 래퍼 — `401` 이면 토큰을 1회 재발급하고 같은 요청을 다시 시도한다. */
-  const withToken = async <T>(call: (token: string) => Promise<T>): Promise<T> => {
-    const token = await get().ensureToken();
+  /** Drive 호출 공통 래퍼 — 401 이면 같은 스코프로 토큰을 1회 재발급하고 요청을 다시 시도한다. */
+  const withToken = async <T>(
+    requiredScope: string,
+    call: (token: string) => Promise<T>,
+  ): Promise<T> => {
+    const token = await get().ensureToken(requiredScope);
     try {
       return await call(token);
     } catch (error) {
       if (error instanceof GoogleDriveError && error.code === 'UNAUTHORIZED') {
-        const fresh = await get().ensureToken(true);
+        const fresh = await get().ensureToken(requiredScope, true);
         return await call(fresh);
       }
       throw error;
@@ -123,6 +167,7 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
   return {
     accessToken: null,
     expiresAt: null,
+    grantedScopes: [],
     isConnecting: false,
     isSyncing: false,
     keyStorageMode: 'memory',
@@ -132,33 +177,62 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
     error: null,
     isConfigured: Boolean(CLIENT_ID),
 
-    ensureToken: async (force = false) => {
-      if (!CLIENT_ID) throw new GoogleDriveError('NOT_CONFIGURED');
-      const { accessToken, expiresAt } = get();
-      if (
-        !force &&
-        accessToken &&
+    ensureToken: (requiredScope = DRIVE_APPDATA_SCOPE, force = false) => {
+      if (!CLIENT_ID) return Promise.reject(new GoogleDriveError('NOT_CONFIGURED'));
+      const { accessToken, expiresAt, grantedScopes } = get();
+      const hasValidToken =
+        Boolean(accessToken) &&
         expiresAt !== null &&
-        Date.now() < expiresAt - TOKEN_REFRESH_MARGIN_MS
-      ) {
-        return accessToken;
+        Date.now() < expiresAt - TOKEN_REFRESH_MARGIN_MS;
+      // 유효한 토큰이 있어도 필요한 스코프가 없으면(예: appdata 토큰만 있고 drive.file 요청) 새로 받는다.
+      if (!force && hasValidToken && grantedScopes.includes(requiredScope)) {
+        return Promise.resolve(accessToken as string);
       }
-      if (inflightTokenRequest) return inflightTokenRequest;
-      inflightTokenRequest = (async () => {
+      const inflight = inflightTokenRequests.get(requiredScope);
+      if (inflight) return inflight;
+
+      // 이 async 함수는 첫 await 전까지 동기 실행된다 → GIS 가 이미 로드돼 있으면
+      // requestAccessToken() 이 클릭 제스처 안에서 바로 호출된다.
+      const request = (async () => {
         try {
           // prompt '' — 이미 동의한 사용자는 조용히 재발급, 처음이면 동의 창이 뜬다.
-          const token = await requestDriveAccessToken(CLIENT_ID, { prompt: '' });
-          set({ accessToken: token.accessToken, expiresAt: token.expiresAt });
+          const token = await requestDriveAccessToken(CLIENT_ID, {
+            scope: requiredScope,
+            prompt: '',
+          });
+          if (!hasScope(token.scope, requiredScope)) {
+            // 세부 동의 화면에서 체크박스를 해제한 경우 — 토큰은 나왔지만 필요한 권한이 없다.
+            throw new GoogleDriveError(
+              'INSUFFICIENT_SCOPE',
+              `Missing required scope: ${requiredScope}`,
+            );
+          }
+          const scopes = Array.from(new Set(token.scope.split(/\s+/).filter(Boolean)));
+          set({ accessToken: token.accessToken, expiresAt: token.expiresAt, grantedScopes: scopes });
           return token.accessToken;
         } catch (error) {
-          // 토큰을 못 받으면 Drive 선택 상태를 풀고 임시(미저장)로 돌려놓는다.
-          set({ accessToken: null, expiresAt: null, keyStorageMode: 'memory' });
+          const current = get();
+          const stillValid =
+            Boolean(current.accessToken) &&
+            current.expiresAt !== null &&
+            Date.now() < current.expiresAt - TOKEN_REFRESH_MARGIN_MS;
+          if (!stillValid) {
+            // 유효한 토큰이 없을 때만 비운다 — 이미 유효한 drive.appdata 토큰이 있으면
+            // drive.file 요청 실패가 기존 키 동기화를 깨지 않게 그대로 둔다.
+            set({
+              accessToken: null,
+              expiresAt: null,
+              grantedScopes: [],
+              keyStorageMode: 'memory',
+            });
+          }
           throw error;
         } finally {
-          inflightTokenRequest = null;
+          inflightTokenRequests.delete(requiredScope);
         }
       })();
-      return inflightTokenRequest;
+      inflightTokenRequests.set(requiredScope, request);
+      return request;
     },
 
     setKeyStorageMode: (mode) => {
@@ -173,7 +247,9 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
       if (get().isConnecting || get().isSyncing) return;
       set({ isConnecting: true, error: null, keyStorageMode: 'drive' });
       try {
-        const loaded = await withToken((token) => loadApiKeyFromAppData(token));
+        const loaded = await withToken(DRIVE_APPDATA_SCOPE, (token) =>
+          loadApiKeyFromAppData(token),
+        );
         // 유효한 토큰이 있으면 withToken 이 팝업 없이 그대로 재사용한다.
         set({ keyStorageMode: 'drive' });
         if (loaded) {
@@ -190,7 +266,7 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
         // 저장된 키가 없으면 → 지금 입력돼 있는 키가 있을 때만 저장한다.
         const currentKey = usePdfWorkflowStore.getState().ocrApiKey.trim();
         if (currentKey) {
-          await withToken((token) => saveApiKeyToAppData(token, currentKey));
+          await withToken(DRIVE_APPDATA_SCOPE, (token) => saveApiKeyToAppData(token, currentKey));
           set({ syncedKeyExists: true, lastSyncedAt: Date.now(), lastSyncedKey: currentKey });
         } else {
           set({ syncedKeyExists: false, lastSyncedAt: null, lastSyncedKey: null });
@@ -216,7 +292,7 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
       if (get().isSyncing) return false;
       set({ isSyncing: true, error: null });
       try {
-        await withToken((token) => saveApiKeyToAppData(token, value));
+        await withToken(DRIVE_APPDATA_SCOPE, (token) => saveApiKeyToAppData(token, value));
         set({ syncedKeyExists: true, lastSyncedAt: Date.now(), lastSyncedKey: value });
         return true;
       } catch (error) {
@@ -235,7 +311,7 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
       if (get().isSyncing) return false;
       set({ isSyncing: true, error: null });
       try {
-        await withToken((token) => deleteApiKeyFromAppData(token));
+        await withToken(DRIVE_APPDATA_SCOPE, (token) => deleteApiKeyFromAppData(token));
         set({ syncedKeyExists: false, lastSyncedAt: null, lastSyncedKey: null });
         return true;
       } catch (error) {
@@ -249,11 +325,12 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
     disconnect: async () => {
       const token = get().accessToken;
       if (token) await revokeGoogleToken(token);
-      inflightTokenRequest = null;
+      inflightTokenRequests.clear();
       clearDriveFolderCache();
       set({
         accessToken: null,
         expiresAt: null,
+        grantedScopes: [],
         keyStorageMode: 'memory',
         syncedKeyExists: false,
         lastSyncedAt: null,
@@ -267,12 +344,14 @@ export const useGoogleAuthStore = create<GoogleAuthStore>()((set, get) => {
       if (get().isSyncing) throw new GoogleDriveError('BUSY', describeGoogleError(new GoogleDriveError('BUSY')));
       set({ isSyncing: true, error: null });
       try {
-        return await withToken((token) => uploadBlobToDrive(token, blob, filename, mimeType));
+        return await withToken(DRIVE_FILE_SCOPE, (token) =>
+          uploadBlobToDrive(token, blob, filename, mimeType),
+        );
       } catch (error) {
         const message = describeGoogleError(error);
         set({ error: message });
         if (error instanceof GoogleDriveError) {
-          throw new GoogleDriveError(error.code, message, error.status);
+          throw new GoogleDriveError(error.code, message, error.status, error.reason);
         }
         throw new GoogleDriveError('UNKNOWN', message);
       } finally {
