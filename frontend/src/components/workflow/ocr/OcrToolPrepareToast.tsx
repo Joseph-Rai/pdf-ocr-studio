@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 export interface OcrToolPrepareToastProps {
   /** 0~100 진행률 */
   percent: number;
-  /** 준비 중인 대상 언어 이름 (예: 한국어 (영어 포함)) */
+  /** 준비 중인 대상 언어 이름 (예: 한국어) */
   langsLabel: string;
   /** 내려받은 바이트 — 있으면 실제 MB 진행을 함께 보여 준다 */
   loadedBytes?: number;

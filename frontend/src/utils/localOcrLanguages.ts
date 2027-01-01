@@ -2,8 +2,8 @@
  * 무료 AI 로컬 텍스트 인식(PP-OCRv5)이 지원하는 **단일 언어 선택 카탈로그**.
  *
  * - 화면에는 검색 가능한 콤보 박스 **하나**만 있고, 한 번에 언어 하나를 고른다.
- * - 언어마다 인식 모델 그룹(`PaddleOcrGroup`)이 정해져 있고, 그룹의 모델은 영어를 함께 읽는다
- *   (영어 전용 그룹만 예외) — 화면 라벨에 `(영어 포함)` 처럼 표시한다.
+ * - 언어마다 인식 모델 그룹(`PaddleOcrGroup`)이 정해져 있고, 대부분 그룹의 모델은 영어를 함께 읽는다
+ *   (영어 전용 그룹만 예외) — 화면 라벨에는 언어 이름만 쓰고, 콤보 아래 안내 한 줄로 알린다.
  * - 문서에 여러 언어가 섞여 있으면 Google API(고품질)를 쓰도록 카드 안내로 연결한다.
  * - UI 표시에는 기술 용어(엔진 · 모델 파일 형식 등)를 노출하지 않는다.
  */
@@ -153,15 +153,13 @@ export function localOcrLangGroup(code: LocalOcrLangCode): PaddleOcrGroup {
   return localOcrLangInfo(code).group;
 }
 
-/** 화면에 보여 줄 주 이름 — 주요 7개 언어는 번역을, 나머지는 현지어 이름을 쓰고, 영어가 아닌 그룹은 `(영어 포함)` 을 붙인다. */
+/** 화면에 보여 줄 주 이름 — 주요 7개 언어는 번역을, 나머지는 현지어 이름만 쓴다. */
 export function localOcrLangLabel(
   code: LocalOcrLangCode,
   translate: (key: string) => string,
 ): string {
   const info = localOcrLangInfo(code);
-  const base = info.labelKey ? translate(info.labelKey) : info.native;
-  if (info.group === 'en') return base;
-  return `${base} (${translate('ocr.local.includesEnglish')})`;
+  return info.labelKey ? translate(info.labelKey) : info.native;
 }
 
 /** 주 이름 아래 작게 보여 줄 보조 이름 — 다른 언어 이름들(중복 제거) */

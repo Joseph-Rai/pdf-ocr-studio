@@ -16,7 +16,7 @@ export interface LocalOcrPanelProps {
  * - 앱 UI 언어와 별개인 **인식 대상 언어** — 검색 가능한 콤보 박스 **하나**에서 언어 하나를 고른다.
  * - 콤보를 열면 검색 입력창과 전체 지원 언어 목록이 펼쳐지고, 한 번에 언어 하나만 선택한다.
  *   (예전 체크카드 다중 선택 · `+ 언어 추가` 시트는 없앴다)
- * - 여러 언어가 섞인 문서는 Google API로 안내한다(방식 카드 안내 + 콤보 아래 안내).
+ * - 여러 언어가 섞인 문서는 Google API를 쓰도록 방식 카드 안내로 연결한다.
  * - 브라우저 안에서만 처리된다는 안내 + Searchable PDF 안내.
  *
  * 처음 쓰는 언어의 인식 도구 다운로드 진행은 상단 토스트 배너(`OcrToolPrepareToast`)로 보여 준다.
@@ -43,7 +43,7 @@ export default function LocalOcrPanel({ lang, onChange, disabled = false }: Loca
         </div>
       </div>
 
-      {/* 대상 언어 — 검색 가능한 단일 콤보 */}
+      {/* 대상 언어 — 검색 가능한 단일 콤보 (아래 한 줄은 영어 함께 인식 안내) */}
       <div className="mt-3">
         <OcrLanguageCombo lang={lang} disabled={disabled} onChange={onChange} />
         <p className="mt-1.5 break-keep text-[11.5px] leading-relaxed text-slate-500">

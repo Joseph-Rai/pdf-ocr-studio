@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowRight, Check, Info, ScanText, Sparkles, ThumbsUp } from 'lucide-react';
+import { ArrowRight, Check, ScanText, Sparkles, ThumbsUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../../utils/cn';
 import type { OcrEngine } from '../../../store/usePdfWorkflowStore';
@@ -57,8 +57,8 @@ export default function OcrEngineCards({ engine, disabled = false, onSelect }: O
     title: string;
     description: string;
     fit: string;
-    multilang: string;
-    multilangTone: string;
+    /** 카드 추천 칩 아래 담백한 회색 보조 문장 (Google API 카드에만) */
+    note?: string;
     icon: ReactNode;
   }> = [
     {
@@ -66,8 +66,6 @@ export default function OcrEngineCards({ engine, disabled = false, onSelect }: O
       title: t('ocr.engine.free.title'),
       description: t('ocr.engine.free.desc'),
       fit: t('ocr.engine.free.fit'),
-      multilang: t('ocr.engine.free.multilang'),
-      multilangTone: 'border-amber-200 bg-amber-50 text-amber-900',
       icon: <ScanText className="h-6 w-6 md:h-8 md:w-8" aria-hidden />,
     },
     {
@@ -75,8 +73,7 @@ export default function OcrEngineCards({ engine, disabled = false, onSelect }: O
       title: t('ocr.engine.google.title'),
       description: t('ocr.engine.google.desc'),
       fit: t('ocr.engine.google.fit'),
-      multilang: t('ocr.engine.google.multilang'),
-      multilangTone: 'border-blue-200 bg-blue-50 text-blue-900',
+      note: t('ocr.engine.google.multilang'),
       icon: <Sparkles className="h-6 w-6 md:h-8 md:w-8" aria-hidden />,
     },
   ];
@@ -146,17 +143,15 @@ export default function OcrEngineCards({ engine, disabled = false, onSelect }: O
               </p>
             </div>
 
-            {/* 여러 언어가 섞인 문서(멀티 언어) 안내 — 무료 카드는 Google API 로 안내 */}
-            <p
-              data-testid={`ocr-engine-card-${item.key}-multilang`}
-              className={cn(
-                'mt-2.5 flex items-start gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-semibold leading-snug break-keep md:mt-3 md:px-2.5 md:py-2 md:text-[12px]',
-                item.multilangTone,
-              )}
-            >
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 md:h-4 md:w-4" aria-hidden />
-              <span className="min-w-0">{item.multilang}</span>
-            </p>
+            {/* 여러 언어 자동 감지 — Google API 카드에만 작고 담백한 회색 보조 문장으로 */}
+            {item.note && (
+              <p
+                data-testid={`ocr-engine-card-${item.key}-multilang`}
+                className="mt-2 break-keep text-[11.5px] leading-snug text-slate-500 md:mt-2.5 md:text-xs"
+              >
+                {item.note}
+              </p>
+            )}
 
             <ul className="mt-3 flex flex-wrap gap-1.5 md:mt-4 md:gap-2">
               {ENGINE_PILL_KEYS[item.key].map((pillKey) => (
@@ -171,7 +166,7 @@ export default function OcrEngineCards({ engine, disabled = false, onSelect }: O
 
             <span
               className={cn(
-                'mt-3 inline-flex items-center gap-1 text-[14px] font-bold md:mt-5 md:text-base',
+                'mt-3 inline-flex items-center gap-1 text-[14px] font-bold md:mt-auto md:pt-5 md:text-base',
                 tone.link,
               )}
             >
