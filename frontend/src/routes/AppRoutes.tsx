@@ -6,6 +6,7 @@ import OcrStep from '../components/workflow/OcrStep';
 import UploadStep from '../components/workflow/UploadStep';
 import AuthLayout from '../layouts/AuthLayout';
 import ApiKeyGuidePage from '../pages/ApiKeyGuidePage';
+import LegalPage from '../pages/LegalPage';
 import LoginPage from '../pages/LoginPage';
 import SamplePage from '../pages/SamplePage';
 import WorkflowLayout from './WorkflowLayout';
@@ -24,6 +25,10 @@ export default function AppRoutes() {
 
       {/* Cloud Vision API 키 발급 가이드 — /ocr 키 입력란에서 새 탭으로 연다(첨부 이미지 보존) */}
       <Route path="/guide/api-key" element={<ApiKeyGuidePage />} />
+
+      {/* 개인정보처리방침 · 이용약관 — Google OAuth 프로덕션 검증 · 이용자 신뢰용 */}
+      <Route path="/privacy" element={<LegalPage kind="privacy" />} />
+      <Route path="/terms" element={<LegalPage kind="terms" />} />
 
       {/* 스타터에서 이어받은 로그인 · 샘플(CRUD) 화면 */}
       <Route path="/login" element={<LoginPage />} />

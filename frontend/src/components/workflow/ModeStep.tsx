@@ -11,7 +11,7 @@ import {
   WifiOff,
   Zap,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Trans, useTranslation } from 'react-i18next';
 import { usePdfWorkflowStore, type WorkflowMode } from '../../store/usePdfWorkflowStore';
 import { usePwaInstallStore } from '../../store/usePwaInstallStore';
@@ -288,6 +288,30 @@ export default function ModeStep() {
           </div>
         </div>
       </section>
+
+      {/* 하단 약관 링크 — 개인정보처리방침 · 이용약관 (Google OAuth 검수 · 이용자 신뢰용) */}
+      <footer
+        data-testid="footer-legal-links"
+        className="mt-8 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-t border-slate-200/70 pt-5 text-[12px] text-slate-400 md:mt-12 md:pt-6"
+      >
+        <span className="font-semibold text-slate-400">PDF OCR Studio</span>
+        <span aria-hidden>·</span>
+        <Link
+          to="/privacy"
+          data-testid="footer-privacy-link"
+          className="font-medium text-slate-500 underline-offset-2 transition-colors hover:text-blue-600 hover:underline"
+        >
+          {t('legal.privacy.title')}
+        </Link>
+        <span aria-hidden>·</span>
+        <Link
+          to="/terms"
+          data-testid="footer-terms-link"
+          className="font-medium text-slate-500 underline-offset-2 transition-colors hover:text-blue-600 hover:underline"
+        >
+          {t('legal.terms.title')}
+        </Link>
+      </footer>
     </div>
   );
 }

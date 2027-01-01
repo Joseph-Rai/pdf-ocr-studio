@@ -92,15 +92,41 @@ export function currentLanguage(): LanguageCode {
 
 // 문서 메타(`<html lang>` · `document.title`) 동기화 --------------------------------
 
-/** 문서 제목으로 쓰는 메시지 키 — 기본은 `meta.title`, 가이드 화면은 `meta.guideTitle` */
-export type DocumentTitleKey = 'meta.title' | 'meta.guideTitle';
+/** 문서 제목으로 쓰는 메시지 키 — 기본은 `meta.title`, 가이드 · 약관 화면은 각자의 키 */
+export type DocumentTitleKey = 'meta.title' | 'meta.guideTitle' | 'meta.privacyTitle' | 'meta.termsTitle';
 let activeTitleKey: DocumentTitleKey = 'meta.title';
+
+/** 문서 제목 키에 짝지어 메타 설명(`<meta name="description">` · OG · Twitter)에 쓰는 메시지 키 */
+const DOCUMENT_DESCRIPTION_KEYS: Record<DocumentTitleKey, string> = {
+  'meta.title': 'meta.description',
+  'meta.guideTitle': 'meta.description',
+  'meta.privacyTitle': 'meta.privacyDescription',
+  'meta.termsTitle': 'meta.termsDescription',
+};
+
+function setMetaContent(attribute: 'name' | 'property', key: string, content: string): void {
+  const selector = `meta[${attribute}="${key}"]`;
+  let element = document.head.querySelector<HTMLMetaElement>(selector);
+  if (!element) {
+    element = document.createElement('meta');
+    element.setAttribute(attribute, key);
+    document.head.appendChild(element);
+  }
+  element.setAttribute('content', content);
+}
 
 export function applyDocumentMeta(): void {
   if (typeof document === 'undefined') return;
   const lng = currentLanguage();
   document.documentElement.lang = lng;
-  document.title = i18n.t(activeTitleKey);
+  const title = i18n.t(activeTitleKey);
+  document.title = title;
+  const description = i18n.t(DOCUMENT_DESCRIPTION_KEYS[activeTitleKey] ?? 'meta.description');
+  setMetaContent('name', 'description', description);
+  setMetaContent('property', 'og:title', title);
+  setMetaContent('property', 'og:description', description);
+  setMetaContent('name', 'twitter:title', title);
+  setMetaContent('name', 'twitter:description', description);
 }
 
 /** 화면이 문서 제목 키를 바꿀 때 부른다(가이드 화면 진입 · 이탈). 언어가 바뀌어도 이 키로 다시 맞춘다. */
