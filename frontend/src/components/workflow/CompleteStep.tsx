@@ -68,7 +68,7 @@ const DOWNLOAD_DONE_CLASS =
   'border border-emerald-300 bg-emerald-50 text-emerald-700 shadow-sm shadow-emerald-200/60 hover:border-emerald-300 hover:bg-emerald-50 active:border-emerald-300 active:bg-emerald-50 duration-0';
 
 /** 이미지 타일 1장 아래의 개별 다운로드 버튼 — 클릭 시 스피너 → 체크(✓) → 2초 뒤 원래 아이콘으로 돌아간다. */
-function ImageDownloadButton({ image }: { image: GeneratedImage }) {
+function ImageDownloadButton({ image, onDownloaded }: { image: GeneratedImage; onDownloaded: () => void }) {
   const { t } = useTranslation();
   const { state, run } = useDownloadFeedback();
   return (
@@ -87,6 +87,7 @@ function ImageDownloadButton({ image }: { image: GeneratedImage }) {
       onClick={() =>
         void run(() => {
           downloadBlob(image.blob, image.name);
+          onDownloaded();
         })
       }
     >
@@ -113,6 +114,8 @@ export default function CompleteStep() {
   const [driveStatus, setDriveStatus] = useState<'idle' | 'uploading' | 'done' | 'error'>('idle');
   const [driveLink, setDriveLink] = useState<string | null>(null);
   const [driveMessage, setDriveMessage] = useState<string | null>(null);
+  /** 결과를 한 번이라도 저장(다운로드 또는 Drive 저장 성공)했는지 — 이때만 `새로운 작업 시작하기`를 보여 준다. */
+  const [hasSaved, setHasSaved] = useState(false);
   /** PDF → Image 결과 화면의 다운로드 피드백 — 데스크톱/모바일 기본 다운로드 버튼이 같은 상태를 공유한다. */
   const mainDownload = useDownloadFeedback();
   /** 선택 플로팅 바의 `선택한 N장 다운로드 (ZIP)` 버튼 피드백 */
@@ -129,6 +132,7 @@ export default function CompleteStep() {
     setDriveStatus('idle');
     setDriveLink(null);
     setDriveMessage(null);
+    setHasSaved(false);
     mainDownload.reset();
     selectionDownload.reset();
   }, [result]);
@@ -172,6 +176,7 @@ export default function CompleteStep() {
     );
     downloadBlob(zipBlob, `${entered}.zip`);
     trackEvent('zip_download', { image_count: images.length });
+    setHasSaved(true);
     return true;
   };
 
@@ -180,6 +185,7 @@ export default function CompleteStep() {
       if (result.blob) {
         downloadBlob(result.blob, result.fileName);
         trackEvent('pdf_download', { has_ocr: result.ocrPages.length > 0 });
+        setHasSaved(true);
       }
       return;
     }
@@ -198,6 +204,7 @@ export default function CompleteStep() {
       const image = selectedImages[0];
       void selectionDownload.run(() => {
         downloadBlob(image.blob, image.name);
+        setHasSaved(true);
       });
       return;
     }
@@ -270,6 +277,7 @@ export default function CompleteStep() {
       const uploaded = await google.uploadFile(blob, filename, mimeType);
       setDriveLink(uploaded.webViewLink ?? null);
       setDriveStatus('done');
+      setHasSaved(true);
       trackEvent('drive_save', { status: 'success' });
     } catch (error) {
       setDriveStatus('error');
@@ -370,24 +378,32 @@ export default function CompleteStep() {
         </div>
 
         <div className="mt-5 grid gap-4 md:mt-6 md:grid-cols-[minmax(0,1fr)_340px] md:gap-5">
-          {/* 새로운 작업 시작하기 — 수천 페이지 문서도 미리보기에 밀려 숨지 않도록 미리보기 카드 위에 둔다.
+          {/* 새로운 작업 시작하기 — 다운로드/Drive 저장으로 결과를 한 번 저장한 뒤에만 보여 준다.
+              수천 페이지 문서도 미리보기에 밀려 숨지 않도록 미리보기 카드 위에 둔다.
               모바일: 요약 · 인식된 텍스트 카드 아래 → 미리보기 위 / 데스크톱: 미리보기 카드 바로 위(왼쪽 열) */}
-          <div data-testid="done-start-new-area" className="order-2 md:col-start-1 md:row-start-1">
-            <Button
-              variant="outline"
-              size="lg"
-              block
-              data-testid="done-start-new-button"
-              className="h-12 w-full"
-              onClick={handleRestart}
-              icon={<RotateCcw className="h-4 w-4 shrink-0" aria-hidden />}
-            >
-              {t('complete.startNew')}
-            </Button>
-          </div>
+          {hasSaved && (
+            <div data-testid="done-start-new-area" className="order-2 md:col-start-1 md:row-start-1">
+              <Button
+                variant="outline"
+                size="lg"
+                block
+                data-testid="done-start-new-button"
+                className="h-12 w-full"
+                onClick={handleRestart}
+                icon={<RotateCcw className="h-4 w-4 shrink-0" aria-hidden />}
+              >
+                {t('complete.startNew')}
+              </Button>
+            </div>
+          )}
 
           {/* 미리보기 (모바일에서는 요약 · 새 작업 시작 아래) */}
-          <section className="order-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm shadow-slate-200/60 md:col-start-1 md:row-start-2 md:p-5">
+          <section
+            className={cn(
+              'order-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm shadow-slate-200/60 md:col-start-1 md:p-5',
+              hasSaved ? 'md:row-start-2' : 'md:row-start-1',
+            )}
+          >
             <div className="mb-3 flex items-center justify-between gap-2 px-0.5 md:mb-4">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
                 {isPdf ? t('complete.preview') : t('complete.convertedImages')}
@@ -477,7 +493,7 @@ export default function CompleteStep() {
                             >
                               {image.name}
                             </span>
-                            <ImageDownloadButton image={image} />
+                            <ImageDownloadButton image={image} onDownloaded={() => setHasSaved(true)} />
                           </figcaption>
                         </figure>
                       </li>
@@ -494,7 +510,12 @@ export default function CompleteStep() {
           </section>
 
           {/* 요약 + 다운로드 */}
-          <aside className="order-1 flex flex-col gap-4 md:col-start-2 md:row-span-2 md:row-start-1">
+          <aside
+            className={cn(
+              'order-1 flex flex-col gap-4 md:col-start-2 md:row-start-1',
+              hasSaved ? 'md:row-span-2' : 'md:row-span-1',
+            )}
+          >
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60 md:p-5">
               <h2 className="text-sm font-semibold text-slate-800">{t('complete.result')}</h2>
               <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-3 md:mt-4 md:grid-cols-1 md:gap-y-3">
