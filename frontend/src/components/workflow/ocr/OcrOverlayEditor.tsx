@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,19 +20,27 @@ import { cn } from '../../../utils/cn';
  *   박스를 최소 높이로 늘리지 않고 **원본 `bbox` 에 1:1 로 밀착**시킨다(겹침 없음).
  * - 박스를 누르면 그 자리에서 바로 글자를 고친다 — 박스는 원본 줄 상자에 1:1 로 고정돼 있어
  *   글자를 고쳐도 줄 위치가 밀리지 않는다.
- * - `−` / `400%` / `+` 로 확대하고, **`원문 보기` 를 누르고 있는 동안에만** 텍스트 박스를
- *   투명하게 만들어 원본 글자와 바로 대조한다. 박스는 감추지 않고 투명도만 낮추며,
- *   버튼은 포커스를 빼앗지 않으므로 편집 중이던 박스의 커서와 선택 위치가 그대로 유지된다.
+ * - `−` / `400%` / `+` 로 확대하고, **무대 위에서 두 손가락으로 벌리거나 오므리면**(핀치 줌)
+ *   브라우저 전체 확대 대신 편집기 배율(100%~400%)이 바뀌며 두 손가락의 중심점이 제자리에 남는다.
+ *   `원문 보기` 를 누르고 있는 동안에만 텍스트 박스를 투명하게 만들어 원본 글자와 바로 대조한다.
+ *   박스는 감추지 않고 투명도만 낮추며, 버튼은 포커스를 빼앗지 않으므로 편집 중이던 박스의
+ *   커서와 선택 위치가 그대로 유지된다.
  * - `+ 박스` 로 지금 보이는 화면 중앙에 새 박스를 추가하고, 박스를 선택하면
  *   `A−` · `A+`(글씨 크기) · 휴지통(삭제) 컨트롤 바와 왼쪽 이동 손잡이 · 우하단 크기 조절 손잡이가 나타난다.
+ *   글씨 크기의 단일 소스는 박스 높이(`bbox.height`)다 — `A−` · `A+` 는 글씨 크기와 함께 박스 높이도
+ *   같은 비율로 바꾼다(윗변 y · 너비 width 는 그대로라 자리가 흔들리지 않는다).
  * - 위치 이동은 **1초 꾹 누르기(모바일·마우스 공통)** 로 시작해 끌고 손을 떼면 고정되고,
- *   선택한 박스의 왼쪽 손잡이를 잡으면 기다리지 않고 바로 끌 수 있다.
+ *   선택한 박스의 왼쪽 손잡이를 잡으면 기다리지 않고 바로 끌 수 있다. 꾹 누르기로 이동 모드에
+ *   들어갈 때는 포커스를 풀고 글자 선택을 지워 Android 의 `모두 선택` 같은 길게 누르기 메뉴를 막는다.
  * - 이동 모드에 들어간 뒤에만 스크롤을 잠근다(`touch-action: none` + `touchmove`/`pointermove` 막기).
  */
 
 const ZOOM_STEPS = [100, 150, 200, 300, 400] as const;
+/** 편집기 배율 범위(%) — 버튼 단계와 핀치 줌 모두 이 안에서 움직인다 */
+const MIN_ZOOM = ZOOM_STEPS[0];
+const MAX_ZOOM = ZOOM_STEPS[ZOOM_STEPS.length - 1];
 /** 기본 배율 — 4배(400%)에서 문서를 연다 */
-const DEFAULT_ZOOM_INDEX = ZOOM_STEPS.length - 1;
+const DEFAULT_ZOOM = ZOOM_STEPS[ZOOM_STEPS.length - 1];
 /** 처음 열 때 첫 번째 줄이 화면 가장자리에 붙지 않도록 남기는 여백(px) */
 const INITIAL_SCROLL_PADDING_PX = 16;
 /** 원문 보기 중 텍스트 박스 불투명도 */
@@ -40,8 +49,8 @@ const PEEK_BOX_OPACITY = 0.08;
 const FONT_HEIGHT_RATIO = 0.78;
 /** 빽빽한 문서의 작은 글씨도 원문 높이 그대로 그릴 수 있게 하한을 낮춘다 */
 const MIN_FONT_PX = 4;
-/** 4배 확대에서 큰 제목 줄까지 원문 크기대로 그릴 수 있는 상한 */
-const MAX_FONT_PX = 128;
+/** 박스 높이에 맞춘 글자 크기 상한 — 박스 높이를 키우면 글씨도 그만큼 커질 수 있어야 한다 */
+const MAX_FONT_PX = 384;
 /** 입력칸 좌우 여백(px-0.5 = 2px) — 가로 맞춤 계산에서 뺀다 */
 const INPUT_PADDING_X_PX = 2;
 /** 캤버스로 잰 너비와 입력칸이 실제로 그리는 너비의 미세 차이(약 1%)를 덮는 여유률 */
@@ -56,7 +65,7 @@ const FONT_SCALE_STEP = 0.1;
 const MIN_FONT_SCALE = 0.5;
 const MAX_FONT_SCALE = 3;
 /** 사용자가 키운 글씨도 이 상한을 넘지 않게 한다 */
-const MAX_SCALED_FONT_PX = 384;
+const MAX_SCALED_FONT_PX = MAX_FONT_PX;
 /** 박스 최소 크기 — 이미지 자연 크기 대비 비율(하한 px 포함) */
 const MIN_BOX_WIDTH_RATIO = 0.03;
 const MIN_BOX_HEIGHT_RATIO = 0.008;
@@ -89,8 +98,7 @@ function fitFontPx(
   boxPxHeight: number,
   boxPxWidth: number,
   fontFamily: string,
-): number {
-  const heightLimit = Math.min(
+): number {  const heightLimit = Math.min(
     MAX_FONT_PX,
     Math.max(MIN_FONT_PX, boxPxHeight > 0 ? boxPxHeight * FONT_HEIGHT_RATIO : 12),
   );
@@ -158,6 +166,28 @@ interface ActiveDrag {
   scaleY: number;
 }
 
+/** 배율을 바꿀 때 기준점이 이미지의 어느 위치를 가리켰는지 — 확대/축소 뒤 같은 자리에 남긴다 */
+interface ZoomAnchor {
+  /** 캔버스 안에서의 가로 위치 비율(0~1) */
+  fracX: number;
+  /** 캔버스 안에서의 세로 위치 비율(0~1) */
+  fracY: number;
+  /** 무대 화면 안에서 기준점이 있을 가로 위치(px) */
+  viewportX: number;
+  /** 무대 화면 안에서 기준점이 있을 세로 위치(px) */
+  viewportY: number;
+}
+
+/** 진행 중인 두 손가락 핀치 줌 */
+interface ActivePinch {
+  /** 두 손가락이 처음 닿았을 때의 거리(px) */
+  startDistance: number;
+  /** 핀치를 시작한 배율(%) */
+  startZoom: number;
+  /** 처음 중심점이 가리킨 이미지 위치 — 손을 움직여도 이 점을 제자리에 둔다 */
+  anchor: ZoomAnchor | null;
+}
+
 interface LongPressGuard {
   timer: number;
   cleanup: () => void;
@@ -190,8 +220,15 @@ export default function OcrOverlayEditor({
   readOnly = false,
 }: OcrOverlayEditorProps) {
   const { t } = useTranslation();
-  const [zoomIndex, setZoomIndex] = useState(DEFAULT_ZOOM_INDEX);
-  const zoom = ZOOM_STEPS[zoomIndex];
+  /** 편집기 배율(%) — 100~400 사이 연속 값(핀치 줌) · 버튼은 단계별로 움직인다 */
+  const [zoom, setZoom] = useState<number>(DEFAULT_ZOOM);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  /** 진행 중인 핀치 줌 — 두 손가락 중심점과 시작 배율을 기억한다 */
+  const pinchRef = useRef<ActivePinch | null>(null);
+  /** 다음 프레임에 반영할 핀치 목표 배율 */
+  const pinchTargetRef = useRef<number | null>(null);
+  const pinchRafRef = useRef<number | null>(null);
   /** `원문 보기` 를 누르고 있는 동안만 true */
   const [peeking, setPeeking] = useState(false);
   const peekingRef = useRef(false);
@@ -202,8 +239,8 @@ export default function OcrOverlayEditor({
   const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   /** 마지막으로 포커스된 박스와 선택 범위 — 원문 보기가 끝나면 그대로 되돌린다 */
   const focusMemoRef = useRef<FocusMemo | null>(null);
-  /** 확대/축소 직전에 보던 화면 중심 비율 — 배율이 바뀌어도 같은 곳을 본다 */
-  const scrollAnchorRef = useRef<{ x: number; y: number } | null>(null);
+  /** 배율을 바꾸기 전에 기준점이 가리킨 이미지 위치 — 배율이 바뀌어도 그 점을 같은 자리에 둔다 */
+  const zoomAnchorRef = useRef<ZoomAnchor | null>(null);
   const didInitialScrollRef = useRef(false);
   const [natural, setNatural] = useState({ w: imageWidth, h: imageHeight });
   /** 화면에 실제로 그려진 이미지 너비(px) — 박스 글자 크기를 박스 높이에 맞추는 데 쓴다 */
@@ -334,28 +371,64 @@ export default function OcrOverlayEditor({
     };
   }, [peeking, endPeek]);
 
-  /** 배율을 바꾸기 전에 지금 보던 화면 중심을 기억해 둔다 */
-  const changeZoom = (nextIndex: number) => {
-    const next = Math.max(0, Math.min(ZOOM_STEPS.length - 1, nextIndex));
-    if (next === zoomIndex) return;
+  /** 기준점(화면 좌표)이 지금 이미지의 어느 위치를 가리키는지 기억한다 */
+  const captureZoomAnchor = useCallback((clientX?: number, clientY?: number): ZoomAnchor | null => {
     const stage = stageRef.current;
-    if (stage) {
-      scrollAnchorRef.current = {
-        x: (stage.scrollLeft + stage.clientWidth / 2) / Math.max(stage.scrollWidth, 1),
-        y: (stage.scrollTop + stage.clientHeight / 2) / Math.max(stage.scrollHeight, 1),
-      };
-    }
-    setZoomIndex(next);
+    const canvas = canvasRef.current;
+    if (!stage || !canvas) return null;
+    const stageRect = stage.getBoundingClientRect();
+    const canvasRect = canvas.getBoundingClientRect();
+    if (canvasRect.width <= 0 || canvasRect.height <= 0) return null;
+    const innerLeft = stageRect.left + stage.clientLeft;
+    const innerTop = stageRect.top + stage.clientTop;
+    const focalX = clientX ?? innerLeft + stage.clientWidth / 2;
+    const focalY = clientY ?? innerTop + stage.clientHeight / 2;
+    return {
+      fracX: (focalX - canvasRect.left) / canvasRect.width,
+      fracY: (focalY - canvasRect.top) / canvasRect.height,
+      viewportX: focalX - innerLeft,
+      viewportY: focalY - innerTop,
+    };
+  }, []);
+
+  /** 새 배율을 적용한다 — 기준점을 제자리에 두는 스크롤은 아래 layout effect 가 맞춘다 */
+  const applyZoomWithAnchor = useCallback((nextZoom: number, anchor: ZoomAnchor | null) => {
+    const clamped = Math.round(clamp(nextZoom, MIN_ZOOM, MAX_ZOOM));
+    if (clamped === zoomRef.current) return;
+    if (anchor) zoomAnchorRef.current = anchor;
+    zoomRef.current = clamped;
+    setZoom(clamped);
+  }, []);
+
+  /** 지금 보는 화면 중심을 기준으로 배율을 바꾼다 */
+  const changeZoomTo = (nextZoom: number) => {
+    if (nextZoom === zoomRef.current) return;
+    applyZoomWithAnchor(nextZoom, captureZoomAnchor());
   };
 
-  // 배율이 바뀌면 기억해 둔 화면 중심으로 스크롤을 옮긴다
-  useEffect(() => {
-    const anchor = scrollAnchorRef.current;
+  /** `−` 버튼 — 현재 배율보다 한 단계 작은 기본 단계로 */
+  const zoomOutToStep = () => {
+    const next = [...ZOOM_STEPS].reverse().find((step) => step < zoomRef.current - 0.5);
+    if (next !== undefined) changeZoomTo(next);
+  };
+
+  /** `+` 버튼 — 현재 배율보다 한 단계 큰 기본 단계로 */
+  const zoomInToStep = () => {
+    const next = ZOOM_STEPS.find((step) => step > zoomRef.current + 0.5);
+    if (next !== undefined) changeZoomTo(next);
+  };
+
+  // 배율이 바뀌면 기준점(핀치 중심 · 화면 중심)이 같은 자리에 남도록 스크롤을 맞춘다
+  useLayoutEffect(() => {
+    const anchor = zoomAnchorRef.current;
     const stage = stageRef.current;
-    if (!anchor || !stage) return;
-    scrollAnchorRef.current = null;
-    stage.scrollLeft = Math.max(0, anchor.x * stage.scrollWidth - stage.clientWidth / 2);
-    stage.scrollTop = Math.max(0, anchor.y * stage.scrollHeight - stage.clientHeight / 2);
+    const canvas = canvasRef.current;
+    if (!anchor || !stage || !canvas) return;
+    zoomAnchorRef.current = null;
+    const targetLeft = canvas.offsetLeft + anchor.fracX * canvas.offsetWidth - anchor.viewportX;
+    const targetTop = canvas.offsetTop + anchor.fracY * canvas.offsetHeight - anchor.viewportY;
+    stage.scrollLeft = clamp(targetLeft, 0, Math.max(0, stage.scrollWidth - stage.clientWidth));
+    stage.scrollTop = clamp(targetTop, 0, Math.max(0, stage.scrollHeight - stage.clientHeight));
   }, [zoom]);
 
   // 처음 열 때(이미지 로드 후) 첫 번째 텍스트 박스가 바로 보이도록 스크롤을 맞춘다
@@ -415,6 +488,84 @@ export default function OcrOverlayEditor({
   // 편집기를 닫으면 대기 중인 꾹 누르기 타이머를 정리한다
   useEffect(() => () => disarmLongPress(), [disarmLongPress]);
 
+  // 두 손가락 핀치 줌 — 무대 위에서만 브라우저 전체 확대를 막고 편집기 배율(100%~400%)을 바꾼다.
+  // 두 손가락이 처음 닿은 중심점이 가리키던 이미지 위치가 손을 떼기까지 제자리에 남는다.
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const cancelPinchFrame = () => {
+      if (pinchRafRef.current !== null) {
+        window.cancelAnimationFrame(pinchRafRef.current);
+        pinchRafRef.current = null;
+      }
+    };
+    const touchDistance = (touches: TouchList) => {
+      const a = touches[0];
+      const b = touches[1];
+      return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    };
+    const handleTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 2) return;
+      const distance = touchDistance(event.touches);
+      if (distance <= 0) return;
+      const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2;
+      const midY = (event.touches[0].clientY + event.touches[1].clientY) / 2;
+      // 두 손가락이 닿는 순간 꾹 누르기 이동 모드를 취소한다(핀치 중 이동 모드로 넘어가지 않게)
+      disarmLongPress();
+      cancelPinchFrame();
+      pinchRef.current = {
+        startDistance: distance,
+        startZoom: zoomRef.current,
+        anchor: captureZoomAnchor(midX, midY),
+      };
+      pinchTargetRef.current = null;
+      // 손을 떼는 순간 생기는 탭으로 글자 편집이 다시 시작되지 않게 잠깐 막는다
+      suppressClickUntilRef.current = Date.now() + 500;
+    };
+    const handleTouchMove = (event: TouchEvent) => {
+      const pinch = pinchRef.current;
+      if (!pinch || event.touches.length !== 2) return;
+      // 브라우저의 페이지 확대·스크롤로 넘기지 않고 편집기 배율만 바꾼다
+      if (event.cancelable) event.preventDefault();
+      const distance = touchDistance(event.touches);
+      pinchTargetRef.current = pinch.startZoom * (distance / pinch.startDistance);
+      if (pinchRafRef.current !== null) return;
+      pinchRafRef.current = window.requestAnimationFrame(() => {
+        pinchRafRef.current = null;
+        const current = pinchRef.current;
+        const target = pinchTargetRef.current;
+        pinchTargetRef.current = null;
+        if (!current || target === null) return;
+        applyZoomWithAnchor(target, current.anchor);
+      });
+    };
+    const handleTouchEnd = (event: TouchEvent) => {
+      const pinch = pinchRef.current;
+      if (!pinch) return;
+      if (event.touches.length >= 2) return;
+      // 마지막 프레임에 남은 목표 배율이 있으면 손을 떼기 전에 반영한다
+      const target = pinchTargetRef.current;
+      cancelPinchFrame();
+      pinchTargetRef.current = null;
+      pinchRef.current = null;
+      if (target !== null) applyZoomWithAnchor(target, pinch.anchor);
+      suppressClickUntilRef.current = Date.now() + 350;
+    };
+    stage.addEventListener('touchstart', handleTouchStart, { passive: true });
+    stage.addEventListener('touchmove', handleTouchMove, { passive: false });
+    stage.addEventListener('touchend', handleTouchEnd);
+    stage.addEventListener('touchcancel', handleTouchEnd);
+    return () => {
+      stage.removeEventListener('touchstart', handleTouchStart);
+      stage.removeEventListener('touchmove', handleTouchMove);
+      stage.removeEventListener('touchend', handleTouchEnd);
+      stage.removeEventListener('touchcancel', handleTouchEnd);
+      cancelPinchFrame();
+      pinchRef.current = null;
+      pinchTargetRef.current = null;
+    };
+  }, [applyZoomWithAnchor, captureZoomAnchor, disarmLongPress]);
+
   const beginDrag = useCallback(
     (kind: DragKind, id: string, pointerId: number, startClientX: number, startClientY: number, viaLongPress: boolean) => {
       if (readOnly || peekingRef.current) return;
@@ -427,8 +578,15 @@ export default function OcrOverlayEditor({
         // 꾹 누르기로 이동 모드에 들어가면 글자 편집을 접고(키보드 정리) 손맛을 준다
         const active = document.activeElement;
         if (active instanceof HTMLInputElement && active.dataset.testid === 'ocr-overlay-box') {
+          try {
+            active.setSelectionRange(0, 0);
+          } catch {
+            /* 선택 범위를 지원하지 않는 입력 형식이면 무시한다 */
+          }
           active.blur();
         }
+        // Android 길게 누르기 메뉴(모두 선택 등)가 뜨지 않도록 글자 선택을 지운다
+        window.getSelection()?.removeAllRanges();
         if (typeof navigator.vibrate === 'function') navigator.vibrate(25);
         // 손을 떼며 생기는 클릭·포커스가 다시 글자 편집을 켜지 않게 잠깐 막는다
         suppressClickUntilRef.current = Date.now() + 400;
@@ -489,27 +647,31 @@ export default function OcrOverlayEditor({
     const preventTouchScroll = (event: TouchEvent) => {
       if (event.cancelable) event.preventDefault();
     };
+    // 이동 중 길게 누르기 메뉴(모두 선택 등)가 뜨지 않게 한다
+    const preventContextMenu = (event: Event) => event.preventDefault();
     const handleBlur = () => endDrag();
 
     window.addEventListener('pointermove', handleMove, { passive: false });
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish);
     window.addEventListener('touchmove', preventTouchScroll, { passive: false });
+    window.addEventListener('contextmenu', preventContextMenu, true);
     window.addEventListener('blur', handleBlur);
     return () => {
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish);
       window.removeEventListener('touchmove', preventTouchScroll);
+      window.removeEventListener('contextmenu', preventContextMenu, true);
       window.removeEventListener('blur', handleBlur);
     };
   }, [dragState, pageW, pageH, minBoxW, minBoxH, onChangeBox, endDrag]);
 
-  /** 박스 본문을 꾹 누르면 1초 뒤 이동 모드로 들어간다 — 그 전에 손이 움직이면 스크롤로 본다 */
+  /** 박스 본문을 길게 누르면 1초 뒤 이동 모드로 들어간다 — 그 전에 손이 움직이면 스크롤로 본다 */
   const handleBoxPointerDown = (box: OcrOverlayBox, event: ReactPointerEvent<HTMLDivElement>) => {
     if (readOnly || peekingRef.current) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
-    if (dragStateRef.current) return;
+    if (dragStateRef.current || pinchRef.current) return;
     setSelectedId(box.id);
     disarmLongPress();
     const id = box.id;
@@ -518,6 +680,7 @@ export default function OcrOverlayEditor({
     const startY = event.clientY;
     const timer = window.setTimeout(() => {
       disarmLongPress();
+      if (pinchRef.current) return;
       beginDrag('move', id, pointerId, startX, startY, true);
     }, LONG_PRESS_MS);
     const handleMove = (ev: PointerEvent) => {
@@ -527,9 +690,12 @@ export default function OcrOverlayEditor({
     const handleEnd = (ev: PointerEvent) => {
       if (ev.pointerId === pointerId) disarmLongPress();
     };
+    // 꾹 누르기를 기다리는 동안에도 길게 누르기 메뉴(모두 선택 등)가 뜨지 않게 한다
+    const preventContextMenu = (ev: Event) => ev.preventDefault();
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleEnd);
     window.addEventListener('pointercancel', handleEnd);
+    window.addEventListener('contextmenu', preventContextMenu, true);
     longPressRef.current = {
       timer,
       cleanup: () => {
@@ -537,6 +703,7 @@ export default function OcrOverlayEditor({
         window.removeEventListener('pointermove', handleMove);
         window.removeEventListener('pointerup', handleEnd);
         window.removeEventListener('pointercancel', handleEnd);
+        window.removeEventListener('contextmenu', preventContextMenu, true);
       },
     };
   };
@@ -605,15 +772,34 @@ export default function OcrOverlayEditor({
     [boxes, selectedId],
   );
 
+  /**
+   * `A−` · `A+` — 글씨 크기와 **박스 높이**를 같은 비율로 함께 바꿔요.
+   *
+   * 박스 높이(`bbox.height`)가 글씨 크기의 기준이고, `fontScale` 은 인식한 원래 높이 대비
+   * 지금 높이의 비율(표시 퍼센트)이다. 글자 크기는 `지금 높이 / fontScale`(원래 높이)에서
+   * 자동 크기를 구한 뒤 `fontScale` 을 한 번만 곱해 — 높이와 fontScale 을 이중으로 곱하는
+   * 제곱 폭주 없이 둘이 항상 같은 비율로 움직인다.
+   * 윗변 `y` · `x` · `width` 는 그대로라 박스 자리가 흔들리지 않고, 모서리 손잡이로 높이를
+   * 수동 조절한 뒤에도 현재 `height / fontScale` 비율을 기준으로 자연스럽게 이어진다.
+   */
   const changeFontScale = (delta: number) => {
     if (!selectedBox || readOnly) return;
-    const next = clamp(
-      Math.round((selectedBox.fontScale + delta) * 10) / 10,
+    const currentScale = clamp(selectedBox.fontScale, MIN_FONT_SCALE, MAX_FONT_SCALE);
+    const nextScale = clamp(
+      Math.round((currentScale + delta) * 10) / 10,
       MIN_FONT_SCALE,
       MAX_FONT_SCALE,
     );
-    if (next === selectedBox.fontScale) return;
-    onChangeBox(selectedBox.id, { fontScale: next });
+    if (nextScale === currentScale) return;
+    const { height, y } = selectedBox.bbox;
+    const baseHeight = height / currentScale;
+    const maxHeight = Math.max(Math.min(minBoxH, pageH), pageH - y);
+    const minHeight = Math.min(minBoxH, maxHeight);
+    const nextHeight = clamp(round1(baseHeight * nextScale), minHeight, maxHeight);
+    onChangeBox(selectedBox.id, {
+      fontScale: nextScale,
+      bbox: { ...selectedBox.bbox, height: nextHeight },
+    });
   };
 
   const handleDeleteSelected = () => {
@@ -627,7 +813,7 @@ export default function OcrOverlayEditor({
   return (
     <div
       data-testid="ocr-overlay-editor"
-      data-zoom={zoom}
+      data-zoom={Math.round(zoom)}
       data-peeking={peeking ? 'true' : 'false'}
       data-selected-box={selectedId ?? ''}
       data-dragging-box={dragState?.id ?? ''}
@@ -641,9 +827,9 @@ export default function OcrOverlayEditor({
             type="button"
             data-testid="ocr-overlay-zoom-out"
             aria-label={t('ocr.overlay.zoomOut')}
-            disabled={zoomIndex === 0}
+            disabled={zoom <= MIN_ZOOM}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => changeZoom(zoomIndex - 1)}
+            onClick={zoomOutToStep}
             className="flex h-8 w-8 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Minus className="h-4 w-4" aria-hidden />
@@ -653,18 +839,18 @@ export default function OcrOverlayEditor({
             data-testid="ocr-overlay-zoom-reset"
             aria-label={t('ocr.overlay.zoomReset')}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => changeZoom(DEFAULT_ZOOM_INDEX)}
+            onClick={() => changeZoomTo(DEFAULT_ZOOM)}
             className="min-w-[54px] rounded-full px-1 text-center text-[12px] font-bold tabular-nums text-slate-700 transition-colors hover:bg-slate-100 active:scale-95"
           >
-            {zoom}%
+            {Math.round(zoom)}%
           </button>
           <button
             type="button"
             data-testid="ocr-overlay-zoom-in"
             aria-label={t('ocr.overlay.zoomIn')}
-            disabled={zoomIndex === ZOOM_STEPS.length - 1}
+            disabled={zoom >= MAX_ZOOM}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => changeZoom(zoomIndex + 1)}
+            onClick={zoomInToStep}
             className="flex h-8 w-8 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Plus className="h-4 w-4" aria-hidden />
@@ -802,6 +988,9 @@ export default function OcrOverlayEditor({
       <div
         ref={stageRef}
         data-testid="ocr-overlay-stage"
+        // 한 손가락 스크롤은 그대로 두고, 두 손가락 핀치는 편집기가 가로채 배율을 바꾼다.
+        // 이동 모드일 때만 touch-action: none 으로 스크롤을 잠근다.
+        style={{ touchAction: dragState ? 'none' : 'pan-x pan-y' }}
         className="relative mx-2 mt-2 mb-2 min-h-[170px] flex-1 overflow-auto overscroll-contain rounded-lg border border-slate-200 bg-slate-200/70 sm:mx-3 sm:mt-2.5 sm:mb-3 sm:rounded-xl"
       >
         <div
@@ -830,13 +1019,18 @@ export default function OcrOverlayEditor({
               const boxPxWidth = width * scale;
               const text = box.text;
               // 원문 박스 높이와 가로 폭 둘 다에 맞춘 글자 크기 — 작은 글씨도 원문 크기 그대로,
-              // 긴 줄도 가로로 잘리지 않는다. 사용자가 A−·A+ 로 조절한 배율을 곱한다.
-              const autoFontPx = fitFontPx(text, boxPxHeight, boxPxWidth, fontFamily);
+              // 긴 줄도 가로로 잘리지 않는다. A−·A+ 는 박스 높이 자체를 바꾸므로, 글씨 크기는
+              // **지금 높이를 fontScale 로 나눈 원래 높이**에서 자동 크기를 구한 뒤 fontScale 을
+              // 한 번만 곱한다 — 지금 높이에 또 곱하면 scale² 로 폭주한다.
+              // · 높이 제한이 걸리는 박스: 0.78×높이 그대로(높이와 글씨가 1:1 비례)
+              // · 가로 폭이 빠듯한 긴 줄: 폭에 맞춘 크기 × fontScale(글씨가 함께 커지고 줄바꿈 없음)
+              const boxFontScale = clamp(box.fontScale, MIN_FONT_SCALE, MAX_FONT_SCALE);
+              const baseBoxPxHeight = boxPxHeight / boxFontScale;
               const fontPx = Math.max(
                 MIN_FONT_PX,
                 Math.min(
                   MAX_SCALED_FONT_PX,
-                  autoFontPx * clamp(box.fontScale, MIN_FONT_SCALE, MAX_FONT_SCALE),
+                  fitFontPx(text, baseBoxPxHeight, boxPxWidth, fontFamily) * boxFontScale,
                 ),
               );
               const isEdited = box.edited;
@@ -855,7 +1049,7 @@ export default function OcrOverlayEditor({
                   onPointerDown={(event) => handleBoxPointerDown(box, event)}
                   onContextMenu={(event) => event.preventDefault()}
                   className={cn(
-                    'absolute hover:z-10 focus-within:z-20',
+                    'absolute hover:z-10 focus-within:z-20 [-webkit-touch-callout:none]',
                     isSelected && 'z-30',
                     isDragging && 'z-40 cursor-grabbing',
                     peeking && 'pointer-events-none',
@@ -912,6 +1106,7 @@ export default function OcrOverlayEditor({
                     onSelect={(event) => rememberFocus(box.id, event.currentTarget)}
                     onKeyUp={(event) => rememberFocus(box.id, event.currentTarget)}
                     onMouseUp={(event) => rememberFocus(box.id, event.currentTarget)}
+                    onContextMenu={(event) => event.preventDefault()}
                     onBlur={() => {
                       // 원문 보기 때문에 흔들린 포커스는 기억을 지우지 않는다
                       if (!peekingRef.current && focusMemoRef.current?.boxId === box.id) {
@@ -923,6 +1118,9 @@ export default function OcrOverlayEditor({
                     dir="auto"
                     className={cn(
                       'h-full w-full rounded-[2px] px-0.5 py-0 leading-none text-slate-900 outline-none',
+                      // 길게 누를 때 Android 가 글자를 잡아 '모두 선택' 메뉴를 띄우지 않게 한다.
+                      // 짧게 눌러 편집을 시작하면(focus) 평소처럼 글자 선택·커서 이동이 된다.
+                      'select-none [-webkit-touch-callout:none] focus:select-text',
                       // 테두리는 상자 크기를 줄이지 않는 안쪽 그림자로 그어 박스를 bbox 에 1:1 로 맞춘다
                       'bg-white/[0.93] backdrop-blur-[1px]',
                       isEdited

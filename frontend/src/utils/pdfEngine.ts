@@ -171,9 +171,10 @@ function drawInvisibleTextLayer(page: PDFPage, font: PDFFont, ocr: OcrPageResult
     const boxPx = height * sy;
     if (boxPx < 1.5) continue;
 
-    // 편집기에서 사용자가 키우거나 줄인 글씨 배율을 투명 텍스트 크기에도 반영한다.
-    const scaleFactor = line.fontScale && line.fontScale > 0 ? line.fontScale : 1;
-    let fontSize = boxPx * 0.86 * scaleFactor;
+    // 편집기에서 A−·A+ 로 글씨를 키우거나 줄이면 박스 높이(`bbox.height`) 자체가 바뀌고,
+    // 편집기 글씨도 그 높이 하나로 정해진다 — 여기서도 같은 높이만으로 투명 텍스트 크기를 정한다.
+    // (`line.fontScale` 은 표시용 비율일 뿐이라 또 곱하지 않는다 — 곱하면 제곱으로 폭주한다)
+    let fontSize = boxPx * 0.86;
     try {
       const naturalWidth = font.widthOfTextAtSize(text, fontSize);
       const targetWidth = width * sx;

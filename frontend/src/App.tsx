@@ -3,6 +3,8 @@ import { useLocation } from 'react-router-dom';
 import AppRoutes from './routes/AppRoutes';
 import i18n, { applyDocumentMeta, currentLanguage, localeFromPathname, persistLanguageCookie } from './i18n';
 import { initPwaInstall } from './store/usePwaInstallStore';
+import { initPwaUpdate } from './store/usePwaUpdateStore';
+import PwaUpdateToast from './components/ui/PwaUpdateToast';
 import { initAnalytics, trackPageView } from './utils/analytics';
 
 export default function App() {
@@ -11,6 +13,7 @@ export default function App() {
   // "홈 화면에 추가" 안내용 전역 리스너 — 앱이 열리는 즉시 한 번만 붙인다.
   useEffect(() => {
     initPwaInstall();
+    initPwaUpdate();
   }, []);
 
   // GA4 — VITE_GA_MEASUREMENT_ID 가 설정된 빌드에서만 로드된다(미설정이면 no-op).
@@ -33,5 +36,10 @@ export default function App() {
     applyDocumentMeta();
   }, [location.pathname]);
 
-  return <AppRoutes />;
+  return (
+    <>
+      <AppRoutes />
+      <PwaUpdateToast />
+    </>
+  );
 }
