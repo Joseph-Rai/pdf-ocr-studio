@@ -4,19 +4,131 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#2563EB" />
+    <!-- 첫 화면 로딩 스플래시(인라인) — 외부 요청 0(인라인 SVG · 인라인 스타일)이라 HTML 이 오는 즉시 그린다.
+         React 가 #root 에 마운트되면 스플래시가 통째로 교체되고, main.tsx 가 이 스타일도 함께 지운다.
+         (스타일시트보다 먼저 페인트되어야 하므로 여기에 직접 둔다 — 외부 CSS 파일 의존 없음) -->
+    <style id="app-splash-style">
+      .app-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: #f8fafc;
+        color: #0f172a;
+        font-family: 'Pretendard Variable', Pretendard, 'Noto Sans', -apple-system, BlinkMacSystemFont,
+          'Segoe UI', Roboto, 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+      .app-splash__inner {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        transform: translateY(-3vh);
+      }
+      .app-splash__icon {
+        display: block;
+        width: 76px;
+        height: 76px;
+        border-radius: 19px;
+        box-shadow: 0 14px 34px -10px rgba(37, 99, 235, 0.55), 0 2px 6px rgba(15, 23, 42, 0.08);
+      }
+      .app-splash__wordmark {
+        margin-top: 18px;
+        font-size: 21px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        line-height: 1.1;
+        white-space: nowrap;
+      }
+      .app-splash__wordmark span {
+        color: #2563eb;
+      }
+      .app-splash__bar {
+        position: relative;
+        width: 148px;
+        height: 3px;
+        margin-top: 22px;
+        overflow: hidden;
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.28);
+      }
+      .app-splash__bar span {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 42%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #60a5fa, #2563eb);
+        animation: app-splash-slide 1.15s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+      }
+      @keyframes app-splash-slide {
+        0% {
+          transform: translateX(-110%);
+        }
+        100% {
+          transform: translateX(300%);
+        }
+      }
+      @media (min-width: 768px) {
+        .app-splash__icon {
+          width: 84px;
+          height: 84px;
+          border-radius: 21px;
+        }
+        .app-splash__wordmark {
+          font-size: 24px;
+        }
+      }
+      @media (prefers-color-scheme: dark) {
+        .app-splash {
+          background: #0b1220;
+          color: #e2e8f0;
+        }
+        .app-splash__icon {
+          box-shadow: 0 16px 40px -10px rgba(37, 99, 235, 0.65), 0 0 0 1px rgba(148, 163, 184, 0.12);
+        }
+        .app-splash__wordmark span {
+          color: #60a5fa;
+        }
+        .app-splash__bar {
+          background: rgba(148, 163, 184, 0.2);
+        }
+        .app-splash__bar span {
+          background: linear-gradient(90deg, #3b82f6, #93c5fd);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .app-splash__bar span {
+          width: 100%;
+          animation: none;
+          opacity: 0.55;
+        }
+      }
+    </style>
     <!-- Pretendard Variable (한국어 + 라틴 현대 산세리프) — jsDelivr 동적 서브셋 CDN.
          Noto Sans (키릴 · 베트남어 · 라틴 확장 산세리프) — Pretendard 에 없는 문자권을 받는다.
-         둘 다 외부 CDN 이라 PWA precache 대상에 들어가지 않는다(sw.js 는 앱 셸만 캐시). -->
+         둘 다 외부 CDN 이라 PWA precache 대상에 들어가지 않는다(sw.js 는 앱 셸만 캐시).
+         외부 폰트 CSS 는 렌더 차단을 막기 위해 preload 로 받은 뒤 로드되면 stylesheet 로 전환한다
+         → 인라인 스플래시가 외부 CSS 를 기다리지 않고 첫 페인트를 바로 그린다. -->
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      rel="stylesheet"
+      rel="preload"
+      as="style"
       href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
+      onload="this.onload=null;this.rel='stylesheet'"
     />
     <link
-      rel="stylesheet"
+      rel="preload"
+      as="style"
       href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400..900&display=swap"
+      onload="this.onload=null;this.rel='stylesheet'"
     />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico" />
@@ -209,7 +321,83 @@
         </p>
       </div>
     </noscript>
-    <div id="root"></div>
+    <div id="root">
+      <!-- 앱 첫 화면 로딩 스플래시 — React 가 마운트되면 이 내용은 자동으로 교체된다. -->
+      <div class="app-splash" role="status" aria-label="PDF OCR Studio">
+        <div class="app-splash__inner">
+          <svg
+            class="app-splash__icon"
+            viewBox="0 0 96 96"
+            width="76"
+            height="76"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <defs>
+              <linearGradient id="app-splash-bg" x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0" stop-color="#3447d2" />
+                <stop offset="1" stop-color="#53c8f4" />
+              </linearGradient>
+              <linearGradient id="app-splash-page" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#f4f8ff" />
+                <stop offset="1" stop-color="#c6d4f0" />
+              </linearGradient>
+              <filter id="app-splash-glow" x="-30%" y="-300%" width="160%" height="700%">
+                <feGaussianBlur stdDeviation="1.6" />
+              </filter>
+            </defs>
+            <rect width="96" height="96" rx="23" fill="url(#app-splash-bg)" />
+            <!-- 모서리 인식 틀 -->
+            <g
+              fill="none"
+              stroke="#ffffff"
+              stroke-opacity=".85"
+              stroke-width="2.4"
+              stroke-linecap="round"
+            >
+              <path d="M18.8 24.4v-6.2a5 5 0 0 1 5-5h7.2" />
+              <path d="M66.6 13.2h5.6a5 5 0 0 1 5 5v6.2" />
+              <path d="M18.8 71.6v6.2a5 5 0 0 0 5 5h7.2" />
+              <path d="M66.6 82.8h5.6a5 5 0 0 0 5-5v-6.2" />
+            </g>
+            <!-- 문서 -->
+            <path
+              d="M29.6 18.8h24.6l17.3 16.5V71a5 5 0 0 1-5 5H29.6a5 5 0 0 1-5-5V23.8a5 5 0 0 1 5-5Z"
+              fill="url(#app-splash-page)"
+              opacity=".96"
+            />
+            <path
+              d="M54.2 18.8l17.3 16.5H59.8a5.6 5.6 0 0 1-5.6-5.6V18.8Z"
+              fill="#ffffff"
+              opacity=".95"
+            />
+            <!-- 스캔 라인 -->
+            <line
+              x1="18.8"
+              y1="46.9"
+              x2="77.2"
+              y2="46.9"
+              stroke="#8ef6ff"
+              stroke-width="4.6"
+              stroke-linecap="round"
+              opacity=".7"
+              filter="url(#app-splash-glow)"
+            />
+            <line
+              x1="18.8"
+              y1="46.9"
+              x2="77.2"
+              y2="46.9"
+              stroke="#b8fbff"
+              stroke-width="2.6"
+              stroke-linecap="round"
+            />
+          </svg>
+          <div class="app-splash__wordmark" aria-hidden="true">PDF OCR <span>Studio</span></div>
+          <div class="app-splash__bar" aria-hidden="true"><span></span></div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
