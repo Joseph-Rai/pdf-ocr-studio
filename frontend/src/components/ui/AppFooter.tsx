@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../utils/cn';
+import FeedbackModal from './FeedbackModal';
 
 type FooterCurrent = 'guide' | 'privacy' | 'terms';
 
@@ -15,7 +17,7 @@ interface AppFooterProps {
 }
 
 /**
- * 공용 하단 링크 — `가이드`(/guide/) · `개인정보처리방침`(/privacy/) · `이용약관`(/terms/).
+ * 공용 하단 링크 — `가이드`(/guide/) · `개인정보처리방침`(/privacy/) · `이용약관`(/terms/) · `피드백`(모달).
  *
  * - 링크는 모두 **끝 슬래시가 붙은 최종 URL** 이다. 정적 폴더로 서빙되는 Cloudflare Pages 가
  *   `/guide` · `/privacy` · `/terms` 를 308 로 넘기지 않도록 처음부터 최종 주소로 연결한다.
@@ -28,6 +30,7 @@ export default function AppFooter({
   className,
 }: AppFooterProps) {
   const { t } = useTranslation();
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const linkClass = (id: FooterCurrent) =>
     cn(
       'font-medium underline-offset-2 transition-colors hover:text-blue-600 hover:underline',
@@ -35,10 +38,11 @@ export default function AppFooter({
     );
 
   return (
+    <>
     <footer
       data-testid="footer-legal-links"
       className={cn(
-        'flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[12px] text-slate-400',
+        'flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-[11.5px] text-slate-400 sm:gap-x-3 sm:text-[12px]',
         className,
       )}
     >
@@ -74,6 +78,16 @@ export default function AppFooter({
       >
         {t('legal.terms.title')}
       </Link>
+      <span aria-hidden>·</span>
+      <button
+        type="button"
+        data-testid="footer-feedback-link"
+        aria-haspopup="dialog"
+        onClick={() => setFeedbackOpen(true)}
+        className="font-medium text-slate-500 underline-offset-2 transition-colors hover:text-blue-600 hover:underline"
+      >
+        {t('feedback.label')}
+      </button>
       {showHome && (
         <>
           <span aria-hidden>·</span>
@@ -87,5 +101,7 @@ export default function AppFooter({
         </>
       )}
     </footer>
+    {feedbackOpen && <FeedbackModal onClose={() => setFeedbackOpen(false)} />}
+    </>
   );
 }
