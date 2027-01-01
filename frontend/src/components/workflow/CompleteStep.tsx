@@ -26,6 +26,7 @@ import { useGoogleAuthStore } from '../../store/useGoogleAuthStore';
 import { usePwaInstallStore } from '../../store/usePwaInstallStore';
 import { ko } from '../../i18n/ko';
 import { cn } from '../../utils/cn';
+import { trackEvent } from '../../utils/analytics';
 import { promptZipFileName } from '../../utils/alerts';
 import { downloadBlob } from '../../utils/download';
 import { buildCombinedOcrText, downloadTextFile, ocrTxtFileName } from '../../utils/ocrTextFile';
@@ -162,12 +163,16 @@ export default function CompleteStep() {
       images.map((image) => ({ name: image.name, data: image.blob })),
     );
     downloadBlob(zipBlob, `${entered}.zip`);
+    trackEvent('zip_download', { image_count: images.length });
     return true;
   };
 
   const handleDownloadDefault = () => {
     if (isPdf) {
-      if (result.blob) downloadBlob(result.blob, result.fileName);
+      if (result.blob) {
+        downloadBlob(result.blob, result.fileName);
+        trackEvent('pdf_download', { has_ocr: result.ocrPages.length > 0 });
+      }
       return;
     }
     // 이미지 모드: 선택 0장 → 전체 다운로드 (ZIP).
@@ -207,6 +212,7 @@ export default function CompleteStep() {
   const handleDownloadOcrTxt = () => {
     if (!result || result.ocrPages.length === 0) return;
     downloadTextFile(buildCombinedOcrText(result.ocrPages), ocrTxtFileName(result.fileName));
+    trackEvent('txt_download', { source: 'complete', page_count: result.ocrPages.length });
   };
 
   /**
@@ -222,6 +228,7 @@ export default function CompleteStep() {
     if (!google.isConfigured) {
       setDriveStatus('error');
       setDriveMessage('Google Drive 저장 기능이 아직 설정되지 않았어요.');
+      trackEvent('drive_save', { status: 'error' });
       return;
     }
     setDriveStatus('uploading');
@@ -246,8 +253,10 @@ export default function CompleteStep() {
       const uploaded = await google.uploadFile(blob, filename, mimeType);
       setDriveLink(uploaded.webViewLink ?? null);
       setDriveStatus('done');
+      trackEvent('drive_save', { status: 'success' });
     } catch (error) {
       setDriveStatus('error');
+      trackEvent('drive_save', { status: 'error' });
       setDriveMessage(
         error instanceof GoogleDriveError
           ? error.message

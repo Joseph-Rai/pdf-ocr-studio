@@ -4,6 +4,7 @@ import { Check, Copy, Download, FileText, X } from 'lucide-react';
 import Button from '../../ui/Button';
 import { useModalHistoryBack } from '../../../hooks/useModalHistoryBack';
 import { downloadTextFile, ocrTxtFileName } from '../../../utils/ocrTextFile';
+import { trackEvent } from '../../../utils/analytics';
 
 export interface OcrTextModalProps {
   /** 1-based 표시 순서 */
@@ -99,6 +100,7 @@ export default function OcrTextModal({ order, fileName, text, onClose }: OcrText
   const handleDownloadTxt = () => {
     if (!hasText) return;
     downloadTextFile(text, ocrTxtFileName(fileName, 'ocr-text'));
+    trackEvent('txt_download', { source: 'ocr_modal' });
   };
 
   if (typeof document === 'undefined') return null;

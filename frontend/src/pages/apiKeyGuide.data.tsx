@@ -294,7 +294,8 @@ export const GUIDE_STEPS: GuideStep[] = [
         </>,
         <>
           <B>애플리케이션 제한사항 → 웹사이트(HTTP 리퍼러)</B>에{' '}
-          <C>https://pdf-ocr-studio.pages.dev/*</C>를 입력해요. (선택 · 추천)
+          <C>https://pdf.oxstone.net/*</C>를 입력해요. (선택 · 추천 · 예전 주소{' '}
+          <C>https://pdf-ocr-studio.pages.dev/*</C>도 함께 추가하면 둘 다 돼요)
         </>,
         <>
           <B>저장</B>을 클릭해요. 이제 앱의 API 키 입력란에 붙여 넣으면 돼요!
@@ -336,7 +337,8 @@ export const GUIDE_STEPS: GuideStep[] = [
           <B>키 제한</B> → <B>Cloud Vision API</B>만 선택해요.
         </>,
         <>
-          <B>웹사이트(HTTP 리퍼러)</B> → <C>https://pdf-ocr-studio.pages.dev/*</C> 입력해요.
+          <B>웹사이트(HTTP 리퍼러)</B> → <C>https://pdf.oxstone.net/*</C> 입력해요. (예전 주소{' '}
+          <C>https://pdf-ocr-studio.pages.dev/*</C>도 함께 추가 가능)
         </>,
         <>
           <B>저장</B>을 탭해요. 이제 앱에 붙여 넣으면 돼요!
@@ -458,8 +460,9 @@ export const GUIDE_FAQ: GuideFaqItem[] = [
     answer: (
       <>
         API 키에 웹사이트 제한을 걸었다면, 주소가{' '}
-        <C>https://pdf-ocr-studio.pages.dev/*</C> 와 정확히 같은지 확인해 주세요. 끝의{' '}
-        <C>/*</C> 를 꼭 포함해야 해요.
+        <C>https://pdf.oxstone.net/*</C> 와 정확히 같은지 확인해 주세요. 끝의{' '}
+        <C>/*</C> 를 꼭 포함해야 해요. 예전 주소로 여는 경우에는{' '}
+        <C>https://pdf-ocr-studio.pages.dev/*</C> 도 함께 넣어 두세요.
       </>
     ),
   },

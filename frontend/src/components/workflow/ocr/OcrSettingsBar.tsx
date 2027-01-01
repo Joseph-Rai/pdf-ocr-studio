@@ -17,6 +17,7 @@ import {
 import Button from '../../ui/Button';
 import { ko } from '../../../i18n/ko';
 import { OCR_MAX_CONCURRENCY } from '../../../utils/ocr';
+import { trackEvent } from '../../../utils/analytics';
 import { useGoogleAuthStore } from '../../../store/useGoogleAuthStore';
 import GoogleKeySync from './GoogleKeySync';
 
@@ -193,6 +194,7 @@ export default function OcrSettingsBar({
             target="_blank"
             rel="noopener noreferrer"
             data-testid="api-key-guide-link"
+            onClick={() => trackEvent('guide_open', { source: 'ocr' })}
             className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-[12px] font-semibold text-blue-600 underline-offset-4 transition-colors hover:text-blue-700 hover:underline"
           >
             API 키 발급 방법 보기

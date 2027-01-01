@@ -24,6 +24,7 @@ import { usePdfWorkflowStore, type OcrPageResult } from '../../store/usePdfWorkf
 import { useGoogleAuthStore } from '../../store/useGoogleAuthStore';
 import { ko } from '../../i18n/ko';
 import { cn } from '../../utils/cn';
+import { trackEvent } from '../../utils/analytics';
 import { classifyOcrError } from '../../utils/ocrError';
 import { createOcrTask, OCR_MAX_CONCURRENCY, type OcrQueuedTask } from '../../utils/ocr';
 import { TaskQueue } from '../../utils/taskQueue';
@@ -242,6 +243,8 @@ export default function OcrStep() {
       }
     }
     if (queuedTasks.length === 0) return;
+
+    trackEvent('ocr_run', { page_count: queuedTasks.length });
 
     const queue = new TaskQueue<OcrPageResult, OcrQueuedTask>({
       concurrency: OCR_MAX_CONCURRENCY,

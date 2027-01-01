@@ -14,6 +14,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { usePdfWorkflowStore, type WorkflowMode } from '../../store/usePdfWorkflowStore';
 import { usePwaInstallStore } from '../../store/usePwaInstallStore';
+import { trackEvent } from '../../utils/analytics';
 
 interface ModeCardProps {
   mode: WorkflowMode;
@@ -143,6 +144,7 @@ export default function ModeStep() {
 
   const handleSelect = (mode: WorkflowMode) => {
     setMode(mode);
+    trackEvent('mode_select', { mode });
     navigate('/upload');
   };
 
