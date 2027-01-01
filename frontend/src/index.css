@@ -3,14 +3,15 @@
 /*
  * 본문 글꼴: Pretendard Variable(한국어 · 라틴)을 CDN 동적 서브셋으로 불러온다.
  * (index.html 의 <link> — 외부 CDN 이라 PWA precache 에 포함되지 않는다)
- * Pretendard 가 없는 문자권(키릴 · 베트남어 · 일본어 · 중국어)은 뒤의 산세리프 대체 글꼴이
- * 받아, 어떤 환경에서도 Times · Liberation Serif 로 떨어지지 않는다.
+ * Pretendard 에 없는 문자권(키릴 · 베트남어)은 웹폰트 Noto Sans 가 받고,
+ * 일본어 · 중국어는 시스템 산세리프(Noto Sans JP · Noto Sans SC 이름 지정) 가 받는다.
+ * → 어떤 환경에서도 Times · Liberation Serif · FreeSerif 로 떨어지지 않는다.
  */
 @theme {
   --font-sans:
-    'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
-    'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans KR', 'Noto Sans JP', 'Noto Sans SC',
-    'Noto Sans', 'Malgun Gothic', sans-serif;
+    'Pretendard Variable', Pretendard, 'Noto Sans', -apple-system, BlinkMacSystemFont,
+    'Apple SD Gothic Neo', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans KR', 'Noto Sans JP',
+    'Noto Sans SC', 'Malgun Gothic', sans-serif;
 }
 
 @layer base {
