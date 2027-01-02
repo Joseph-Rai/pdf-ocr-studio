@@ -3,11 +3,13 @@ import {
   ArrowRight,
   Camera,
   ChevronDown,
+  CloudOff,
   FileImage,
   Images,
   ShieldCheck,
   Smartphone,
   Sparkles,
+  SquarePen,
   UserX,
   WifiOff,
   Zap,
@@ -23,6 +25,8 @@ import {
   MAIN_GUIDE_IDS,
   type GuideEntry,
 } from '../../guide/guideCatalog';
+import { normalizeLanguage } from '../../i18n';
+import { landingPath } from '../../landing/landingPaths';
 import { usePdfWorkflowStore, type WorkflowMode } from '../../store/usePdfWorkflowStore';
 import { usePwaInstallStore } from '../../store/usePwaInstallStore';
 import { trackEvent } from '../../utils/analytics';
@@ -103,6 +107,13 @@ const TRUST_ITEMS = [
   { icon: UserX, titleKey: 'mode.trust.noLogin.title', descKey: 'mode.trust.noLogin.desc' },
 ];
 
+/** 첫 화면 차별점 배지 3종 — 업로드 없음 · 이미지 위 오버레이 편집 · 촬영 자동 보정 */
+const HERO_CHIPS = [
+  { icon: CloudOff, key: 'mode.heroChip.noUpload' },
+  { icon: SquarePen, key: 'mode.heroChip.overlayEdit' },
+  { icon: Camera, key: 'mode.heroChip.scanEnhance' },
+];
+
 /** 검색 유입용 3단계 안내 — `index.html` 의 HowTo JSON-LD 와 같은 문구를 쓴다. */
 const LANDING_STEPS = [
   { titleKey: 'mode.steps.1.title', descKey: 'mode.steps.1.desc' },
@@ -127,7 +138,8 @@ const MAIN_GUIDE_ENTRIES = MAIN_GUIDE_IDS.map((id) => findGuideById(id)).filter(
 
 export default function ModeStep() {
   const navigate = useNavigate();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const lang = normalizeLanguage(i18n.resolvedLanguage || i18n.language);
   const { setMode, requestScanCameraAutoOpen } = usePdfWorkflowStore();
   const isInstalled = usePwaInstallStore((state) => state.isInstalled);
   const openInstallGuide = usePwaInstallStore((state) => state.openGuide);
@@ -147,12 +159,27 @@ export default function ModeStep() {
           <Sparkles className="h-3.5 w-3.5" aria-hidden />
           {t('mode.badge')}
         </span>
-        <h1 className="mt-3 text-[26px] font-bold leading-tight tracking-tight text-slate-900 md:mt-4 md:text-[40px] md:leading-[1.15]">
+        <h1 className="mt-3 break-keep text-[26px] font-bold leading-tight tracking-tight text-slate-900 md:mt-4 md:text-[40px] md:leading-[1.15]">
           <Trans i18nKey="mode.heroTitle" components={{ accent: <span className="text-blue-600" /> }} />
         </h1>
         <p className="mt-2.5 break-keep text-[13px] leading-relaxed text-slate-500 md:mt-3 md:text-base">
           {t('mode.heroSubtitle')}
         </p>
+        {/* 첫 화면 차별점 배지 — 업로드 없음 · 이미지 위 오버레이 편집 · 촬영 자동 보정 */}
+        <ul
+          data-testid="mode-hero-chips"
+          className="mt-3 flex flex-wrap items-center justify-center gap-1.5 md:mt-4 md:gap-2"
+        >
+          {HERO_CHIPS.map((item) => (
+            <li
+              key={item.key}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-slate-600 shadow-sm shadow-slate-200/50 md:text-xs"
+            >
+              <item.icon className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />
+              {t(item.key)}
+            </li>
+          ))}
+        </ul>
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-2.5 md:mt-10 md:grid-cols-3 md:gap-5">
@@ -365,6 +392,28 @@ export default function ModeStep() {
               className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-[12.5px] font-semibold text-slate-600 shadow-sm shadow-slate-200/60 transition-colors hover:border-blue-200 hover:text-blue-700"
             >
               {t('mode.guides.all')}
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+            </Link>
+          </div>
+          {/* 검색 유입 전용 랜딩으로 가는 안쪽 링크 — 지금 언어의 랜딩 주소로 연결 */}
+          <div
+            data-testid="mode-seo-landings"
+            className="mt-3 flex flex-wrap items-center justify-center gap-2 md:mt-3.5"
+          >
+            <Link
+              to={landingPath('pdfOcr', lang)}
+              data-testid="mode-seo-link-pdf-ocr"
+              className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50/70 px-3.5 py-1.5 text-[12px] font-semibold text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-50"
+            >
+              {t('mode.seoLinks.pdfOcr')}
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+            </Link>
+            <Link
+              to={landingPath('docScanner', lang)}
+              data-testid="mode-seo-link-doc-scanner"
+              className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50/70 px-3.5 py-1.5 text-[12px] font-semibold text-emerald-700 transition-colors hover:border-emerald-300 hover:bg-emerald-50"
+            >
+              {t('mode.seoLinks.docScanner')}
               <ArrowRight className="h-3.5 w-3.5" aria-hidden />
             </Link>
           </div>

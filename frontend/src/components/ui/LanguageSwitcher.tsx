@@ -11,6 +11,7 @@ import {
   setLanguage,
   type LanguageCode,
 } from '../../i18n';
+import { landingFromPathname, landingPath } from '../../landing/landingPaths';
 import { cn } from '../../utils/cn';
 
 /**
@@ -46,6 +47,14 @@ export default function LanguageSwitcher() {
   const selectLanguage = (code: LanguageCode) => {
     void setLanguage(code);
     setOpen(false);
+    // 검색 유입 전용 랜딩(`/pdf-ocr/` · `/doc-scanner/` …)에서는 그 페이지의 언어별 주소로 옮긴다.
+    const landing = landingFromPathname(location.pathname);
+    if (landing) {
+      const target = landingPath(landing.id, code);
+      const currentClean = location.pathname.replace(/\/+$/, '');
+      if (currentClean !== target.replace(/\/+$/, '')) navigate(target);
+      return;
+    }
     // 랜딩 화면에서는 URL 접두사도 함께 바꾼다 (`/` ↔ `/en/` · `/ja/` …). 다른 단계는 URL 그대로 · 쿠키만.
     if (isLocaleLandingPath(location.pathname)) {
       const target = localeLandingPath(code);

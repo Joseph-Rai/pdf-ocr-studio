@@ -9,7 +9,7 @@
 
 ## 1. 30초 요약
 
-> **운영 배포는 Cloudflare Pages(`pdf-ocr-studio` 프로젝트) 하나다 — `main` push → 약 30초 뒤 자동 배포된다. 대표 주소는 커스텀 도메인 `https://pdf.oxstone.net` 이고 `https://pdf-ocr-studio.pages.dev` 도 같은 배포를 서빙한다. 빌드 명령은 `npm run build -- --outDir dist`(`NODE_VERSION=22`), 환경 변수는 `VITE_GA_MEASUREMENT_ID=G-4DLXVGMV82` 와 `VITE_GOOGLE_CLIENT_ID` 다. 루트 `oxstone.net` 은 Cloudflare 리다이렉트 규칙으로 `https://pdf.oxstone.net/…` 로 **302 임시 리다이렉트**하고, `ads.txt`(`ca-pub-8655988473853090`)는 `https://pdf.oxstone.net/ads.txt` 로 200 을 돌려준다. `_headers` 로 `/sw.js` · `/manifest.webmanifest` 는 `no-cache, no-store, must-revalidate`, `/` · `/index.html` 은 `no-cache, must-revalidate` 로 내보내 새 배포가 즉시 반영된다. 빌드 시 `localePagesPlugin` 이 **정적 다국어 HTML 16개**(언어 랜딩 7 · 약관 2 · 가이드 7)를 만들고, `hreflang` 8종 · `sitemap.xml` 16 URL(끝 슬래시 통일) · `robots.txt` · JSON-LD · 네이버 소유 확인 메타가 함께 들어간다. Google Search Console(`sc-domain:oxstone.net` · `sc-domain:pdf.oxstone.net`)에는 `sitemap.xml` 제출이 **성공**했고, GA4 는 파일 내용 없이 **익명 경로 · 동작 이벤트만** 보낸다.**
+> **운영 배포는 Cloudflare Pages(`pdf-ocr-studio` 프로젝트) 하나다 — `main` push → 약 30초 뒤 자동 배포된다. 대표 주소는 커스텀 도메인 `https://pdf.oxstone.net` 이고 `https://pdf-ocr-studio.pages.dev` 도 같은 배포를 서빙한다. 빌드 명령은 `npm run build -- --outDir dist`(`NODE_VERSION=22`), 환경 변수는 `VITE_GA_MEASUREMENT_ID=G-4DLXVGMV82` 와 `VITE_GOOGLE_CLIENT_ID` 다. 루트 `oxstone.net` 은 Cloudflare 리다이렉트 규칙으로 `https://pdf.oxstone.net/…` 로 **302 임시 리다이렉트**하고, `ads.txt`(`ca-pub-8655988473853090`)는 `https://pdf.oxstone.net/ads.txt` 로 200 을 돌려준다. `_headers` 로 `/sw.js` · `/manifest.webmanifest` 는 `no-cache, no-store, must-revalidate`, `/` · `/index.html` 은 `no-cache, must-revalidate` 로 내보내 새 배포가 즉시 반영된다. 빌드 시 `localePagesPlugin` 이 **정적 다국어 HTML 30개**(언어 랜딩 7 · 검색 유입 랜딩 14 · 약관 2 · 가이드 7)를 만들고, `hreflang` 8종 · `sitemap.xml` 30 URL(끝 슬래시 통일) · `robots.txt` · JSON-LD · 네이버 소유 확인 메타가 함께 들어간다. Google Search Console(`sc-domain:oxstone.net` · `sc-domain:pdf.oxstone.net`)에는 `sitemap.xml` 제출이 **성공**했고, GA4 는 파일 내용 없이 **익명 경로 · 동작 이벤트만** 보낸다.**
 
 | 항목 | 값 | 근거 |
 | --- | --- | --- |
@@ -18,8 +18,8 @@
 | 루트 도메인 | `https://oxstone.net/*` → `https://pdf.oxstone.net/*` **302** | Cloudflare Redirect Rule(라이브 `location` 헤더 확인) |
 | 캐시 헤더 | `frontend/public/_headers`(빌드 후 `dist/_headers`) | Cloudflare Pages `_headers` 규칙 |
 | 광고 | `ads.txt` · `<meta name="google-adsense-account">` · **검토 요청 완료** (광고 스크립트는 미삽입) | `public/ads.txt`, `index.html` |
-| 정적 HTML | 언어 랜딩 7 · `/guide/` 허브 + 가이드 6편 · `/privacy/` · `/terms/` = **16개** | `vite-plugins/localePagesPlugin.ts` |
-| 사이트맵 | `https://pdf.oxstone.net/sitemap.xml` **16 URL** · `lastmod 2027-01-02` · 끝 슬래시 통일 | `public/sitemap.xml` |
+| 정적 HTML | 언어 랜딩 7 · 검색 유입 랜딩 14(`/pdf-ocr/` · `/doc-scanner/` × 7개 언어) · `/guide/` 허브 + 가이드 6편 · `/privacy/` · `/terms/` = **30개** | `vite-plugins/localePagesPlugin.ts` |
+| 사이트맵 | `https://pdf.oxstone.net/sitemap.xml` **30 URL** · `lastmod 2027-01-02` · 끝 슬래시 통일 | `public/sitemap.xml` |
 | 검색엔진 | Search Console 2속성 사이트맵 **성공** · 네이버 `naver-site-verification` 메타 | `index.html`, Search Console 제출 기록 |
 | 분석 | GA4 `G-4DLXVGMV82` (`VITE_GA_MEASUREMENT_ID`) · 표준 이벤트 9종 + `page_view` | `src/utils/analytics.ts` |
 
@@ -117,7 +117,7 @@
 
 ## 5. 정적 다국어 HTML · `hreflang` · `sitemap.xml` · `robots.txt`
 
-### 5.1 정적 HTML 16개 (`vite-plugins/localePagesPlugin.ts`)
+### 5.1 정적 HTML 30개 (`vite-plugins/localePagesPlugin.ts`)
 
 `vite build` 의 `closeBundle` 에서 빌드된 `index.html`(인라인 스플래시 · 해시 자산 · 서비스 워커 등록 스크립트 포함)을 복제 · 치환해 만든다. 크롤러가 JS 를 실행하지 않아도 언어별 메타데이터를 받는다.
 
@@ -126,12 +126,14 @@
 | 언어 랜딩 (7) | `/` (ko) · `/en/` · `/es/` · `/ja/` · `/zh-cn/` · `/ru/` · `/vi/` | `index.html`(루트 덮어쓰기) · `en/index.html` … | `meta.title` · `meta.description` (`messages_<lang>.properties`) | `WebApplication` + `FAQPage` + `HowTo` |
 | 법적 페이지 (2) | `/privacy/` · `/terms/` | `privacy/index.html` · `terms/index.html` | `meta.privacyTitle` · `meta.termsTitle` 등 | 없음(제거) |
 | 가이드 허브 (1) | `/guide/` | `guide/index.html` | `guide.hub.metaTitle` · `guide.hub.metaDescription` | `CollectionPage` + `BreadcrumbList` |
-| 가이드 글 (5) | `/guide/api-key/` · `/guide/scanned-pdf-to-searchable-pdf/` · `/guide/handwriting-ocr-tips/` · `/guide/book-scan-mobile-guide/` · `/guide/free-vs-google-ocr/` | `guide/<slug>/index.html` | `guide.card.<id>.title` · `summary` | `Article` + `BreadcrumbList` |
+| 가이드 글 (6) | `/guide/api-key/` · `/guide/scanned-pdf-to-searchable-pdf/` · `/guide/handwriting-ocr-tips/` · `/guide/book-scan-mobile-guide/` · `/guide/free-vs-google-ocr/` · `/guide/ocr-overlay-editor/` | `guide/<slug>/index.html` | `guide.card.<id>.title` · `summary` | `Article` + `BreadcrumbList` |
+| 검색 유입 랜딩 (14) | `/pdf-ocr/` · `/doc-scanner/` (ko) + `/en/…` · `/es/…` · `/ja/…` · `/zh-cn/…` · `/ru/…` · `/vi/…` | `pdf-ocr/index.html` · `doc-scanner/index.html` · `en/pdf-ocr/index.html` … | `src/landing/locales/<lang>/<id>.ts` 의 `metaTitle` · `metaDescription` | `SoftwareApplication` + `FAQPage` + `HowTo` + `BreadcrumbList` |
 
 각 파일에 공통으로 들어가는 것:
 
 - `<html lang>` · `<title>` · `<meta name="description">` · `<link rel="canonical">`(끝 슬래시 **최종 URL**) · `og:locale` · `og:title` · `og:description` · `og:url` · `og:image:alt` · `twitter:title` · `twitter:description` · `twitter:image:alt` · `noscript` 안내(해당 언어 / 한국어).
-- **`hreflang` 8종**(언어 랜딩에만): `ko` → `/`, `en` → `/en/`, `es` → `/es/`, `ja` → `/ja/`, `zh-CN` → `/zh-cn/`, `ru` → `/ru/`, `vi` → `/vi/`, `x-default` → `/`. 가이드 · 약관은 한국어 단일 페이지라 대체 링크를 넣지 않는다(`localeAlternates: false`).
+- **`hreflang` 8종**(언어 랜딩 · 검색 유입 랜딩): 언어 랜딩은 `ko` → `/`, `en` → `/en/` … `vi` → `/vi/`, `x-default` → `/`. 검색 유입 랜딩은 그 페이지의 7개 언어 주소(`/pdf-ocr/` · `/en/pdf-ocr/` …)와 `x-default`(한국어)를 서로 가리킨다. 가이드 · 약관은 한국어 단일 페이지라 대체 링크를 넣지 않는다(`localeAlternates: false`).
+- **검색 유입 랜딩 본문의 단일 원본**은 `frontend/src/landing/locales/<lang>/<id>.ts`(7개 언어)이고, 화면(`LandingPage` — 페이지×언어 지연 청크)과 정적 HTML 의 제목 · 설명 · FAQ · 3단계 문구가 이 데이터를 함께 읽는다. 실측 FAQ 수치는 저장소 기록(`.docs/engines/05-pdf-ocr-pipeline.md` 등)의 실측값만 쓰고 허위 별점 · 리뷰를 넣지 않는다.
 - `naver-site-verification` · `google-adsense-account` · OG 이미지 · 인라인 스플래시도 원본 `index.html` 에서 그대로 복제된다.
 - `GUIDE_ENTRIES`(`frontend/src/guide/guideCatalog.ts`)가 가이드 허브 · 글 · `sitemap.xml` · JSON-LD 의 단일 목록이다.
 
@@ -143,9 +145,9 @@
 
 ### 5.3 `sitemap.xml` · `robots.txt`
 
-- `frontend/public/sitemap.xml` — **16 URL**, 전부 `https://pdf.oxstone.net/` 기준 · 끝 슬래시 통일 · `lastmod 2027-01-02`:
-  `/`, `/en/`, `/es/`, `/ja/`, `/zh-cn/`, `/ru/`, `/vi/`, `/privacy/`, `/terms/`, `/guide/`, `/guide/api-key/`, `/guide/scanned-pdf-to-searchable-pdf/`, `/guide/handwriting-ocr-tips/`, `/guide/book-scan-mobile-guide/`, `/guide/free-vs-google-ocr/`.
-  언어 랜딩 항목에는 `xhtml:link rel="alternate" hreflang` 8종(ko · en · es · ja · zh-CN · ru · vi · x-default)을 함께 단다.
+- `frontend/public/sitemap.xml` — **30 URL**, 전부 `https://pdf.oxstone.net/` 기준 · 끝 슬래시 통일 · `lastmod 2027-01-02`:
+  `/`, `/en/`, `/es/`, `/ja/`, `/zh-cn/`, `/ru/`, `/vi/`, `/pdf-ocr/` · `/doc-scanner/` 와 각각의 6개 언어 판(`/en/pdf-ocr/` … `/vi/doc-scanner/`), `/privacy/`, `/terms/`, `/guide/`, `/guide/api-key/`, `/guide/scanned-pdf-to-searchable-pdf/`, `/guide/handwriting-ocr-tips/`, `/guide/book-scan-mobile-guide/`, `/guide/free-vs-google-ocr/`, `/guide/ocr-overlay-editor/`.
+  언어 랜딩 · 검색 유입 랜딩 항목에는 `xhtml:link rel="alternate" hreflang` 8종(ko · en · es · ja · zh-CN · ru · vi · x-default)을 함께 단다.
 - `frontend/public/robots.txt`:
 
 ```
@@ -155,11 +157,11 @@ Allow: /
 Sitemap: https://pdf.oxstone.net/sitemap.xml
 ```
 
-- 라이브 확인(2027-01-02): `sitemap.xml` `<loc>` 16개 · 200, `/en/` · `/guide/` · `/privacy/` 200.
+- 라이브 확인(2027-01-02): `sitemap.xml` `<loc>` 30개 · 200, `/en/` · `/guide/` · `/privacy/` 200.
 
 ### 5.4 메타 · 구조화 데이터 (`index.html`)
 
-- `<title>`: `PDF OCR 변환 – 무료, 설치 없이 브라우저에서 | Oxstone PDF OCR` (언어별 `meta.title`).
+- `<title>`: `무료 PDF OCR · PDF 한글 OCR – 서버 전송 없이 브라우저에서 | Oxstone PDF OCR` (언어별 `meta.title`). 검색 유입 랜딩은 각 페이지의 `metaTitle`(예: `/pdf-ocr/` — `무료 PDF OCR 변환 – PDF 한글 OCR·검색 가능한 PDF 저장 | Oxstone PDF OCR`).
 - 기본 `WebApplication` JSON-LD: `name: "Oxstone PDF OCR"` · `alternateName: "Oxstone OCR"` · `url`, `applicationCategory: UtilitiesApplication` · `operatingSystem: Any` · `offers.price: 0` · `inLanguage`. 정적 HTML 의 `FAQPage` · `HowTo` 는 화면 FAQ · 3단계 안내 문구(`mode.faq.*` · `mode.steps.*`)와 같은 메시지 키를 쓴다.
 - OG 이미지 `https://pdf.oxstone.net/og-image.png`(1200×630) · `og:site_name: Oxstone PDF OCR` · Twitter `summary_large_image`. 아이콘 `/pwa-192x192.png` · `/favicon.ico` · `/apple-touch-icon.png` · `apple-mobile-web-app-title: Oxstone PDF OCR`.
 

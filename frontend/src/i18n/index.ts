@@ -1,5 +1,6 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
+import { LANDING_SLUGS } from '../landing/landingPaths';
 
 /**
  * 다국어(i18next) 설정 · 언어별 URL.
@@ -124,7 +125,9 @@ function hasDirectoryIndex(pathname: string): boolean {
     pathname === '/privacy' ||
     pathname === '/terms' ||
     pathname === '/guide' ||
-    pathname.startsWith('/guide/')
+    pathname.startsWith('/guide/') ||
+    pathname === `/${LANDING_SLUGS.pdfOcr}` ||
+    pathname === `/${LANDING_SLUGS.docScanner}`
   );
 }
 
@@ -138,7 +141,7 @@ export function canonicalUrlForPath(pathname: string): string {
     if (code === 'ko') return `${SITE_ORIGIN}/`;
     const prefix = LOCALE_URL_SEGMENTS[code];
     const rest = clean.slice(first.length + 1).replace(/\/+$/, '');
-    return rest ? `${SITE_ORIGIN}/${prefix}${rest}` : `${SITE_ORIGIN}/${prefix}/`;
+    return rest ? `${SITE_ORIGIN}/${prefix}${rest}${hasDirectoryIndex(rest) ? '/' : ''}` : `${SITE_ORIGIN}/${prefix}/`;
   }
   const noTrailing = clean.replace(/\/+$/, '');
   return `${SITE_ORIGIN}${noTrailing}${hasDirectoryIndex(noTrailing) ? '/' : ''}`;

@@ -87,6 +87,12 @@ export default defineConfig({
         globIgnores: [
           '**/og-image.png',
           '**/guide/**',
+          // 검색 유입 전용 정적 랜딩 HTML(`/pdf-ocr/` · `/en/doc-scanner/` …)과 그 7개 언어 본문 청크도
+          // 앱 셸 precache 에서 뺸다 — 필요할 때만 불러온다.
+          '**/pdf-ocr/**',
+          '**/doc-scanner/**',
+          '**/assets/pdfOcr-*.js',
+          '**/assets/docScanner-*.js',
           '**/assets/scannedPdf-*.js',
           '**/assets/handwriting-*.js',
           '**/assets/bookScan-*.js',

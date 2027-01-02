@@ -1,8 +1,11 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import ModeStep from '../components/workflow/ModeStep';
 import RouteFallback from '../components/ui/RouteFallback';
-import { currentLanguage, localeCodeFromSegment, setLanguage } from '../i18n';
+import { currentLanguage, localeCodeFromSegment, normalizeLanguage, setLanguage } from '../i18n';
+import { landingPath } from '../landing/landingPaths';
+import type { LandingId } from '../landing/types';
 import WorkflowLayout from './WorkflowLayout';
 
 // 첫 화면(ModeStep)과 워크플로 레이아웃만 즉시 로드한다 — 나머지 화면은 라우트별 지연 청크로 분리한다.
@@ -19,6 +22,7 @@ const QueryProvider = lazy(() => import('../layouts/QueryProvider'));
 const LoginPage = lazy(() => import('../pages/LoginPage'));
 const AuthLayout = lazy(() => import('../layouts/AuthLayout'));
 const SamplePage = lazy(() => import('../pages/SamplePage'));
+const LandingPage = lazy(() => import('../pages/LandingPage'));
 
 /** 워크플로 밖(가이드 · 약관 · 로그인)의 지연 라우트 — 전체 화면 폴백으로 감싼다. */
 function lazyPage(node: ReactNode) {
@@ -34,6 +38,25 @@ function LocaleGate() {
   }, [code]);
   if (!code || code === 'ko') return <Navigate to="/" replace />;
   return <Outlet />;
+}
+
+/**
+ * `/:locale/pdf-ocr` · `/:locale/doc-scanner` — 검색 유입 전용 랜딩의 언어별 주소.
+ * 지원 언어가 아니면 `/` 로, `ko` 접두사면 접두사 없는 한국어 주소로 보낸다.
+ * 언어를 맞추는 동안은 로더를 보여 주고(정적 HTML 의 언어와 화면이 어긋나지 않게) 그 언어로 랜딩을 그린다.
+ */
+function LocaleLandingGate({ pageId }: { pageId: LandingId }) {
+  const { locale } = useParams();
+  const { i18n } = useTranslation();
+  const code = localeCodeFromSegment(locale);
+  useEffect(() => {
+    if (code && code !== 'ko' && currentLanguage() !== code) void setLanguage(code);
+  }, [code]);
+  if (!code) return <Navigate to="/" replace />;
+  if (code === 'ko') return <Navigate to={landingPath(pageId, 'ko')} replace />;
+  const lang = normalizeLanguage(i18n.resolvedLanguage || i18n.language);
+  if (lang !== code) return <RouteFallback fullPage />;
+  return <LandingPage pageId={pageId} />;
 }
 
 /** `/en/upload` 처럼 언어 접두사가 붙은 내부 경로 — 언어를 맞춘 뒤 접두사 없는 경로로 보낸다. */
@@ -77,6 +100,12 @@ export default function AppRoutes() {
         <Route path="/merge" element={<MergeStep />} />
         <Route path="/complete" element={<CompleteStep />} />
       </Route>
+
+      {/* 검색 유입 전용 정적 랜딩 — 무료 PDF OCR 변환(`/pdf-ocr/`) · 책·문서 스캔 보정(`/doc-scanner/`), 7개 언어 URL */}
+      <Route path="/pdf-ocr" element={lazyPage(<LandingPage pageId="pdfOcr" />)} />
+      <Route path="/doc-scanner" element={lazyPage(<LandingPage pageId="docScanner" />)} />
+      <Route path="/:locale/pdf-ocr" element={lazyPage(<LocaleLandingGate pageId="pdfOcr" />)} />
+      <Route path="/:locale/doc-scanner" element={lazyPage(<LocaleLandingGate pageId="docScanner" />)} />
 
       {/* `/en/upload` 처럼 언어 접두사가 붙은 내부 경로는 언어를 적용한 뒤 이동한다 */}
       <Route path="/:locale/*" element={<LocaleDeepRedirect />} />

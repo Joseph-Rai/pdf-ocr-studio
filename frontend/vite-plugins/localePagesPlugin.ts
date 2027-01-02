@@ -3,6 +3,9 @@ import path from 'node:path';
 import type { Plugin, ResolvedConfig } from 'vite';
 import { I18N_LANGUAGES, parseSpringProperties, resolveMessagesDir } from './springPropertiesPlugin';
 import { GUIDE_ENTRIES, GUIDE_HUB_PATH, type GuideEntry } from '../src/guide/guideCatalog';
+import { LANDING_IDS, landingPathForSegment } from '../src/landing/landingPaths';
+import { LANDING_CONTENT_BY_LOCALE } from '../src/landing/prerenderContent';
+import type { LandingContent, LandingId, LandingLocaleCode } from '../src/landing/types';
 
 /**
  * 빌드 산출물에 언어별 정적 HTML 엔트리(`/en/index.html` · `/ja/index.html` …)와
@@ -66,6 +69,72 @@ function alternateLinksHtml(): string {
   );
   links.push(`    <link rel="alternate" hreflang="x-default" href="${SITE_ORIGIN}/" />`);
   return links.join('\n');
+}
+
+/** 검색 유입 랜딩(`/pdf-ocr/` · `/doc-scanner/`)의 7개 언어 대체 링크 + `x-default`(한국어) */
+function landingAlternateLinksHtml(id: LandingId): string {
+  const links = LOCALE_PAGES.map(
+    (page) =>
+      `    <link rel="alternate" hreflang="${page.hreflang}" href="${SITE_ORIGIN}${landingPathForSegment(id, page.segment)}" />`,
+  );
+  links.push(
+    `    <link rel="alternate" hreflang="x-default" href="${SITE_ORIGIN}${landingPathForSegment(id, '')}" />`,
+  );
+  return links.join('\n');
+}
+
+/** 랜딩 페이지의 구조화 데이터 — SoftwareApplication · FAQPage · HowTo · BreadcrumbList(화면 문구와 같은 데이터) */
+function buildLandingJsonLd(
+  content: LandingContent,
+  pageUrl: string,
+  homeUrl: string,
+  htmlLang: string,
+): string[] {
+  const app = {
+    '@context': 'https://schema.org',
+    '@type': 'SoftwareApplication',
+    name: 'Oxstone PDF OCR',
+    alternateName: 'Oxstone OCR',
+    url: pageUrl,
+    description: content.metaDescription,
+    applicationCategory: 'UtilitiesApplication',
+    operatingSystem: 'Any',
+    inLanguage: htmlLang,
+    offers: { '@type': 'Offer', price: '0', priceCurrency: 'KRW' },
+    featureList: content.chips,
+  };
+  const faq = {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: content.faq.map((item) => ({
+      '@type': 'Question',
+      name: item.question,
+      acceptedAnswer: { '@type': 'Answer', text: item.answer },
+    })),
+  };
+  const howTo = {
+    '@context': 'https://schema.org',
+    '@type': 'HowTo',
+    name: content.howToHeading,
+    description: content.howToIntro,
+    inLanguage: htmlLang,
+    totalTime: 'PT1M',
+    step: content.steps.map((step, index) => ({
+      '@type': 'HowToStep',
+      position: index + 1,
+      name: step.title,
+      text: step.text,
+    })),
+  };
+  const breadcrumb = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Oxstone PDF OCR', item: homeUrl },
+      { '@type': 'ListItem', position: 2, name: content.h1.replace(/\*\*/g, ''), item: pageUrl },
+    ],
+  };
+  return [app, faq, howTo, breadcrumb].map(jsonLdScript);
 }
 
 function buildJsonLd(page: LocalePageDef, messages: Record<string, string>): string[] {
@@ -210,6 +279,8 @@ interface RenderOptions {
   ogType?: string;
   /** 로케일 랜딩용 hreflang 대체 링크를 넣을지 — 가이드 · 약관처럼 한국어 단일 페이지는 false */
   localeAlternates?: boolean;
+  /** `localeAlternates` 가 false 가 아닐 때 대체 링크 세트를 바꾼다(검색 유입 랜딩용 7개 언어 URL). */
+  alternatesHtml?: string;
   /** null 이면 JSON-LD 구조화 데이터를 모두 제거한다(약관 · 개인정보 페이지). */
   jsonLd: string[] | null;
   noscriptNotice: string;
@@ -240,7 +311,7 @@ function renderPageHtml(baseHtml: string, options: RenderOptions): string {
   );
   // index.html 에 정적으로 넣어 둔 hreflang 링크는 지우고 아래에서 한 세트만 다시 넣는다(중복 방지).
   html = html.replace(/[ \t]*<link rel="alternate" hreflang="[^"]*" href="[^"]*" \/>\r?\n?/g, '');
-  const alternates = options.localeAlternates === false ? '' : `\n${alternateLinksHtml()}`;
+  const alternates = options.localeAlternates === false ? '' : `\n${options.alternatesHtml ?? alternateLinksHtml()}`;
   html = html.replace(
     /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
     () => `<link rel="canonical" href="${canonical}" />${alternates}`,
@@ -412,6 +483,32 @@ export function localePagesPlugin(): Plugin {
         fs.mkdirSync(path.dirname(targetPath), { recursive: true });
         fs.writeFileSync(targetPath, page.html, 'utf8');
         written.push(path.relative(outDir, targetPath));
+      }
+
+      // 검색 유입 전용 랜딩 페이지 — `/pdf-ocr/`(무료 PDF OCR 변환) · `/doc-scanner/`(책·문서 스캔 보정),
+      // 7개 언어 URL(예: `/en/pdf-ocr/`). 본문 데이터(`src/landing/locales/`)가 제목 · 설명 · FAQ · 3단계의 단일 원본이다.
+      for (const id of LANDING_IDS) {
+        for (const page of LOCALE_PAGES) {
+          const content = LANDING_CONTENT_BY_LOCALE[id][page.code as LandingLocaleCode];
+          if (!content) continue;
+          const pageMessages = messages[page.code] ?? koMessages;
+          const landingUrlPath = landingPathForSegment(id, page.segment);
+          const pageUrl = `${SITE_ORIGIN}${landingUrlPath}`;
+          const html = renderPageHtml(baseHtml, {
+            htmlLang: page.htmlLang,
+            title: content.metaTitle,
+            description: content.metaDescription,
+            canonicalUrl: pageUrl,
+            ogLocale: page.ogLocale,
+            alternatesHtml: landingAlternateLinksHtml(id),
+            jsonLd: buildLandingJsonLd(content, pageUrl, `${SITE_ORIGIN}${page.prefix}`, page.htmlLang),
+            noscriptNotice: pageMessages['meta.noscript'] ?? '',
+          });
+          const targetPath = path.join(outDir, ...landingUrlPath.split('/').filter(Boolean), 'index.html');
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.writeFileSync(targetPath, html, 'utf8');
+          written.push(path.relative(outDir, targetPath));
+        }
       }
 
       console.info(`[locale-pages-prerender] wrote ${written.join(', ')}`);
