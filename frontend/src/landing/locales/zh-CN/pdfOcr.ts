@@ -5,12 +5,12 @@ export const pdfOcrLanding: LandingContent = {
   id: 'pdfOcr',
   metaTitle: '免费 PDF OCR – 韩文 PDF OCR、保存可搜索 PDF | Oxstone PDF OCR',
   metaDescription:
-    '免费 PDF OCR，识别扫描 PDF 和图片中的文字并保存为可搜索的 PDF 与 TXT。韩文 PDF OCR 同样无需上传服务器，直接在浏览器内完成，识别错误的文字可在图片上直接修改。',
+    '免费 PDF OCR，识别扫描 PDF 和图片中的文字并保存为可搜索的 PDF 与 TXT。韩文 PDF OCR 同样不上传服务器，直接在浏览器内完成，识别错误的文字可在图片上直接修改。',
   badge: '免费 PDF OCR · 无需登录',
-  h1: '免费 **PDF OCR** 转换，无需上传，在浏览器内完成',
+  h1: '免费 **PDF OCR** 转换，不上传服务器，在浏览器内完成',
   intro:
     '识别扫描 PDF 和图片中的文字，保存为可搜索的 PDF 与 TXT 的免费 PDF OCR 工具。从韩文 PDF OCR 到图片 → PDF 转换，全程在浏览器内完成，无需将文件上传到服务器；识别错误的文字可在图片上直接修改。',
-  chips: ['无需上传', '在图片上叠加编辑', '拍摄自动矫正'],
+  chips: ['不上传服务器', '在图片上叠加编辑', '拍摄自动矫正'],
   ctaPrimary: '开始免费 PDF OCR',
   ctaNote: '无需登录或安装 · 文件不会离开你的设备',
   howToHeading: '免费 PDF OCR 转换，三步完成',
@@ -91,7 +91,7 @@ export const pdfOcrLanding: LandingContent = {
   ],
   relatedHeading: '相关指南',
   finalCtaHeading: '现在免费试用 PDF OCR',
-  finalCtaText: '文件只在浏览器内处理，不会上传到服务器。无需登录或安装，立即开始。',
+  finalCtaText: '文件只在浏览器内处理，不会发送到服务器。无需登录或安装，立即开始。',
   finalCtaButton: '开始免费 PDF OCR',
 };
 

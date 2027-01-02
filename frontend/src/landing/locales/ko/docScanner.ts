@@ -86,7 +86,7 @@ export const docScannerLanding: LandingContent = {
   ],
   relatedHeading: '함께 보면 좋은 가이드',
   finalCtaHeading: '지금 카메라로 문서 스캔해 보세요',
-  finalCtaText: '파일은 브라우저에서만 처리되고 서버로 업로드되지 않습니다. 로그인·설치 없이 바로 시작하세요.',
+  finalCtaText: '파일은 브라우저에서만 처리되고 서버로 전송되지 않습니다. 로그인·설치 없이 바로 시작하세요.',
   finalCtaButton: '카메라로 스캔 시작하기',
 };
 

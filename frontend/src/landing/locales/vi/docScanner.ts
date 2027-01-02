@@ -87,7 +87,7 @@ export const docScannerLanding: LandingContent = {
   relatedHeading: 'Hướng dẫn liên quan',
   finalCtaHeading: 'Quét tài liệu bằng camera ngay',
   finalCtaText:
-    'Tệp chỉ được xử lý trong trình duyệt và không tải lên máy chủ. Bắt đầu ngay không cần đăng nhập hay cài đặt.',
+    'Tệp chỉ được xử lý trong trình duyệt và không gửi lên máy chủ. Bắt đầu ngay không cần đăng nhập hay cài đặt.',
   finalCtaButton: 'Bắt đầu quét bằng camera',
 };
 

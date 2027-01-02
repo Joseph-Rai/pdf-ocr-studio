@@ -88,7 +88,7 @@ export const docScannerLanding: LandingContent = {
   relatedHeading: 'Related guides',
   finalCtaHeading: 'Scan a document with your camera now',
   finalCtaText:
-    'Files are processed only in your browser and never uploaded to a server. Start right away with no sign-in or install.',
+    'Files are processed only in your browser and never sent to a server. Start right away with no sign-in or install.',
   finalCtaButton: 'Start scanning with the camera',
 };
 

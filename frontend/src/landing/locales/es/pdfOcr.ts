@@ -5,12 +5,12 @@ export const pdfOcrLanding: LandingContent = {
   id: 'pdfOcr',
   metaTitle: 'PDF OCR gratis – OCR de PDF en coreano, guardar PDF con texto buscable | Oxstone PDF OCR',
   metaDescription:
-    'PDF OCR gratis que reconoce el texto de PDF escaneados e imágenes y guarda PDF con texto buscable y TXT. El OCR de PDF en coreano funciona en tu navegador sin subir archivos al servidor y las líneas mal leídas se corrigen directamente sobre la imagen.',
+    'PDF OCR gratis que reconoce el texto de PDF escaneados e imágenes y guarda PDF con texto buscable y TXT. El OCR de PDF en coreano funciona en tu navegador sin enviar archivos al servidor y las líneas mal leídas se corrigen directamente sobre la imagen.',
   badge: 'PDF OCR gratis · Sin registro',
-  h1: '**PDF OCR** gratis, en tu navegador y sin subir archivos',
+  h1: '**PDF OCR** gratis, en tu navegador y sin enviar archivos al servidor',
   intro:
     'PDF OCR gratuito que reconoce el texto de PDF escaneados e imágenes y lo guarda como PDF con texto buscable y TXT. Del OCR de PDF en coreano a la conversión de imagen → PDF, todo se procesa en tu navegador sin enviar archivos al servidor, y el texto mal leído se corrige directamente sobre la imagen.',
-  chips: ['Sin subir archivos', 'Edición superpuesta sobre la imagen', 'Corrección automática de fotos'],
+  chips: ['Sin enviar archivos al servidor', 'Edición superpuesta sobre la imagen', 'Corrección automática de fotos'],
   ctaPrimary: 'Empezar PDF OCR gratis',
   ctaNote: 'Sin registro ni instalación · Los archivos no salen de tu dispositivo',
   howToHeading: 'PDF OCR gratis en 3 pasos',
@@ -92,7 +92,7 @@ export const pdfOcrLanding: LandingContent = {
   relatedHeading: 'Guías relacionadas',
   finalCtaHeading: 'Prueba el PDF OCR gratis ahora',
   finalCtaText:
-    'Los archivos se procesan solo en tu navegador y no se suben a ningún servidor. Empieza sin registro ni instalación.',
+    'Los archivos se procesan solo en tu navegador y no se envían a ningún servidor. Empieza sin registro ni instalación.',
   finalCtaButton: 'Empezar PDF OCR gratis',
 };
 

@@ -7,10 +7,10 @@ export const pdfOcrLanding: LandingContent = {
   metaDescription:
     '스캔 PDF·이미지 속 글자를 인식해 검색·복사가 되는 PDF와 TXT로 저장하는 무료 PDF OCR. PDF 한글 OCR을 서버 전송 없이 브라우저에서 바로 처리하고, 잘못 읽은 글자는 이미지 위에서 직접 고칩니다.',
   badge: '무료 PDF OCR · 로그인 없이',
-  h1: '무료 **PDF OCR** 변환, 업로드 없이 브라우저에서',
+  h1: '무료 **PDF OCR** 변환, 서버 전송 없이 브라우저에서',
   intro:
     '스캔 PDF·이미지 속 글자를 인식해 검색 가능한 PDF와 TXT로 저장하는 무료 PDF OCR 도구입니다. PDF 한글 OCR과 이미지 → PDF 변환까지 서버 전송 없이 브라우저 안에서 바로 처리하고, 잘못 읽은 글자는 이미지 위 편집기에서 직접 고칩니다.',
-  chips: ['업로드 없음', '이미지 위 오버레이 편집', '촬영 자동 보정'],
+  chips: ['서버 전송 없음', '이미지 위 오버레이 편집', '촬영 자동 보정'],
   ctaPrimary: '무료 PDF OCR 시작하기',
   ctaNote: '로그인·설치 없음 · 파일은 서버로 전송되지 않습니다',
   howToHeading: 'PDF OCR 변환, 3단계로 끝내기',
@@ -91,7 +91,7 @@ export const pdfOcrLanding: LandingContent = {
   ],
   relatedHeading: '함께 보면 좋은 가이드',
   finalCtaHeading: '지금 무료로 PDF OCR 해 보세요',
-  finalCtaText: '파일은 브라우저에서만 처리되고 서버로 업로드되지 않습니다. 로그인·설치 없이 바로 시작하세요.',
+  finalCtaText: '파일은 브라우저에서만 처리되고 서버로 전송되지 않습니다. 로그인·설치 없이 바로 시작하세요.',
   finalCtaButton: '무료 PDF OCR 시작하기',
 };
 

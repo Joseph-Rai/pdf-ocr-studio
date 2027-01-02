@@ -82,7 +82,7 @@ export const docScannerLanding: LandingContent = {
   ],
   relatedHeading: '相关指南',
   finalCtaHeading: '现在就用摄像头扫描文档',
-  finalCtaText: '文件只在浏览器内处理，不会上传到服务器。无需登录或安装，立即开始。',
+  finalCtaText: '文件只在浏览器内处理，不会发送到服务器。无需登录或安装，立即开始。',
   finalCtaButton: '用摄像头开始扫描',
 };
 

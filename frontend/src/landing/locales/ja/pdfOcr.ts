@@ -7,10 +7,10 @@ export const pdfOcrLanding: LandingContent = {
   metaDescription:
     'スキャン PDF や画像の文字を認識し、検索・コピーできる PDF と TXT で保存する無料 PDF OCR。韓国語の PDF OCR もサーバー送信なしでブラウザ内ですぐ処理し、読み違えた文字は画像の上で直接直せます。',
   badge: '無料 PDF OCR · ログイン不要',
-  h1: '無料 **PDF OCR** 変換、アップロードなしでブラウザ上で',
+  h1: '無料 **PDF OCR** 変換、サーバー送信なしでブラウザ上で',
   intro:
     'スキャンした PDF・画像の文字を認識し、検索可能な PDF と TXT に保存する無料の PDF OCR ツールです。韓国語 PDF OCR から画像 → PDF 変換まで、ファイルをサーバーに送信せずブラウザ内でそのまま処理し、読み違えた文字は画像の上で直接直せます。',
-  chips: ['アップロードなし', '画像の上でオーバーレイ編集', '撮影を自動補正'],
+  chips: ['サーバー送信なし', '画像の上でオーバーレイ編集', '撮影を自動補正'],
   ctaPrimary: '無料 PDF OCR を始める',
   ctaNote: 'ログイン・インストール不要 · ファイルはサーバーに送信されません',
   howToHeading: '無料 PDF OCR 変換を3ステップで',
@@ -92,7 +92,7 @@ export const pdfOcrLanding: LandingContent = {
   relatedHeading: 'あわせて読みたいガイド',
   finalCtaHeading: '今すぐ無料で PDF OCR してみる',
   finalCtaText:
-    'ファイルはブラウザ内だけで処理され、サーバーにはアップロードされません。ログイン・インストール不要ですぐ始められます。',
+    'ファイルはブラウザ内だけで処理され、サーバーには送信されません。ログイン・インストール不要ですぐ始められます。',
   finalCtaButton: '無料 PDF OCR を始める',
 };
 

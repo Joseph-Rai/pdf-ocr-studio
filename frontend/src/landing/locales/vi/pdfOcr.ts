@@ -7,10 +7,10 @@ export const pdfOcrLanding: LandingContent = {
   metaDescription:
     'PDF OCR miễn phí nhận dạng chữ trong PDF quét và ảnh, lưu thành PDF có thể tìm kiếm và TXT. OCR PDF tiếng Hàn chạy ngay trong trình duyệt, không tải tệp lên máy chủ, và chữ nhận dạng sai có thể sửa trực tiếp trên ảnh.',
   badge: 'PDF OCR miễn phí · Không cần đăng nhập',
-  h1: '**PDF OCR** miễn phí, không cần tải lên, ngay trên trình duyệt',
+  h1: '**PDF OCR** miễn phí, không gửi lên máy chủ, ngay trên trình duyệt',
   intro:
     'Công cụ PDF OCR miễn phí nhận dạng chữ trong PDF quét và ảnh, lưu thành PDF có thể tìm kiếm và TXT. Từ OCR PDF tiếng Hàn đến chuyển ảnh → PDF, mọi thứ xử lý ngay trong trình duyệt, không gửi tệp lên máy chủ, và chữ nhận dạng sai có thể sửa trực tiếp trên ảnh.',
-  chips: ['Không cần tải lên', 'Sửa trực tiếp trên ảnh', 'Tự động chỉnh ảnh chụp'],
+  chips: ['Không gửi lên máy chủ', 'Sửa trực tiếp trên ảnh', 'Tự động chỉnh ảnh chụp'],
   ctaPrimary: 'Bắt đầu PDF OCR miễn phí',
   ctaNote: 'Không cần đăng nhập hay cài đặt · Tệp không rời khỏi thiết bị',
   howToHeading: 'PDF OCR miễn phí trong 3 bước',
@@ -92,7 +92,7 @@ export const pdfOcrLanding: LandingContent = {
   relatedHeading: 'Hướng dẫn liên quan',
   finalCtaHeading: 'Dùng thử PDF OCR miễn phí ngay',
   finalCtaText:
-    'Tệp chỉ được xử lý trong trình duyệt và không tải lên máy chủ. Bắt đầu ngay không cần đăng nhập hay cài đặt.',
+    'Tệp chỉ được xử lý trong trình duyệt và không gửi lên máy chủ. Bắt đầu ngay không cần đăng nhập hay cài đặt.',
   finalCtaButton: 'Bắt đầu PDF OCR miễn phí',
 };
 

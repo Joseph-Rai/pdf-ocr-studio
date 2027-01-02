@@ -7,10 +7,10 @@ export const pdfOcrLanding: LandingContent = {
   metaDescription:
     'Free PDF OCR that recognizes text in scanned PDFs and images and saves searchable PDFs and TXT. Korean PDF OCR runs right in your browser with no server upload, and misread lines are easy to fix right on the image.',
   badge: 'Free PDF OCR · No sign-in',
-  h1: 'Free **PDF OCR** — right in your browser, no upload',
+  h1: 'Free **PDF OCR** — in your browser, no server upload',
   intro:
     'Free PDF OCR that reads text from scanned PDFs and images and saves searchable PDFs and TXT. From Korean PDF OCR to Image → PDF conversion, everything runs in your browser with no server upload — and any misread text can be fixed directly on the image.',
-  chips: ['No upload', 'Overlay editing on the image', 'Automatic photo correction'],
+  chips: ['No server upload', 'Overlay editing on the image', 'Automatic photo correction'],
   ctaPrimary: 'Start free PDF OCR',
   ctaNote: 'No sign-in or install · Files never leave your device',
   howToHeading: 'Free PDF OCR in 3 steps',
@@ -92,7 +92,7 @@ export const pdfOcrLanding: LandingContent = {
   relatedHeading: 'Related guides',
   finalCtaHeading: 'Try free PDF OCR now',
   finalCtaText:
-    'Files are processed only in your browser and never uploaded to a server. Start right away with no sign-in or install.',
+    'Files are processed only in your browser and never sent to a server. Start right away with no sign-in or install.',
   finalCtaButton: 'Start free PDF OCR',
 };
 

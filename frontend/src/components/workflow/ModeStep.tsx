@@ -68,20 +68,20 @@ function ModeCard({ mode, title, description, features, icon, accent, onSelect }
       type="button"
       data-testid={`mode-card-${mode}`}
       onClick={() => onSelect(mode)}
-      className={`group relative flex flex-col rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm shadow-slate-200/60 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 md:p-6 ${tone.hover}`}
+      className={`group relative flex flex-col rounded-2xl border border-slate-200 bg-white p-2.5 text-left shadow-sm shadow-slate-200/60 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 md:p-6 ${tone.hover}`}
     >
       <div className="flex items-start justify-between">
-        <span className={`flex h-10 w-10 items-center justify-center rounded-2xl ring-1 transition-colors duration-200 md:h-14 md:w-14 ${tone.icon}`}>
+        <span className={`flex h-9 w-9 items-center justify-center rounded-2xl ring-1 transition-colors duration-200 md:h-14 md:w-14 ${tone.icon}`}>
           {icon}
         </span>
       </div>
 
-      <div className="mt-2 md:mt-5">
-        <h2 className="whitespace-nowrap text-[24px] font-extrabold leading-[1.05] tracking-tight text-slate-900 sm:text-[30px] md:text-[30px] lg:text-[34px]">{title}</h2>
-        <p className="mt-1 break-keep text-[12px] leading-snug text-slate-600 md:mt-2 md:text-[14px] md:leading-relaxed">{description}</p>
+      <div className="mt-1.5 md:mt-5">
+        <h2 className="whitespace-nowrap text-[22px] font-extrabold leading-[1.05] tracking-tight text-slate-900 sm:text-[30px] md:text-[30px] lg:text-[34px]">{title}</h2>
+        <p className="mt-0.5 break-keep text-[12px] leading-snug text-slate-600 md:mt-2 md:text-[14px] md:leading-relaxed">{description}</p>
       </div>
 
-      <ul className="mt-2 flex flex-wrap gap-1 md:mt-4 md:gap-2">
+      <ul className="mt-1.5 flex flex-wrap gap-1 md:mt-4 md:gap-2">
         {features.map((feature) => (
           <li
             key={feature}
@@ -92,7 +92,7 @@ function ModeCard({ mode, title, description, features, icon, accent, onSelect }
         ))}
       </ul>
 
-      <span className={`mt-2.5 inline-flex items-center gap-1 text-[13.5px] font-bold md:mt-5 md:text-base ${tone.start}`}>
+      <span className={`mt-1.5 inline-flex items-center gap-1 text-[13.5px] font-bold md:mt-5 md:text-base ${tone.start}`}>
         {t('mode.card.start')}
         <ArrowRight className="h-[16px] w-[16px] transition-transform duration-200 group-hover:translate-x-1 md:h-5 md:w-5" aria-hidden />
       </span>
@@ -107,7 +107,7 @@ const TRUST_ITEMS = [
   { icon: UserX, titleKey: 'mode.trust.noLogin.title', descKey: 'mode.trust.noLogin.desc' },
 ];
 
-/** 첫 화면 차별점 배지 3종 — 업로드 없음 · 이미지 위 오버레이 편집 · 촬영 자동 보정 */
+/** 첫 화면 차별점 배지 3종 — 서버 전송 없음 · 이미지 위 오버레이 편집 · 촬영 자동 보정 */
 const HERO_CHIPS = [
   { icon: CloudOff, key: 'mode.heroChip.noUpload' },
   { icon: SquarePen, key: 'mode.heroChip.overlayEdit' },
@@ -153,36 +153,36 @@ export default function ModeStep() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 pb-8 pt-4 md:px-6 md:pb-12 md:pt-14">
+    <div className="mx-auto w-full max-w-6xl px-4 pb-8 pt-3 md:px-6 md:pb-12 md:pt-14">
       <div className="mx-auto max-w-2xl text-center">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-[11px] font-semibold text-blue-700 md:text-xs">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-0.5 text-[11px] font-semibold text-blue-700 md:py-1 md:text-xs">
           <Sparkles className="h-3.5 w-3.5" aria-hidden />
           {t('mode.badge')}
         </span>
-        <h1 className="mt-3 break-keep text-[26px] font-bold leading-tight tracking-tight text-slate-900 md:mt-4 md:text-[40px] md:leading-[1.15]">
+        <h1 className="mt-2.5 break-keep text-[24px] font-bold leading-tight tracking-tight text-slate-900 md:mt-4 md:text-[40px] md:leading-[1.15]">
           <Trans i18nKey="mode.heroTitle" components={{ accent: <span className="text-blue-600" /> }} />
         </h1>
-        <p className="mt-2.5 break-keep text-[13px] leading-relaxed text-slate-500 md:mt-3 md:text-base">
+        <p className="mt-2 text-balance break-keep text-[13px] leading-snug text-slate-500 md:mt-3 md:text-base md:leading-relaxed">
           {t('mode.heroSubtitle')}
         </p>
-        {/* 첫 화면 차별점 배지 — 업로드 없음 · 이미지 위 오버레이 편집 · 촬영 자동 보정 */}
+        {/* 첫 화면 차별점 배지 — 서버 전송 없음 · 이미지 위 오버레이 편집 · 촬영 자동 보정 */}
         <ul
           data-testid="mode-hero-chips"
-          className="mt-3 flex flex-wrap items-center justify-center gap-1.5 md:mt-4 md:gap-2"
+          className="mt-2.5 flex flex-wrap items-center justify-center gap-1 md:mt-4 md:gap-2"
         >
           {HERO_CHIPS.map((item) => (
             <li
               key={item.key}
-              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-slate-600 shadow-sm shadow-slate-200/50 md:text-xs"
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white/90 px-2 py-0.5 text-[10.5px] font-semibold text-slate-600 shadow-sm shadow-slate-200/50 md:px-2.5 md:py-1 md:text-xs"
             >
-              <item.icon className="h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden />
+              <item.icon className="h-3 w-3 shrink-0 text-blue-600 md:h-3.5 md:w-3.5" aria-hidden />
               {t(item.key)}
             </li>
           ))}
         </ul>
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-2.5 md:mt-10 md:grid-cols-3 md:gap-5">
+      <div className="mt-3 grid grid-cols-1 gap-2 md:mt-10 md:grid-cols-3 md:gap-5">
         <ModeCard
           mode="image-to-pdf"
           title={
@@ -199,7 +199,7 @@ export default function ModeStep() {
             t('mode.imageToPdf.feature3'),
             t('mode.imageToPdf.feature4'),
           ]}
-          icon={<Images className="h-6 w-6 md:h-7 md:w-7" aria-hidden />}
+          icon={<Images className="h-5 w-5 md:h-7 md:w-7" aria-hidden />}
           accent="blue"
           onSelect={handleSelect}
         />
@@ -219,7 +219,7 @@ export default function ModeStep() {
             t('mode.pdfToImage.feature3'),
             t('mode.pdfToImage.feature4'),
           ]}
-          icon={<FileImage className="h-6 w-6 md:h-7 md:w-7" aria-hidden />}
+          icon={<FileImage className="h-5 w-5 md:h-7 md:w-7" aria-hidden />}
           accent="red"
           onSelect={handleSelect}
         />
@@ -232,7 +232,7 @@ export default function ModeStep() {
             t('mode.scan.feature2'),
             t('mode.scan.feature3'),
           ]}
-          icon={<Camera className="h-6 w-6 md:h-7 md:w-7" aria-hidden />}
+          icon={<Camera className="h-5 w-5 md:h-7 md:w-7" aria-hidden />}
           accent="emerald"
           onSelect={handleSelect}
         />
