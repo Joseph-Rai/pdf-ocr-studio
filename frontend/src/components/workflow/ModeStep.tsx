@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import {
   ArrowRight,
+  Camera,
   ChevronDown,
   FileImage,
   Images,
@@ -32,8 +33,8 @@ interface ModeCardProps {
   description: string;
   features: string[];
   icon: ReactNode;
-  /** 카드마다 포인트 색을 달리해 `Image → PDF`(블루)와 `PDF → Image`(레드)가 한눈에 갈리게 한다. */
-  accent: 'blue' | 'red';
+  /** 카드마다 포인트 색을 달리해 `Image → PDF`(블루) · `PDF → Image`(레드) · `Doc Scanner`(에메랄드)가 한눈에 갈리게 한다. */
+  accent: 'blue' | 'red' | 'emerald';
   onSelect: (mode: WorkflowMode) => void;
 }
 
@@ -41,10 +42,17 @@ const CARD_ACCENT = {
   blue: {
     hover: 'hover:border-blue-300 hover:shadow-blue-600/10',
     icon: 'bg-blue-50 text-blue-600 ring-blue-100 group-hover:bg-blue-600 group-hover:text-white',
+    start: 'text-blue-600',
   },
   red: {
     hover: 'hover:border-red-300 hover:shadow-red-600/10',
     icon: 'bg-red-50 text-red-600 ring-red-100 group-hover:bg-red-600 group-hover:text-white',
+    start: 'text-red-600',
+  },
+  emerald: {
+    hover: 'hover:border-emerald-300 hover:shadow-emerald-600/10',
+    icon: 'bg-emerald-50 text-emerald-600 ring-emerald-100 group-hover:bg-emerald-600 group-hover:text-white',
+    start: 'text-emerald-600',
   },
 } as const;
 
@@ -54,36 +62,35 @@ function ModeCard({ mode, title, description, features, icon, accent, onSelect }
   return (
     <button
       type="button"
+      data-testid={`mode-card-${mode}`}
       onClick={() => onSelect(mode)}
-      className={`group relative flex flex-col rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm shadow-slate-200/60 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 md:p-7 ${tone.hover}`}
+      className={`group relative flex flex-col rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm shadow-slate-200/60 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 md:p-6 ${tone.hover}`}
     >
       <div className="flex items-start justify-between">
-        <span className={`flex h-12 w-12 items-center justify-center rounded-2xl ring-1 transition-colors duration-200 md:h-16 md:w-16 ${tone.icon}`}>
+        <span className={`flex h-10 w-10 items-center justify-center rounded-2xl ring-1 transition-colors duration-200 md:h-14 md:w-14 ${tone.icon}`}>
           {icon}
         </span>
       </div>
 
-      <div className="mt-3 md:mt-6">
-        <h2 className="whitespace-nowrap text-[28px] font-extrabold leading-[1.05] tracking-tight text-slate-900 sm:text-[32px] md:mt-1 md:text-[38px]">{title}</h2>
-        <p className="mt-1.5 break-keep text-[13px] leading-snug text-slate-600 md:mt-2 md:text-[15px] md:leading-relaxed">{description}</p>
+      <div className="mt-2 md:mt-5">
+        <h2 className="whitespace-nowrap text-[24px] font-extrabold leading-[1.05] tracking-tight text-slate-900 sm:text-[30px] md:text-[30px] lg:text-[34px]">{title}</h2>
+        <p className="mt-1 break-keep text-[12px] leading-snug text-slate-600 md:mt-2 md:text-[14px] md:leading-relaxed">{description}</p>
       </div>
 
-      <ul className="mt-3 flex flex-wrap gap-1.5 md:mt-5 md:gap-2">
-        {features.map((feature, index) => (
+      <ul className="mt-2 flex flex-wrap gap-1 md:mt-4 md:gap-2">
+        {features.map((feature) => (
           <li
             key={feature}
-            className={`rounded-lg bg-slate-50 px-2 py-0.5 text-[10.5px] font-medium text-slate-600 ring-1 ring-slate-200/80 md:px-2.5 md:py-1 md:text-xs ${
-              index === features.length - 1 ? 'hidden sm:block' : ''
-            }`}
+            className="rounded-lg bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200/80 md:px-2.5 md:py-1 md:text-xs"
           >
             {feature}
           </li>
         ))}
       </ul>
 
-      <span className="mt-3 inline-flex items-center gap-1 text-[14px] font-bold text-blue-600 md:mt-6 md:text-base">
+      <span className={`mt-2.5 inline-flex items-center gap-1 text-[13.5px] font-bold md:mt-5 md:text-base ${tone.start}`}>
         {t('mode.card.start')}
-        <ArrowRight className="h-[18px] w-[18px] transition-transform duration-200 group-hover:translate-x-1 md:h-5 md:w-5" aria-hidden />
+        <ArrowRight className="h-[16px] w-[16px] transition-transform duration-200 group-hover:translate-x-1 md:h-5 md:w-5" aria-hidden />
       </span>
     </button>
   );
@@ -132,7 +139,7 @@ export default function ModeStep() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 pb-8 pt-5 md:px-6 md:pb-12 md:pt-14">
+    <div className="mx-auto w-full max-w-6xl px-4 pb-8 pt-4 md:px-6 md:pb-12 md:pt-14">
       <div className="mx-auto max-w-2xl text-center">
         <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-[11px] font-semibold text-blue-700 md:text-xs">
           <Sparkles className="h-3.5 w-3.5" aria-hidden />
@@ -146,7 +153,7 @@ export default function ModeStep() {
         </p>
       </div>
 
-      <div className="mt-6 grid grid-cols-1 gap-3.5 md:mt-12 md:grid-cols-2 md:gap-6">
+      <div className="mt-4 grid grid-cols-1 gap-2.5 md:mt-10 md:grid-cols-3 md:gap-5">
         <ModeCard
           mode="image-to-pdf"
           title={
@@ -163,7 +170,7 @@ export default function ModeStep() {
             t('mode.imageToPdf.feature3'),
             t('mode.imageToPdf.feature4'),
           ]}
-          icon={<Images className="h-6 w-6 md:h-8 md:w-8" aria-hidden />}
+          icon={<Images className="h-6 w-6 md:h-7 md:w-7" aria-hidden />}
           accent="blue"
           onSelect={handleSelect}
         />
@@ -183,8 +190,21 @@ export default function ModeStep() {
             t('mode.pdfToImage.feature3'),
             t('mode.pdfToImage.feature4'),
           ]}
-          icon={<FileImage className="h-6 w-6 md:h-8 md:w-8" aria-hidden />}
+          icon={<FileImage className="h-6 w-6 md:h-7 md:w-7" aria-hidden />}
           accent="red"
+          onSelect={handleSelect}
+        />
+        <ModeCard
+          mode="scan"
+          title={<span className="text-slate-900">Doc Scanner</span>}
+          description={t('mode.scan.description')}
+          features={[
+            t('mode.scan.feature1'),
+            t('mode.scan.feature2'),
+            t('mode.scan.feature3'),
+          ]}
+          icon={<Camera className="h-6 w-6 md:h-7 md:w-7" aria-hidden />}
+          accent="emerald"
           onSelect={handleSelect}
         />
       </div>

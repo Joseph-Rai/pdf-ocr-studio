@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FileText, X } from 'lucide-react';
+import { Download, FileText, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { WorkflowFile } from '../../../store/usePdfWorkflowStore';
 import { useModalHistoryBack } from '../../../hooks/useModalHistoryBack';
+import { saveWorkflowImages } from '../../../utils/imageSave';
 import { fileLabel } from './ImageTile';
 
 export interface ImageZoomModalProps {
@@ -162,6 +163,20 @@ export default function ImageZoomModal({ file, onClose }: ImageZoomModalProps) {
           >
             {natural ? `${natural.width}×${natural.height}` : ''}
           </span>
+          {/* 1장 즉시 이미지 저장 — 모달 없이 바로 다운로드한다(Image → PDF · Doc Scanner 공통) */}
+          {file.kind === 'image' && (
+            <button
+              type="button"
+              data-testid="zoom-save-button"
+              aria-label={t('zoom.save')}
+              title={t('zoom.save')}
+              onClick={() => void saveWorkflowImages([file])}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-500 px-3 text-[12px] font-bold text-white shadow-sm shadow-emerald-950/30 transition-colors hover:bg-emerald-400 active:scale-95"
+            >
+              <Download className="h-4 w-4 shrink-0" aria-hidden />
+              {t('zoom.save')}
+            </button>
+          )}
         </div>
       </div>
     </div>,

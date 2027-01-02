@@ -54,7 +54,7 @@ export default function FloatingSelectionBar({
         raisedOnMobile ? 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))]' : 'bottom-0',
       )}
     >
-      <div className="mx-auto flex w-full max-w-3xl items-center gap-1.5">
+      <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-x-1.5 gap-y-1">
         <button
           type="button"
           data-testid="selection-close-button"
@@ -79,7 +79,7 @@ export default function FloatingSelectionBar({
         >
           {t('select.selectAll')}
         </button>
-        <div className="ml-auto flex min-w-0 items-center gap-1">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
           {actions.map((action) => (
             <button
               key={action.key}

@@ -56,17 +56,45 @@ export function createFileId(): string {
  *
  * - `image-to-pdf`: 이미지 1장 = 항목 1개. 첨부한 **PDF(스캔 PDF)** 는 페이지마다 JPEG 이미지로
  *   렌더링해 똑같이 `kind: 'image'` 항목으로 넣는다(파일 첨부이므로 스캔 보정 큐에는 넣지 않는다).
+ * - `scan`(Doc Scanner): 이미지 1장 = 항목 1개(`kind: 'image'`). 이미지 파일만 받는다.
  * - `pdf-to-image`: PDF 1개의 **각 페이지**가 하나의 `pdf-page` 항목이 된다.
  *   첨부 직후에는 타일용 썸네일(ObjectURL)을 만들고, 원본 `File` 과 `pageNumber` 를 함께 보관해
  *   내보내기 때 해당 페이지를 다시 렌더링한다.
  */
 export async function prepareFiles(
   incoming: File[],
-  mode: 'image-to-pdf' | 'pdf-to-image',
+  mode: 'image-to-pdf' | 'pdf-to-image' | 'scan',
   onProgress?: (done: number, total: number) => void,
 ): Promise<{ ready: PreparedFile[]; errors: string[] }> {
   const ready: PreparedFile[] = [];
   const errors: string[] = [];
+
+  if (mode === 'scan') {
+    // Doc Scanner: 이미지 파일만 받는다. (PDF · 기타 파일은 안내하고 건너뛴다)
+    for (const file of incoming) {
+      if (!isImageFile(file)) {
+        errors.push(i18n.t('upload.error.imageOnly', { 0: file.name }));
+        continue;
+      }
+      const previewUrl = URL.createObjectURL(file);
+      try {
+        const size = await readImageSize(previewUrl);
+        ready.push({
+          id: createFileId(),
+          file,
+          originalFile: file,
+          kind: 'image',
+          previewUrl,
+          width: size.width,
+          height: size.height,
+        });
+      } catch {
+        URL.revokeObjectURL(previewUrl);
+        errors.push(i18n.t('upload.error.imageOpen', { 0: file.name }));
+      }
+    }
+    return { ready, errors };
+  }
 
   if (mode === 'image-to-pdf') {
     // ① 먼저 어떤 파일이 왔는지 가리고, PDF 는 페이지 수를 읽어 진행률 분모를 정한다.

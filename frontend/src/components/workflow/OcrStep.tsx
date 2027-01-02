@@ -8,6 +8,7 @@ import {
   ArrowRight,
   ArrowUp,
   CheckCircle2,
+  Download,
   Info,
   Layers,
   RotateCcw,
@@ -34,6 +35,7 @@ import {
 import { useGoogleAuthStore } from '../../store/useGoogleAuthStore';
 import { cn } from '../../utils/cn';
 import { trackEvent } from '../../utils/analytics';
+import { saveWorkflowImages } from '../../utils/imageSave';
 import { classifyOcrError } from '../../utils/ocrError';
 import { createOcrTask, OCR_MAX_CONCURRENCY, type OcrLine, type OcrQueuedTask } from '../../utils/ocr';
 import {
@@ -347,8 +349,9 @@ export default function OcrStep() {
 
   if (!mode) return <Navigate to="/" replace />;
   if (files.length === 0) return <Navigate to="/upload" replace />;
-  // PDF → Image 는 텍스트 인식 단계를 쓰지 않는다. 직접 진입하면 파일 첨부 화면으로 보낸다.
-  if (mode === 'pdf-to-image') return <Navigate to="/upload" replace />;
+  // PDF → Image · Doc Scanner 는 텍스트 인식 단계를 쓰지 않는다(직접 진입하면 파일 첨부 화면으로 보낸다).
+  // Doc Scanner 에서 `PDF로 합치기`를 누르면 mode 가 image-to-pdf 로 바뀐 뒤 이 화면으로 들어온다.
+  if (mode === 'pdf-to-image' || mode === 'scan') return <Navigate to="/upload" replace />;
 
   /** 지금까지 성공한 페이지를 파일 순서대로 모아 store(`ocrPages`)에 반영한다. */
   const syncSuccessPages = () => {
@@ -650,6 +653,13 @@ export default function OcrStep() {
         failedTasks.length > 0 && failedTasks.every((task) => prev.has(task.fileId));
       return allSelected ? new Set() : new Set(failedTasks.map((task) => task.fileId));
     });
+  };
+
+  /** 실패 항목 선택 모드의 `이미지 저장` — 선택한 실패 항목의 이미지를 저장한다(1장 즉시 · 2장 이상 ZIP). */
+  const handleSaveSelectedRetryImages = () => {
+    const targets = files.filter((file) => retrySelected.has(file.id) && file.kind === 'image');
+    if (targets.length === 0) return;
+    void saveWorkflowImages(targets);
   };
 
   /**
@@ -1000,6 +1010,16 @@ export default function OcrStep() {
                       icon={<X className="h-3.5 w-3.5" aria-hidden />}
                     >
                       {t('action.cancel')}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      data-testid="ocr-retry-save-images"
+                      onClick={handleSaveSelectedRetryImages}
+                      disabled={selectedRetryCount === 0}
+                      icon={<Download className="h-3.5 w-3.5" aria-hidden />}
+                    >
+                      {t('upload.sel.save')}
                     </Button>
                     <Button
                       size="sm"

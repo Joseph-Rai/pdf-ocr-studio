@@ -6,7 +6,7 @@ import type { ScanFilterMode } from '../utils/docScan';
 import { defaultLocalOcrLangFor, type LocalOcrLangCode } from '../utils/localOcrLanguages';
 import i18n, { currentLanguage } from '../i18n';
 
-export type WorkflowMode = 'image-to-pdf' | 'pdf-to-image';
+export type WorkflowMode = 'image-to-pdf' | 'pdf-to-image' | 'scan';
 
 /** 텍스트 인식 방식 — 무료(브라우저 로컬) / Google API(고품질) */
 export type OcrEngine = 'free' | 'google';
@@ -33,6 +33,8 @@ export interface ScanResultMeta {
 /**
  * 워크플로의 항목 1개.
  * - `image-to-pdf`: 이미지 1장 = 항목 1개(`kind: 'image'`).
+ * - `scan`(Doc Scanner): 이미지 1장 = 항목 1개(`kind: 'image'`) — 촬영·첨부 → 보정 → 이미지 저장까지 짧은 동선.
+ *   `PDF로 합치기`를 누르면 `promoteScanToPdf`로 파일을 그대로 둔 채 `image-to-pdf`로 이어 간다.
  * - `pdf-to-image`: PDF 1개의 **페이지 1장** = 항목 1개(`kind: 'pdf-page'`).
  *   `sourceFile`(원본 PDF File)은 같은 PDF 의 페이지 항목들이 공유하며, `previewUrl`(썸네일 ObjectURL)은 페이지마다 따로 만든다.
  */
@@ -169,6 +171,8 @@ export interface WorkflowState {
 
 export interface WorkflowActions {
   setMode: (mode: WorkflowMode) => void;
+  /** Doc Scanner(`scan`)로 모은 이미지를 그대로 둔 채 `image-to-pdf`(OCR/병합) 단계로 넘긴다. */
+  promoteScanToPdf: () => void;
   attachFiles: (
     incoming: File[],
     onProgress?: (done: number, total: number) => void,
@@ -310,6 +314,13 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
     releaseFileUrls(previous.files);
     releaseResultUrls(previous.result);
     set({ ...createInitialState(), mode });
+  },
+
+  promoteScanToPdf: () => {
+    const current = get();
+    if (current.mode !== 'scan') return;
+    // 파일 · 보정 결과를 그대로 안고 image-to-pdf 흐름으로 이어 간다(초기화하지 않는다).
+    set({ mode: 'image-to-pdf' });
   },
 
   attachFiles: async (incoming, onProgress) => {

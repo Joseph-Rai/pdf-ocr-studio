@@ -247,6 +247,8 @@ export default function ImageGrid({
 
 export interface ImageDropZoneProps {
   isImageMode: boolean;
+  /** Doc Scanner — 촬영·첨부 문구와 카메라 버튼을 가장 눈에 띄게 보여 준다. */
+  isScanMode?: boolean;
   hasFiles: boolean;
   accept: string;
   busy: boolean;
@@ -260,6 +262,7 @@ export interface ImageDropZoneProps {
  */
 export function ImageDropZone({
   isImageMode,
+  isScanMode = false,
   hasFiles,
   accept,
   busy,
@@ -306,10 +309,18 @@ export function ImageDropZone({
             <UploadCloud className="h-6 w-6 md:h-7 md:w-7" aria-hidden />
           </span>
           <p className="mt-3 text-[15px] font-semibold text-slate-800 md:mt-4 md:text-lg">
-            {isImageMode ? t('upload.dropzone.dropImage') : t('upload.dropzone.dropPdf')}
+            {isScanMode
+              ? t('upload.dropzone.dropScan')
+              : isImageMode
+                ? t('upload.dropzone.dropImage')
+                : t('upload.dropzone.dropPdf')}
           </p>
           <p className="mt-1 text-[11px] text-slate-500 md:text-sm">
-            {isImageMode ? t('upload.dropzone.hintImage') : t('upload.dropzone.hintPdf')}
+            {isScanMode
+              ? t('upload.dropzone.hintScan')
+              : isImageMode
+                ? t('upload.dropzone.hintImage')
+                : t('upload.dropzone.hintPdf')}
           </p>
           {isImageMode && (
             <p
@@ -320,23 +331,48 @@ export function ImageDropZone({
             </p>
           )}
           <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2 md:mt-5">
-            <Button
-              variant="outline"
-              loading={busy}
-              onClick={() => inputRef.current?.click()}
-              icon={<FolderOpen className="h-4 w-4" aria-hidden />}
-            >
-              {t('upload.addFiles')}
-            </Button>
-            {isImageMode && (
-              <Button
-                variant="accent"
-                data-testid="upload-camera-empty"
-                onClick={onOpenCamera}
-                icon={<Camera className="h-4 w-4" aria-hidden />}
-              >
-                {t('upload.camera')}
-              </Button>
+            {isScanMode ? (
+              <>
+                <Button
+                  variant="accent"
+                  size="lg"
+                  data-testid="upload-camera-empty"
+                  onClick={onOpenCamera}
+                  icon={<Camera className="h-5 w-5" aria-hidden />}
+                  className="px-5"
+                >
+                  {t('upload.camera')}
+                </Button>
+                <Button
+                  variant="outline"
+                  loading={busy}
+                  onClick={() => inputRef.current?.click()}
+                  icon={<FolderOpen className="h-4 w-4" aria-hidden />}
+                >
+                  {t('upload.addFiles')}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  variant="outline"
+                  loading={busy}
+                  onClick={() => inputRef.current?.click()}
+                  icon={<FolderOpen className="h-4 w-4" aria-hidden />}
+                >
+                  {t('upload.addFiles')}
+                </Button>
+                {isImageMode && (
+                  <Button
+                    variant="accent"
+                    data-testid="upload-camera-empty"
+                    onClick={onOpenCamera}
+                    icon={<Camera className="h-4 w-4" aria-hidden />}
+                  >
+                    {t('upload.camera')}
+                  </Button>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -358,7 +394,11 @@ export function ImageDropZone({
             <UploadCloud className="h-4 w-4" aria-hidden />
           </span>
           <p className="min-w-0 flex-1 break-keep text-[12px] text-slate-500 md:text-[13px]">
-            {isImageMode ? t('upload.dropzone.dropHintImage') : t('upload.dropzone.dropHintPdf')}
+            {isScanMode
+              ? t('upload.dropzone.dropHintScan')
+              : isImageMode
+                ? t('upload.dropzone.dropHintImage')
+                : t('upload.dropzone.dropHintPdf')}
           </p>
           {isImageMode && (
             <span

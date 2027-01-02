@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
   ArrowLeft,
+  Download,
   Layers,
   Loader2,
   RectangleHorizontal,
@@ -31,6 +32,7 @@ import {
 } from '../../store/usePdfWorkflowStore';
 import { useScanQueueStore, type ScanQueueItem } from '../../store/useScanQueueStore';
 import { confirmRestoreOriginals } from '../../utils/alerts';
+import { saveWorkflowImages } from '../../utils/imageSave';
 import {
   fileStamp,
   finalizeFileNamePart,
@@ -152,6 +154,8 @@ export default function MergeStep() {
   if (!mode) return <Navigate to="/" replace />;
   // PDF → Image 는 파일 첨부 화면에서 바로 이미지로 변환한다 — 변환 설정 화면을 거치지 않는다.
   if (mode === 'pdf-to-image') return <Navigate to="/upload" replace />;
+  // Doc Scanner 도 변환 설정 단계가 없다 — 이미지 저장 화면에서 `PDF로 합치기`로만 넘어온다.
+  if (mode === 'scan') return <Navigate to="/upload" replace />;
   if (files.length === 0) return <Navigate to="/upload" replace />;
 
   const isImageMode = mode === 'image-to-pdf';
@@ -204,6 +208,13 @@ export default function MergeStep() {
       else await replaceFile(source.fileId, savedFile, meta);
     }
     setEnhanceSource(null);
+  };
+
+  /** 플로팅 선택 바의 `이미지 저장` — 1장이면 즉시 다운로드, 2장 이상이면 ZIP 파일명 모달 → ZIP. */
+  const handleSaveSelected = () => {
+    const targets = files.filter((file) => file.kind === 'image' && selectedSet.has(file.id));
+    if (targets.length === 0) return;
+    void saveWorkflowImages(targets);
   };
 
   /** 플로팅 선택 바의 `보정` — 선택한 이미지를 보정 모달로 연다. */
@@ -559,6 +570,19 @@ export default function MergeStep() {
           onClose={clearSelection}
           onSelectAll={selectAll}
           actions={[
+            ...(isImageMode && selectedImageCount > 0
+              ? [
+                  {
+                    key: 'save',
+                    label: t('upload.sel.save'),
+                    icon: <Download className="h-3.5 w-3.5 shrink-0" aria-hidden />,
+                    testId: 'selection-save',
+                    tone: 'success' as const,
+                    title: t('upload.sel.saveTitle', { 0: selectedImageCount }),
+                    onClick: handleSaveSelected,
+                  },
+                ]
+              : []),
             {
               key: 'enhance',
               label: t('upload.sel.enhance'),

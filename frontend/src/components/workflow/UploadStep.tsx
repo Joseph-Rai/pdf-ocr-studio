@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Camera,
+  Download,
   FileText,
   FolderOpen,
   ImageDown,
@@ -38,7 +39,8 @@ import { confirmBatchEnhance, confirmRestoreOriginals, openScanDefaultsModal } f
 import { cropCameraCaptureToA4 } from '../../utils/cameraScan';
 import { finalizeFileNamePart, sanitizeFileNamePart } from '../../utils/format';
 import { exportPdfPagesAsImages } from '../../utils/pdfToImageExport';
-import { IMAGE_AND_PDF_ACCEPT, PDF_ACCEPT } from '../../utils/imageFiles';
+import { saveWorkflowImages } from '../../utils/imageSave';
+import { IMAGE_ACCEPT, IMAGE_AND_PDF_ACCEPT, PDF_ACCEPT } from '../../utils/imageFiles';
 
 export default function UploadStep() {
   const navigate = useNavigate();
@@ -54,6 +56,7 @@ export default function UploadStep() {
     replaceFile,
     restoreOriginalFiles,
     moveFilesTo,
+    promoteScanToPdf,
   } = usePdfWorkflowStore();
   const enqueueBatch = useScanQueueStore((state) => state.enqueueBatch);
   const scanQueueItems = useScanQueueStore((state) => state.itemsById);
@@ -153,10 +156,12 @@ export default function UploadStep() {
 
   if (!mode) return <Navigate to="/" replace />;
 
-  const isImageMode = mode === 'image-to-pdf';
+  const isScanMode = mode === 'scan';
+  const isImageMode = mode === 'image-to-pdf' || isScanMode;
   const isPdfToImageMode = mode === 'pdf-to-image';
   // Image → PDF 는 일반 이미지와 스캔 PDF 를 함께 받는다(PDF 는 첨부 즉시 페이지별 이미지로 변환).
-  const accept = isImageMode ? IMAGE_AND_PDF_ACCEPT : PDF_ACCEPT;
+  // Doc Scanner 는 이미지 파일만 받는다.
+  const accept = isPdfToImageMode ? PDF_ACCEPT : isScanMode ? IMAGE_ACCEPT : IMAGE_AND_PDF_ACCEPT;
   // PDF → Image: 기본 저장 파일명 `{첫 PDF 이름}_images` — 입력칸이 비어 있으면 이 값을 쓴다.
   const defaultZipBase = defaultPdfImageBaseName(files);
   const finalZipBase = finalizeFileNamePart(zipNameInput, defaultZipBase, '.zip');
@@ -292,6 +297,29 @@ export default function UploadStep() {
   // Image → PDF 는 텍스트 인식 단계로 넘어간다. PDF → Image 는 이 화면에서 바로 변환한다(handleConvertNow).
   const goNext = () => navigate('/ocr');
 
+  /** Doc Scanner로 모은 이미지를 그대로 안고 Image → PDF(텍스트 인식/병합)로 이어 간다. */
+  const handlePromoteToPdf = () => {
+    if (files.length === 0) return;
+    promoteScanToPdf();
+    navigate('/ocr');
+  };
+
+  /** 선택된 이미지 저장 — 1장이면 즉시 다운로드, 2장 이상이면 ZIP 파일명 모달 → ZIP 다운로드. */
+  const handleSaveSelected = () => {
+    const targets = usePdfWorkflowStore
+      .getState()
+      .files.filter((file) => file.kind === 'image' && selectedSet.has(file.id));
+    if (targets.length === 0) return;
+    void saveWorkflowImages(targets);
+  };
+
+  /** 전체 이미지 저장 — Doc Scanner 하단 고정 바의 주 얙션. */
+  const handleSaveAll = () => {
+    const targets = usePdfWorkflowStore.getState().files.filter((file) => file.kind === 'image');
+    if (targets.length === 0) return;
+    void saveWorkflowImages(targets);
+  };
+
   /** PDF → Image: 파일 첨부 화면에서 곧바로 페이지별 이미지로 변환하고 완료 화면으로 이동한다. */
   const handleConvertNow = async () => {
     if (convertRunning || files.length === 0) return;
@@ -415,9 +443,13 @@ export default function UploadStep() {
         {/* 스텝 제목 */}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">{t('upload.title')}</h1>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">{isScanMode ? t('upload.scan.title') : t('upload.title')}</h1>
             <p className="mt-1 break-keep text-[13px] text-slate-500 md:text-sm">
-              {isImageMode ? t('upload.subtitle.image') : t('upload.subtitle.pdf')}
+              {isScanMode
+                ? t('upload.scan.subtitle')
+                : isImageMode
+                  ? t('upload.subtitle.image')
+                  : t('upload.subtitle.pdf')}
             </p>
           </div>
           <button
@@ -426,12 +458,14 @@ export default function UploadStep() {
             onClick={() => navigate('/')}
             className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition-colors hover:border-blue-200 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {isImageMode ? (
+            {isScanMode ? (
+              <Camera className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
+            ) : isImageMode ? (
               <Images className="h-3.5 w-3.5 text-blue-600" aria-hidden />
             ) : (
               <FileText className="h-3.5 w-3.5 text-blue-600" aria-hidden />
             )}
-            {mode === 'image-to-pdf' ? 'Image → PDF' : 'PDF → Image'}
+            {isScanMode ? 'Doc Scanner' : isImageMode ? 'Image → PDF' : 'PDF → Image'}
             <span className="text-slate-300">·</span>
             <span className="text-blue-600">{t('upload.changeMode')}</span>
           </button>
@@ -460,15 +494,31 @@ export default function UploadStep() {
               className="min-w-0 flex-1 truncate text-[12px] font-semibold text-slate-600 md:text-[13px]"
             >
               {files.length === 0
-                ? isImageMode
-                  ? t('upload.summaryEmptyImage')
-                  : t('upload.summaryEmptyPdf')
+                ? isScanMode
+                  ? t('upload.summaryEmptyScan')
+                  : isImageMode
+                    ? t('upload.summaryEmptyImage')
+                    : t('upload.summaryEmptyPdf')
                 : isImageMode
                   ? t('upload.summaryImageCount', { 0: files.length })
                   : t('upload.summaryPageCount', { 0: files.length })}
             </p>
             {files.length > 0 && (
               <div className="flex w-full items-center gap-1.5 md:ml-auto md:w-auto md:gap-2">
+                {isScanMode && (
+                  <Button
+                    variant="accent"
+                    size="sm"
+                    aria-label={t('upload.camera')}
+                    title={t('upload.camera')}
+                    data-testid="upload-camera-button"
+                    onClick={openCamera}
+                    icon={<Camera className="h-3.5 w-3.5" aria-hidden />}
+                    className="flex-1 md:flex-none"
+                  >
+                    {t('upload.camera')}
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   size="sm"
@@ -483,7 +533,7 @@ export default function UploadStep() {
                 >
                   {t('upload.addFiles')}
                 </Button>
-                {isImageMode && (
+                {isImageMode && !isScanMode && (
                   <Button
                     variant="accent"
                     size="sm"
@@ -525,6 +575,18 @@ export default function UploadStep() {
                 >
                   {convertButtonLabel}
                 </Button>
+              ) : isScanMode ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-testid="scan-to-pdf-button"
+                  disabled={files.length === 0}
+                  onClick={handlePromoteToPdf}
+                  className="shrink-0"
+                >
+                  {t('scan.toPdf')}
+                  <ArrowRight className="h-4 w-4 shrink-0" aria-hidden />
+                </Button>
               ) : (
                 <Button
                   size="sm"
@@ -545,6 +607,7 @@ export default function UploadStep() {
           {/* 드롭존: 파일이 없을 때는 큰 안내, 있을 때는 컴팩트한 추가 바 */}
           <ImageDropZone
             isImageMode={isImageMode}
+            isScanMode={isScanMode}
             hasFiles={files.length > 0}
             accept={accept}
             busy={busy || convertRunning}
@@ -781,6 +844,20 @@ export default function UploadStep() {
           onClose={clearSelection}
           onSelectAll={selectAll}
           actions={[
+            ...(isImageMode
+              ? [
+                  {
+                    key: 'save',
+                    label: t('upload.sel.save'),
+                    icon: <Download className="h-3.5 w-3.5 shrink-0" aria-hidden />,
+                    testId: 'selection-save',
+                    tone: 'success' as const,
+                    disabled: selectedImageCount === 0,
+                    title: t('upload.sel.saveTitle', { 0: selectedImageCount }),
+                    onClick: handleSaveSelected,
+                  },
+                ]
+              : []),
             {
               key: 'enhance',
               label: t('upload.sel.enhance'),
@@ -827,7 +904,31 @@ export default function UploadStep() {
           >
             <ArrowLeft className="h-[22px] w-[22px] shrink-0 text-slate-700" strokeWidth={2.2} aria-hidden />
           </Button>
-          {isPdfToImageMode ? (
+          {isScanMode ? (
+            <>
+              <Button
+                size="lg"
+                data-testid="upload-save-button-mobile"
+                disabled={files.length === 0}
+                onClick={handleSaveAll}
+                icon={<Download className="h-5 w-5 shrink-0" aria-hidden />}
+                className="min-w-0 flex-1"
+              >
+                {t('upload.sel.save')}
+              </Button>
+              <Button
+                variant="outline"
+                size="lg"
+                data-testid="scan-to-pdf-button-mobile"
+                disabled={files.length === 0}
+                onClick={handlePromoteToPdf}
+                className="shrink-0 px-3 text-[13px]"
+              >
+                {t('scan.toPdf')}
+                <ArrowRight className="h-4 w-4 shrink-0" aria-hidden />
+              </Button>
+            </>
+          ) : isPdfToImageMode ? (
             <Button
               size="lg"
               data-testid="upload-convert-button-mobile"

@@ -14,9 +14,13 @@ export default function StepIndicator({ current }: StepIndicatorProps) {
   const { t } = useTranslation();
   const { mode, files, result } = usePdfWorkflowStore();
   // PDF → Image 는 `작업 선택 → 파일 첨부 → 완료` 3단계, Image → PDF 는 5단계로 표시한다.
+  // Doc Scanner 는 `작업 선택 → 촬영·첨부 → 보정·이미지 저장` 3단계 — 파일이 붙으면 ② 로 넘어간다.
   const steps = stepsForMode(mode);
   const foundIndex = steps.findIndex((step) => step.key === current);
-  const currentIndex = foundIndex >= 0 ? foundIndex : 0;
+  let currentIndex = foundIndex >= 0 ? foundIndex : 0;
+  if (mode === 'scan' && current === 'upload') {
+    currentIndex = files.length > 0 ? 2 : 1;
+  }
 
   const canReach = (key: StepKey): boolean => {
     switch (key) {
@@ -24,6 +28,8 @@ export default function StepIndicator({ current }: StepIndicatorProps) {
         return true;
       case 'upload':
         return mode !== null;
+      case 'scanSave':
+        return mode === 'scan' && files.length > 0;
       case 'ocr':
       case 'merge':
         return mode !== null && files.length > 0;
