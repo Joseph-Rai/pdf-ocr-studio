@@ -22,7 +22,7 @@
 | 저조도 보정 | 평균 `< 110` → 감마 `0.5~0.7` + 2%/98% 스트레치, 실패 시 `< 150` 이면 1회 재시도 | `onnxMath.ts`, `handleDocAlignerRun` |
 | 스무딩 · 자동 촬영 | EMA `0.4` · 신뢰도 `0.5` · 안정 이동 `0.02` · `2,000ms` 유지 · `1,500ms` 쿨다운 · 재장전 이동 `0.06` | `cornerSmoother.ts` |
 | 촬영 | `ImageCapture.takePhoto()` 우선, 실패 시 `<video>` 프레임 `toBlob('image/jpeg', 0.95)` | `ScanCameraModal.tsx` |
-| 촬영본 정합 | EXIF 반영 디코딩 → 재검출(최대 변 `1024px`) · 비율 역변환 · `insetCorners(0.04)` → `warpPerspective` A4 2400px JPEG 0.92 | `cameraScan.ts`, `UploadStep.tsx` |
+| 촬영본 정합 | EXIF 반영 디코딩 → 비율·방향 같으면 프리뷰 모서리 그대로(`preview`), 다르면 재검출(최대 변 `1024px`) · 비율 역변환(`mapped`) · 방향 불일치+재검출 실패는 `unresolved`(원본 유지) → `warpPerspective` A4 2400px JPEG 0.92 | `cameraScan.ts`, `UploadStep.tsx` |
 | 연속 촬영 | 촬영 순서대로 직렬 크롭 · 타일 추가 → 카메라 닫을 때 `flushPendingScanCaptures()` → `enqueueBatch` | `UploadStep.tsx` |
 
 ---
@@ -115,9 +115,16 @@ sequenceDiagram
 - 보정 함수 `analyzeDocAlignerLuminance(input)` → `boostDocAlignerLowLight(input, stats)`(1024단계 LUT로 감마 적용, 제자리 변환).
 - `allowLowLightRetry`는 옵션 기본값 **`true`**(`options?.allowLowLightRetry !== false`) — 실시간 프리뷰 · 정지 촬영 재검출(`cameraScan.ts` → `detectDocumentCornersSmart`) · 모달 `자동 인식` 모두 같은 기준을 쓴다.
 
-### 4.3 0KB 폴백 감지
+### 4.3 0KB 폴백 감지 — 밝은 종이 마스크 → 범용 에지 · 사각형 2차 폴백
 
-세션이 없거나 추론이 오류 · 미검출이면 0KB `detectDocumentCorners(imageData)`로 폴백한다(`maxDimension` 320, `minConfidence` 0.35). 이 0KB 감지는 중성(저채도 · 비피부톤) 픽셀의 Otsu(A)와 국소 배경 나눗셈 후 Otsu(B) 두 전략 중 신뢰도가 높은 사각형을 고른다. `detectDocumentCornersSmart`가 "DocAligner 우선 → 준비 안 됨/실패 시 0KB" 순으로 부른다.
+세션이 없거나 추론이 오류 · 미검출이면 0KB `detectDocumentCorners(imageData)`로 폴백한다(`maxDimension` 320, `minConfidence` 0.35).
+
+1. **1차 — 밝은 종이 마스크**: 중성(저채도 · 비피부톤) 픽셀의 Otsu(A)와 국소 배경 나눗셈 후 Otsu(B) 두 전략 중 신뢰도가 높은 사각형을 고른다. 밝은 종이 문서는 여기서 끝나므로 기존 결과 · 비용 그대로다(신뢰도 0.55 이상이면 2차를 아예 돌리지 않는다).
+2. **2차 — 범용 에지 · 사각형(`utils/edgeQuadDetector.ts`, 순수 TS · 0KB)**: 1차 결과가 없거나 신뢰도 0.55 미만일 때만 실행한다. 색 · 밝기 · 채도 가정 없이 에지만으로 **어두운 모니터 · 태블릿 화면, 진한 유색 상자, 액자, 간판, 어두운 명함** 같은 종이가 아닌 사각형을 찾는다.
+   - 처리: 320px 이하 RGB 박스 다운샘플 → 채널별 3×3 이항 블러 → **R·G·B 각각 Sobel 중 가장 강한 채널의 그래디언트**(휘도가 같고 색만 다른 경계도 잡음) → NMS → Otsu 적응 임계값 → Hough 직선(θ 1°) → **PCA 재적합**(부화소 정밀도) → 상위 직선 14개 중 4개 조합(`C(14,4)=1001`)으로 사각형 후보.
+   - 오탐 방어: 면적 8~90% · 볼록 · 4내각 40~140° · 변 길이 균형(가장 긴/짧은 변 ≤ 10배, 마주 보는 변 ≤ 3배) · **4변 에지 지지율**(변별 ≥ 0.55 · 평균 ≥ 0.68, 변의 법선과 정렬된 그래디언트만) · **안팎 색 대비 ≥ 8**(타일 격자 같은 허수 사각형 배제).
+   - 합성 9종 양성(종이 · 어두운 화면 · 빨강/파랑/초록 상자 · 나무 액자 · 어두운 명함 · 원근 사각형 2종)에서 오차 평균 0.20% 대각선(약 0.7px@320) · 신뢰도 0.98, 음성 4종에서 신규 오탐 0. 브라우저 실측 평균 13.6ms · 최대 27ms(150ms 주기 안).
+`detectDocumentCornersSmart`가 "DocAligner 우선 → 준비 안 됨/오류/미검출 시 0KB(종이 마스크 → 에지 사각형)" 순으로 부르고, 실시간 프리뷰(`ScanCameraModal`)도 DocAligner 미검출 시 같은 0KB 경로로 내려온다.
 
 ### 4.4 모델·Worker 프로토콜에서의 `DocAligner`
 
@@ -162,10 +169,11 @@ sequenceDiagram
 프리뷰(예: 9:16)와 `takePhoto()` 정지 사진(예: 3:4, EXIF Orientation 6)은 비율 · 방향이 다를 수 있다. 그래서 `UploadStep.processCameraCapture` → `cropCameraCaptureToA4(file, corners, { previewAspect })`가 다음 순서로 1:1 정합을 맞춘다(`utils/cameraScan.ts`):
 
 1. **디코딩** — `decodeToCanvas(file)`: `createImageBitmap(file, { imageOrientation: 'from-image' })`로 EXIF 방향을 픽셀에 먼저 반영(실패 시 `<img>` 폴백).
-2. **`resolveCaptureCorners(source, previewCorners, { previewAspect })`**
-   - `ASPECT_MISMATCH_TOLERANCE = 0.02`(2% 이상 차이) 또는 세로/가로 방향 불일치, 또는 `isDocAlignerSessionReady()`이면 → 최대 변 `REDETECT_MAX_SIDE = 1024`로 축소한 캔버스에서 `detectDocumentCornersSmart` 재검출 → 성공하면 `cornerSource = 'redetected'`.
-   - 재검출 실패 시 비율이 다르면 `mapPreviewCornersToCapture`로 프리뷰 모서리를 촬영본 좌표로 역변환(카메라 스트림이 정지 사진을 꽉 채워 잘라낸 cover 화면이라고 가정: 좁은 축을 가운데로 모아 스케일 `k`), 실패하면 90° 회전 등으로 보고 `insetCorners(0.04)` 안쪽 사각형 → `'mapped'`.
-   - 비율이 같고 재검출하지 않았거나 실패하면 프리뷰 모서리를 그대로 사용 → `'preview'`.
+2. **`resolveCaptureCorners(source, previewCorners, { previewAspect })`** — 반환 `{ corners, cornerSource, reliable }`
+   - **비율 · 방향이 같고(`!aspectMismatch && !orientationMismatch`) 프리뷰 모서리가 유효하면** AI 세션이 준비돼 있어도 재검출하지 않고 `previewCorners` 를 그대로 신뢰한다 → `cornerSource = 'preview'`. (셔터 순간 흔들림 · 초점 변화로 가이드와 다른 모서리가 나오는 어긋남 방지)
+   - 비율(`ASPECT_MISMATCH_TOLERANCE = 0.02`)이나 방향이 다르거나 프리뷰 모서리가 퇴화됐으면 → 최대 변 `REDETECT_MAX_SIDE = 1024`로 축소한 캔버스에서 `detectDocumentCornersSmart` 재검출(에지 · 사각형 2차 폴백 포함) → 성공하면 `cornerSource = 'redetected'`.
+   - 재검출 실패 시 **비율만 다르고 방향이 같으면** `mapPreviewCornersToCapture`로 프리뷰 모서리를 촬영본 좌표로 역변환(카메라 스트림이 정지 사진을 꽉 채워 잘라낸 cover 화면이라고 가정: 좁은 축을 가운데로 모아 스케일 `k`) → `cornerSource = 'mapped'`.
+   - **방향 자체가 다르면(90° 회전 등) 재검출 실패 시 좌표를 옮길 수 없다** — 예전처럼 `insetCorners(0.04)`로 억지 크롭하지 않고 `cornerSource = 'unresolved'`, `reliable: false` 로 돌려준다. `cropCameraCaptureToA4Detailed` 가 `null` 을 반환해 `UploadStep` 이 **촬영 원본을 그대로 타일로** 넣는다(나중에 보정 모달에서 다시 조정 가능).
    - 유효성: `isValidCorners`(면적 ≥ `MIN_PLAUSIBLE_AREA = 0.02`, 최종 크롭은 0.005).
 3. **크롭** — `warpPerspective(source, resolved.corners, CAMERA_SCAN_MAX_SIDE = 2400)` → 표준 A4 full-bleed(세로 1697×2400 · 가로 2400×1697) → `toBlob('image/jpeg', CAMERA_SCAN_JPEG_QUALITY = 0.92)` → 파일명 `camera-scan-<timestamp>.jpg` (크롭 실패 시 촬영 원본을 그대로 사용).
 4. **타일 등록** — `attachFiles([scanFile])` 후 크롭이 성공했으면 `markCroppedSource(id)`로 `WorkflowFile.croppedSource = true`를 붙인다.
@@ -199,7 +207,7 @@ sequenceDiagram
 | 주제 | 선택 | 대가 · 제약 | 코드 근거 |
 | --- | --- | --- | --- |
 | 카메라 프리뷰 | 1280×720(ideal) + `ImageCapture.takePhoto()` | `takePhoto` 미지원 · 실패 시 `<video>` 프레임 해상도로 폴백. 프리뷰 · 촬영본 비율 차이는 재검출 · 역변환으로 보정 | `ScanCameraModal.tsx`, `cameraScan.ts` |
-| 프리뷰 검출 | DocAligner 단독 + 0KB 폴백, 150ms · 320px | 150ms 주기라 매우 빠른 이동에는 약함. 세션 준비 전 · 오프라인에서는 0KB 감지 품질 | `docAligner.ts`, `docScan.ts` |
+| 프리뷰 검출 | DocAligner 우선 + 0KB 폴백(밝은 종이 마스크 → 범용 에지 사각형 2차 폴백), 150ms · 320px | 150ms 주기라 매우 빠른 이동에는 약함. 세션 준비 전 · 오프라인 · AI 미검출 프레임에서는 0KB 감지(평균 14ms · 최대 27ms) | `docAligner.ts`, `docScan.ts`, `edgeQuadDetector.ts` |
 | 자동 촬영 | 2초 연속 안정 + 1.5초 쿨다운 + 화면 변화(모서리 · 프레임 그리드) 재장전 | 손이 흔들리면 게이지가 0으로 리셋. 자동 촬영 기본 OFF | `cornerSmoother.ts`, `ScanCameraModal.tsx` |
 
 ---
@@ -207,11 +215,11 @@ sequenceDiagram
 ## 10. FAQ
 
 **Q1. 왜 4K 프리뷰 대신 720p + `takePhoto()`인가?**
-프리뷰는 150ms마다 Canvas로 복사 · 320px 축소 · 오버레이를 그리므로 해상도가 곧 CPU · 발열 · 렉이다. 3840×2160은 1280×720 대비 픽셀 수가 9배다. 반면 결과물 화질에 필요한 것은 **셔터 순간의 정지 사진** 한 장뿐이므로, 셔터에서만 `ImageCapture.takePhoto()`(미지원 · 실패 시 `<video>` 프레임)로 기기 최대 해상도를 받는다. 프리뷰와 촬영본의 비율 · EXIF 방향이 달라도 `resolveCaptureCorners`가 비율 차이를 감지해 실제 촬영본에서 다시 검출(최대 변 1024px)하거나 `mapPreviewCornersToCapture`로 역변환하고, 그래도 안 되면 `insetCorners(0.04)`로 안전하게 크롭한다. 결과 품질 손해 없이 프리뷰 비용만 1/9로 줄인 선택이다.
+프리뷰는 150ms마다 Canvas로 복사 · 320px 축소 · 오버레이를 그리므로 해상도가 곧 CPU · 발열 · 렉이다. 3840×2160은 1280×720 대비 픽셀 수가 9배다. 반면 결과물 화질에 필요한 것은 **셔터 순간의 정지 사진** 한 장뿐이므로, 셔터에서만 `ImageCapture.takePhoto()`(미지원 · 실패 시 `<video>` 프레임)로 기기 최대 해상도를 받는다. 비율 · 방향이 같은 촬영본은 사용자가 보고 누른 프리뷰 모서리를 그대로 쓰고, 비율 · 방향이 다르면 `resolveCaptureCorners`가 실제 촬영본에서 다시 검출(최대 변 1024px)하거나 `mapPreviewCornersToCapture`로 역변환한다. 방향까지 달라 재검출도 실패하면 억지 크롭 없이 촬영 원본을 그대로 쓴다(`unresolved` → `null`). 결과 품질 손해 없이 프리뷰 비용만 1/9로 줄인 선택이다.
 
 **Q3. 왜 `DocAligner` 단독 유지인가? 범용 에지 검출 폴백을 모델로 두지 않은 이유는?**
 카메라 실시간 감지(150ms · 320px)와 보정 모서리 검출은 **문서 사각형의 4모서리**만 필요하다. DocAligner lcnet100은 4.8MB로 가볍고 `[tl, tr, br, bl]` heatmap을 직접 주며, 저조도 보정과 0.2 임계값 · Otsu · 무게중심 후처리로 실제 문서 사진에서 동작한다. 범용 에지 검출 모델(Canny · HED · DexiNed 등)을 하나 더 두면 추가 다운로드 · 추론 비용(매 프레임) · 바깥 배경의 강한 직선(책상 모서리 · 타일 줄눈)에 대한 오탐 · 별도 후처리(직선 검출 · 사각형 탐색)가 필요해지는데, 그 이득이 4모서리 정확도에서 DocAligner를 넘지 못한다고 판단해 채택하지 않았다.
-그래도 **세션이 준비되지 않았거나 추론이 실패 · 미검출일 때**는 0KB `detectDocumentCorners`(중성 픽셀 Otsu 두 전략 + 신뢰도 0.35)가 폴백으로 남아 있다. 이것은 별도 모델이 아니라 수 KB TS 휴리스틱이며, `detectDocumentCornersSmart`가 "DocAligner 우선 → 준비 안 됨/실패 시 0KB" 순으로 부른다. OpenCV.js · `@aiif/docscan` 패키지 · 선 편차 기반 곡면 보정은 도입하지 않았다(후자는 로드맵 후보).
+그래도 **세션이 준비되지 않았거나 추론이 실패 · 미검출일 때**는 0KB `detectDocumentCorners`(중성 픽셀 Otsu 두 전략 + 신뢰도 0.35 → 실패/저신뢰 시 `edgeQuadDetector` 범용 에지 · 사각형 2차 폴백)가 폴백으로 남아 있다. 이것은 별도 모델이 아니라 수 KB TS 휴리스틱이며, `detectDocumentCornersSmart`가 "DocAligner 우선 → 준비 안 됨/오류/미검출 시 0KB" 순으로 부른다. OpenCV.js · `@aiif/docscan` 패키지 · 선 편차 기반 곡면 보정은 도입하지 않았다(후자는 로드맵 후보).
 
 ---
 

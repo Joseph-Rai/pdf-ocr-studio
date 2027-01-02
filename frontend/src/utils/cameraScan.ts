@@ -6,21 +6,26 @@
  * 이 파일이 타일의 **기본 원본(originalFile)** 이 되므로, 나중에 `원본 되돌리기`를
  * 눌러도 책상까지 나온 전체 촬영 프레임이 아니라 깔끔한 사각 컬러 스캔본으로 복원된다.
  *
- * **프리뷰 비율 ↔ 촬영본 비율 정합 (2026-12-30 수정)**
+ * **프리뷰 비율 ↔ 촬영본 비율 정합 (2026-12-30 수정 · 2027-01-02 재수정)**
  * - `getUserMedia` 프리뷰(`<video>`)와 `ImageCapture.takePhoto()` 정지 사진은 종횡비가 다를 수 있다
  *   (예: 프리뷰 9:16 · 고화질 사진 3:4 — 스트림은 센서 프레임을 꽉 채워 잘라낸 화면).
  *   이때 프리뷰 기준 정규화 모서리를 촬영본에 그대로 적용하면 양옆 배경이 크게 남거나 문서가 잘린다.
  * - 그래서 촬영본을 **EXIF 방향을 먼저 반영해 디코딩**하고,
- *   ① 프리뷰와 비율이 다르거나 ② 경량 테두리 인식 세션이 준비돼 있으면 **실제 촬영본에서 모서리를
- *   다시 검출**한다(`detectDocumentCornersSmart` — ORT 직렬화 락 `runOrtExclusive` 유지).
- * - 비율이 다를 때 재검출에 실패하면, 프리뷰가 촬영본을 꽉 채워 잘라낸(cover) 화면이라고 보고
- *   프리뷰 모서리를 촬영본 좌표로 역변환(`mapPreviewCornersToCapture`)해 안전하게 폴백한다.
- * - 비율이 같고 세션이 준비되지 않았으면 기존처럼 프리뷰 모서리를 그대로 쓴다(추론 0회).
+ *   ① **비율 · 방향이 같으면** AI 세션이 준비돼 있어도 재검출로 덮어쓰지 않고 사용자가 가이드로 보고 누른
+ *      `previewCorners` 를 그대로 신뢰한다(`cornerSource: 'preview'`). 셔터 순간 흔들림 · 초점 변화로
+ *      가이드와 다른 모서리가 나오는 어긋남을 막는다. (프리뷰 모서리가 퇴화됐을 때만 재검출)
+ *   ② **비율이나 방향이 다르면** 실제 촬영본에서 모서리를 다시 검출한다(`detectDocumentCornersSmart` —
+ *      ORT 직렬화 락 `runOrtExclusive` 유지 · AI 미검출 시 밝은 종이 마스크 → 범용 에지 · 사각형 폴백).
+ *   ③ 비율만 다르고 방향이 같을 때 재검출에 실패하면, 프리뷰가 촬영본을 꽉 채워 잘라낸(cover) 화면이라고 보고
+ *      프리뷰 모서리를 촬영본 좌표로 역변환(`mapPreviewCornersToCapture`)해 폴백한다(`cornerSource: 'mapped'`).
+ *   ④ 90° 회전처럼 방향 자체가 다르고 재검출도 실패하면 좌표를 안전하게 옮길 방법이 없다 —
+ *      억지로 사진 안쪽 4%만 잘라 '성공한 스캔'처럼 만들지 않고 신뢰 불가(`reliable: false`)로 돌려
+ *      호출부가 촬영 원본을 그대로 쓰게 한다.
  *
  * — 무거운 `UVDoc` · 배경 나눗셈은 여기서 돌리지 않는다.
  */
-import { insetCorners, warpPerspective, type DocCorners, type Point } from './docScan';
-import { detectDocumentCornersSmart, isDocAlignerSessionReady } from './docAligner';
+import { warpPerspective, type DocCorners, type Point } from './docScan';
+import { detectDocumentCornersSmart } from './docAligner';
 
 /** 사각 스캔본의 최대 변 — A4 정규화 캔버스(세로 1697×2400 · 가로 2400×1697)와 같은 기준 */
 const CAMERA_SCAN_MAX_SIDE = 2400;
@@ -181,11 +186,20 @@ function makeDetectionCanvas(source: HTMLCanvasElement, maxSide: number): HTMLCa
   return canvas;
 }
 
-export type CameraCropCornerSource = 'preview' | 'redetected' | 'mapped';
+export type CameraCropCornerSource = 'preview' | 'redetected' | 'mapped' | 'unresolved';
 
 export interface CropCameraCaptureOptions {
   /** 촬영 순간 `<video>` 프리뷰 프레임의 종횡비(width / height). 없으면 촬영본과 같은 비율로 본다 */
   previewAspect?: number;
+}
+
+export interface ResolvedCaptureCorners {
+  /** 최종 크롭에 쓸 촬영본 기준 정규화 모서리 */
+  corners: DocCorners;
+  /** 모서리 출처 — preview(프리뷰 그대로) · redetected(촬영본에서 다시 검출) · mapped(비율 역변환) · unresolved(해석 불가) */
+  cornerSource: CameraCropCornerSource;
+  /** false 면 촬영본 좌표계에서 믿을 4모서리를 정하지 못한 것 — 호출부는 촬영 원본을 그대로 쓴다 */
+  reliable: boolean;
 }
 
 export interface CameraCropResult {
@@ -198,15 +212,16 @@ export interface CameraCropResult {
 
 /**
  * 촬영본 픽셀과 1:1 로 맞는 최종 4모서리를 정한다.
- * - 프리뷰와 비율이 다르거나 경량 테두리 인식 세션이 준비돼 있으면 실제 촬영본에서 다시 검출한다.
- * - 재검출 실패 시: 비율이 다르면 프리뷰 모서리를 촬영본 좌표로 역변환(회전이면 안쪽 여백),
- *   비율이 같으면 프리뷰 모서리를 그대로 쓴다.
+ * - 비율 · 방향이 같으면 유효한 `previewCorners` 를 그대로 신뢰한다(재검출로 덮어쓰지 않음 — `preview`).
+ * - 비율 · 방향이 다르거나 프리뷰 모서리가 퇴화됐으면 실제 촬영본에서 다시 검출한다(`redetected`).
+ * - 재검출 실패 시: 비율만 다르면 프리뷰 모서리를 촬영본 좌표로 역변환(`mapped`),
+ *   방향 자체가 다르면 억지 크롭 없이 신뢰 불가(`unresolved` · `reliable: false`)로 돌려준다.
  */
 export async function resolveCaptureCorners(
   source: HTMLCanvasElement,
   previewCorners: DocCorners,
   options: CropCameraCaptureOptions = {},
-): Promise<{ corners: DocCorners; cornerSource: CameraCropCornerSource }> {
+): Promise<ResolvedCaptureCorners> {
   const captureAspect = source.width / Math.max(1, source.height);
   const previewAspect = options.previewAspect;
   const hasPreviewAspect = typeof previewAspect === 'number' && previewAspect > 0;
@@ -214,37 +229,40 @@ export async function resolveCaptureCorners(
     hasPreviewAspect && Math.abs(captureAspect / previewAspect - 1) > ASPECT_MISMATCH_TOLERANCE;
   const orientationMismatch =
     hasPreviewAspect && isPortraitAspect(captureAspect) !== isPortraitAspect(previewAspect);
+  const previewValid = isValidCorners(previewCorners);
 
-  // ① 실제 촬영본에서 재검출 — 비율이 다르거나 정밀 테두리 인식 세션이 준비된 경우
-  if (aspectMismatch || orientationMismatch || isDocAlignerSessionReady()) {
-    const detectCanvas = makeDetectionCanvas(source, REDETECT_MAX_SIDE);
-    try {
-      const detected = await detectDocumentCornersSmart(detectCanvas);
-      if (detected && detected.detected && isValidCorners(detected.corners)) {
-        return { corners: detected.corners, cornerSource: 'redetected' };
-      }
-    } catch {
-      // 재검출 실패 → 아래 폴백으로 이어 간다.
-    } finally {
-      detectCanvas.width = 0;
-      detectCanvas.height = 0;
-    }
+  // ① 비율 · 방향이 같으면 사용자가 가이드로 보고 누른 프리뷰 모서리를 그대로 신뢰한다.
+  //    AI 세션이 준비돼 있어도 정지 사진에서 다시 검출해 덮어쓰지 않는다.
+  if (!aspectMismatch && !orientationMismatch && previewValid) {
+    return { corners: previewCorners, cornerSource: 'preview', reliable: true };
   }
 
-  // ② 폴백 — 비율이 다르면 프리뷰 모서리를 촬영본 좌표로 역변환
-  if (hasPreviewAspect && (aspectMismatch || orientationMismatch)) {
-    const mapped = orientationMismatch
-      ? null
-      : mapPreviewCornersToCapture(previewCorners, previewAspect, captureAspect);
+  // ② 실제 촬영본에서 재검출 — 비율 · 방향 불일치 또는 프리뷰 모서리가 유효하지 않을 때.
+  let detected: Awaited<ReturnType<typeof detectDocumentCornersSmart>> = null;
+  const detectCanvas = makeDetectionCanvas(source, REDETECT_MAX_SIDE);
+  try {
+    detected = await detectDocumentCornersSmart(detectCanvas);
+  } catch {
+    detected = null;
+  } finally {
+    detectCanvas.width = 0;
+    detectCanvas.height = 0;
+  }
+  if (detected && detected.detected && isValidCorners(detected.corners)) {
+    return { corners: detected.corners, cornerSource: 'redetected', reliable: true };
+  }
+
+  // ③ 재검출 실패 — 비율만 다르고 방향이 같으면 프리뷰 모서리를 촬영본 좌표로 역변환(cover 가정).
+  if (hasPreviewAspect && aspectMismatch && !orientationMismatch && previewValid) {
+    const mapped = mapPreviewCornersToCapture(previewCorners, previewAspect, captureAspect);
     if (mapped && isValidCorners(mapped)) {
-      return { corners: mapped, cornerSource: 'mapped' };
+      return { corners: mapped, cornerSource: 'mapped', reliable: true };
     }
-    // 90° 회전 등 좌표 매핑이 불가능할 때만 안쪽 여백 사각형으로 안전하게 크롭한다.
-    return { corners: insetCorners(0.04), cornerSource: 'mapped' };
   }
 
-  // ③ 비율이 같고 재검출하지 않았거나 실패 — 프리뷰 모서리 그대로
-  return { corners: previewCorners, cornerSource: 'preview' };
+  // ④ 촬영본 좌표계에서 믿을 4모서리가 없다 — 90° 회전 등 방향 불일치에서 재검출까지 실패한 경우.
+  //    사진 안쪽 4%만 억지로 잘라 '성공한 스캔'처럼 보이게 만들지 않고 신뢰 불가로 돌려준다.
+  return { corners: previewCorners, cornerSource: 'unresolved', reliable: false };
 }
 
 /**
@@ -262,7 +280,8 @@ export async function cropCameraCaptureToA4Detailed(
   try {
     source = await decodeToCanvas(file);
     const resolved = await resolveCaptureCorners(source, corners, options);
-    if (!isValidCorners(resolved.corners, 0.005)) return null;
+    // 모서리를 믿을 수 없으면(방향 불일치 + 재검출 실패) null — 호출부는 촬영 원본을 그대로 쓴다.
+    if (!resolved.reliable || !isValidCorners(resolved.corners, 0.005)) return null;
     warped = warpPerspective(source, resolved.corners, CAMERA_SCAN_MAX_SIDE);
     const blob = await canvasToJpegBlob(warped);
     if (!blob) return null;

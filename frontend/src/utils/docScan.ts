@@ -10,7 +10,14 @@
  *     그림자 제거 + 컬러 / 그레이 / 흑백 스캔 필터.
  *
  * 좌표 규약: `DocCorners`의 모든 점은 원본 이미지 기준 정규화 좌표(0~1)다.
+ *
+ * 1-b) `detectDocumentCorners()` 의 2차 폴백 — `edgeQuadDetector.ts` 의 **범용 에지 · 사각형 검출**.
+ *   밝은 종이 마스크가 못 찾았거나 신뢰도가 낮을 때만 실행해, 종이가 아닌 사각형(어두운 모니터 · 태블릿 화면,
+ *   진한 유색 상자, 액자, 간판, 어두운 명함 등)도 색 · 밝기 가정 없이 에지로 찾는다(순수 TS · 0KB).
+ *   밝은 종이 문서는 기존 마스크가 우선 처리하므로 회귀 없음.
  */
+
+import { detectEdgeQuad } from './edgeQuadDetector';
 
 export interface Point {
   x: number;
@@ -49,6 +56,9 @@ export interface DetectDocumentOptions {
 }
 
 const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
+
+/** 밝은 종이 마스크 결과가 이 신뢰도 미만이면 범용 에지 · 사각형 2차 폴백도 함께 평가한다 */
+const EDGE_FALLBACK_CONFIDENCE = 0.55;
 
 /** 기본 안쪽 8% 여백 사각형 (검출 실패 시 fallback) */
 export function insetCorners(inset = 0.08): DocCorners {
@@ -775,8 +785,23 @@ export function detectDocumentCorners(
       candidate !== null && candidate.confidence >= minConfidence
     )
     .sort((a, b) => b.confidence - a.confidence);
-  if (valid.length === 0) return null;
-  const best = valid[0];
+  const best: CandidateQuad | null = valid.length > 0 ? valid[0] : null;
+
+  // 2차 폴백 — 밝은 종이 마스크가 실패(null)했거나 신뢰도가 낮을 때만 범용 에지 · 사각형 검출을 시도한다.
+  // (종이 문서는 위 마스크가 확실히 잡으므로 이 경로를 타지 않아 비용 · 회귀 0)
+  if (!best || best.confidence < EDGE_FALLBACK_CONFIDENCE) {
+    const edge = detectEdgeQuad(imageData, { maxDimension });
+    if (edge && (!best || edge.confidence > best.confidence + 0.05)) {
+      return {
+        corners: edge.corners,
+        confidence: edge.confidence,
+        detected: true,
+        areaRatio: edge.areaRatio,
+      };
+    }
+  }
+
+  if (!best) return null;
   return {
     corners: best.corners,
     confidence: best.confidence,

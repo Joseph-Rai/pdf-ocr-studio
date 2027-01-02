@@ -605,9 +605,11 @@ export async function detectCornersWithDocAligner(
 }
 
 /**
- * DocAligner 세션이 준비돼 있으면 AI 감지를, 아니면(또는 추론 오류 시) 기존 0KB
- * `detectDocumentCorners()` 를 사용한다. 모델이 준비된 상태에서 문서가 없다고 판단하면
- * 그 결과(null)를 신뢰한다(0KB 오탐 방지).
+ * DocAligner 세션이 준비돼 있으면 AI 감지를, 아니면(또는 추론 오류 · 미검출 시) 기존 0KB
+ * `detectDocumentCorners()` 를 사용한다. `detectDocumentCorners()` 안에는 밝은 종이 마스크 →
+ * 범용 에지 · 사각형 2차 폴백(종이가 아닌 사각형)이 들어 있다.
+ * — 밝은 종이 문서는 DocAligner 가 먼저 잡고, AI 가 놓친 사각형(어두운 모니터 · 유색 상자 · 액자 등)도
+ *   아래 0KB 경로가 이어서 찾는다.
  */
 export async function detectDocumentCornersSmart(
   source: ImageData | HTMLCanvasElement,
@@ -616,9 +618,10 @@ export async function detectDocumentCornersSmart(
   const imageData = sourceToImageData(source);
   if (isDocAlignerSessionReady()) {
     try {
-      return await detectCornersWithDocAligner(imageData, options);
+      const ai = await detectCornersWithDocAligner(imageData, options);
+      if (ai) return ai;
     } catch {
-      // 추론 오류는 조용히 0KB 방식으로 폴백한다.
+      // 추론 오류는 조용히 0KB 폴백으로 넘어간다.
     }
   }
   return detectDocumentCorners(imageData);

@@ -52,7 +52,7 @@ flowchart TB
 | --- | --- | --- |
 | **화면 · 라우트** | `routes/` · `components/workflow/` (`upload/` · `scan/` · `ocr/` 하위 컴포넌트, 공통 `components/ui/`) | 5단계 라우트(`/` → `/upload` → `/ocr` → `/merge` → `/complete`)와 단계별 UI. Image → PDF는 5단계, PDF → Image는 `/upload` 화면에서 바로 변환하는 3단계(`/` → `/upload` → `/complete`). |
 | **워크플로 상태** | `store/usePdfWorkflowStore.ts` · `store/useScanQueueStore.ts` | 라우트를 넘나드는 전역 상태(Zustand 5 · 메모리 전용, `persist` 미사용)와 일괄 스캔 보정 순차 큐 · 기본 옵션. `WorkflowFile`의 `originalFile` / `baseFile` / `file` 2층 캐시도 여기서 관리한다. |
-| **처리 파이프라인 (`utils/` 4계층)** | ① PDF · 텍스트 인식: `pdfEngine` · `pdfToImages` · `pdfjs` · `ocr` · `localOcr` · `localOcrLanguages` · `paddleOcrModels` · `paddleOcrCore` · `paddleOcrWorkerProtocol` · `taskQueue` · `ocrError` · `ocrTextEdit`<br/>② 스캔 보정: `docScan` · `cameraScan` · `docAligner` · `cornerSmoother` · `fingerMask` · `lamaInpaint` · `uvdoc` · `inpaintProjection` · `ortMutex`<br/>③ 온디바이스 AI 실행: `onnxModels` · `onnxMath` · `onnxWorkerClient` · `onnxWorkerProtocol` · `modelLoader` · `modelProgressCopy`<br/>④ 공통: `alerts`(SweetAlert2) · `zip` · `download` · `format` · `imageFiles` · `cn` | Canvas · pdf-lib · pdf.js · Google Vision 호출 · 스캔 보정 단계 함수 · PP-OCRv5(검출 · 그룹별 인식 · DBNet 후처리 · CTC greedy). DOM/Canvas 연산은 메인 스레드에서, 세션이 무거운 AI 추론은 Worker에 위임한다. |
+| **처리 파이프라인 (`utils/` 4계층)** | ① PDF · 텍스트 인식: `pdfEngine` · `pdfToImages` · `pdfjs` · `ocr` · `localOcr` · `localOcrLanguages` · `paddleOcrModels` · `paddleOcrCore` · `paddleOcrWorkerProtocol` · `taskQueue` · `ocrError` · `ocrTextEdit`<br/>② 스캔 보정: `docScan` · `edgeQuadDetector` · `cameraScan` · `docAligner` · `cornerSmoother` · `fingerMask` · `lamaInpaint` · `uvdoc` · `inpaintProjection` · `ortMutex`<br/>③ 온디바이스 AI 실행: `onnxModels` · `onnxMath` · `onnxWorkerClient` · `onnxWorkerProtocol` · `modelLoader` · `modelProgressCopy`<br/>④ 공통: `alerts`(SweetAlert2) · `zip` · `download` · `format` · `imageFiles` · `cn` | Canvas · pdf-lib · pdf.js · Google Vision 호출 · 스캔 보정 단계 함수 · PP-OCRv5(검출 · 그룹별 인식 · DBNet 후처리 · CTC greedy). DOM/Canvas 연산은 메인 스레드에서, 세션이 무거운 AI 추론은 Worker에 위임한다. |
 | **온디바이스 AI 실행** | `workers/onnxWorker.ts` · `workers/paddleOcrWorker.ts` | ① `onnxWorker.ts` — DocAligner · UVDoc · LaMa의 Cache API 확인 · CDN 다운로드 · SHA-256 검증 · RAM 세션 컴파일 · 추론 · 전처리/후처리를 단일 큐로 직렬 실행. ② `paddleOcrWorker.ts` — 무료 텍스트 인식 PP-OCRv5 ONNX(검출 공용 + 그룹별 인식)를 단일 warm 세션으로 들고, 메인이 Cache API `pdf-ocr-paddle-v1` 에서 준비해 넘긴 바이트로 검출 → DBNet 후처리 → 읽기 순서 → 회전 박스 크롭 → 인식 → CTC 디코딩을 수행한다(데스크톱 Chromium WebGPU 우선 → WASM 폴백, 모바일 · Safari WASM 고정). 메인 스레드와는 Transferable(`ArrayBuffer`) 버퍼로만 주고받는다. |
 | **백엔드 · 배포** | `backend/` (Spring Boot 4.2.1 · Java 17 · Gradle 9.9.4) → Oracle Cloud Always Free · Podman Compose · Caddy | 단일 `bootJar`로 정적 자산 서빙 + `SpaRoutingInterceptor` SPA 포워딩. 로그인 · Google Drive 동기화 API와 CI/CD 파이프라인은 예정(ADR-012 · 3-3). |
 
@@ -75,7 +75,7 @@ frontend/src/
 │       └── ocr/                   OcrEngineCards · LocalOcrPanel · OcrLanguageCombo · OcrToolPrepareToast · OcrOverlayEditor · OcrOverlayHelpSheet · OcrTextModal · OcrTaskGrid · OcrSettingsBar · GoogleKeySync
 ├── utils/
 │   ├── PDF · 텍스트 인식          pdfEngine · pdfToImages · pdfjs · ocr · localOcr · localOcrLanguages · paddleOcrModels · paddleOcrCore · paddleOcrWorkerProtocol · paddleDicts/ · taskQueue · ocrError · ocrTextEdit
-│   ├── 스캔 보정                  docScan · cameraScan · docAligner · cornerSmoother · fingerMask · lamaInpaint · uvdoc · inpaintProjection · ortMutex
+│   ├── 스캔 보정                  docScan · edgeQuadDetector · cameraScan · docAligner · cornerSmoother · fingerMask · lamaInpaint · uvdoc · inpaintProjection · ortMutex
 │   ├── 온디바이스 AI 실행         onnxModels · onnxMath · onnxWorkerClient · onnxWorkerProtocol · modelLoader · modelProgressCopy
 │   └── 공통                       alerts(SweetAlert2) · zip · download · format · imageFiles · cn
 ├── routes/                        AppRoutes(/, /upload, /ocr, /merge, /complete) · WorkflowLayout
@@ -600,7 +600,7 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 
 ```
 원본 → UVDoc(원본 그대로 · normalizeA4: false)
-   → 펴진 결과에서 4모서리 검출(detectDocumentCornersSmart — DocAligner 준비 시 AI · 실패 시 0KB 폴백)
+   → 펴진 결과에서 4모서리 검출(detectDocumentCornersSmart — DocAligner 준비 시 AI · 미검출/실패 시 0KB 폴백: 밝은 종이 마스크 → 범용 에지 사각형 `edgeQuadDetector` 2차 폴백)
    → 기울기 보정 ON이면 warpPerspective 4점 크롭(A4) / OFF면 normalizeToA4
    → 손가락 지우기 → 그림자 제거 · 스캔 필터
 ```
@@ -638,7 +638,7 @@ OAuth 클라이언트 · OAuth 동의 화면 · Drive API 할당량은 모두 **
 3. **자동 촬영 토글**(기본 OFF · 메모리 상태) — 4모서리 신뢰도 이상 + 직전 프레임 대비 모서리 이동이 작은 상태가 **2초 연속 유지**되면 원형 게이지가 차오르며 자동으로 1회 촬영한다. 촬영 직후 **1.5초 쿨다운** + 화면 변화(모서리 이동 또는 블록 프레임 변화) 게이트로 같은 화면의 중복 촬영을 막는다. 수동 셔터도 같은 쿨다운 · 재장전 게이트를 공유한다.
 4. **연속 촬영 · 보정 시점 분리** — 수동 셔터도 모달 · 스트림을 닫지 않고 다음 장을 이어서 찍는다(플래시 · `N장 촬영됨 ✓` 토스트 · 누적 장수 배지). 카메라가 열려 있는 동안에는 무거운 일괄 보정을 시작하지 않고 촬영본을 `pendingScanIdsRef` 에 모아 두었다가, 모달을 닫을 때(`완료` · 닫기 · Esc) `⚙ 스캔 설정` 기본값(`defaultOptions`)으로 한꺼번에 `enqueueBatch` 한다. 안전망으로 `utils/ortMutex.ts` 의 전역 promise 체인(`runOrtExclusive`)이 모든 `session.run()` 을 직렬화한다.
 5. **촬영 순간 사각 스캔 = 기본본** — 가이드가 테두리를 잡은 촬영은 그 모서리로 바로 `warpPerspective` 크롭(Canvas 연산만)해 **A4 컬러 스캔본**을 만들고, 그 파일을 타일의 `originalFile` 로 두며 `WorkflowFile.croppedSource = true` 로 표시한다. 타일은 추가되는 순간부터 사각 컬러 스캔이고, `원본 되돌리기` · `원본` 필터로도 전체 프레임이 아니라 **사각 컬러 스캔본으로 복원**된다. 이미 사각 스캔된 기본본은 다시 자동 감지 · 재크롭하지 않고 테두리 그대로 A4만 맞춘다. 단 **곡면 펴기 + 기울기 보정을 함께 켜면** UVDoc이 다시 휘어 놓으므로 펴진 결과에서 4모서리 검출 → `warpPerspective` 재크롭을 다시 한다(일괄 · 개별 같은 순서, 픽셀 일치). 테두리를 못 잡은 촬영만 전체 프레임을 쓴다.
-6. **촬영본 비율 · EXIF 정합** — 프리뷰와 `takePhoto()` 정지 사진은 기기에 따라 비율 · 방향이 다르다(예: 프리뷰 9:16 ↔ 촬영본 3:4 · EXIF Orientation 6). `utils/cameraScan.ts` 의 `resolveCaptureCorners` 가 EXIF 방향을 픽셀에 반영해 디코딩(`createImageBitmap(file, { imageOrientation: 'from-image' })`, 실패 시 `<img>` 폴백)하고, 실제 촬영본에서 `detectDocumentCornersSmart` 로 모서리를 다시 검출하며, 실패 시 `mapPreviewCornersToCapture` 비율 역변환으로 폴백한다. `UploadStep` 은 촬영 → 크롭 → 타일 추가를 촬영 순서대로 직렬 처리한다.
+6. **촬영본 비율 · EXIF 정합** — 프리뷰와 `takePhoto()` 정지 사진은 기기에 따라 비율 · 방향이 다르다(예: 프리뷰 9:16 ↔ 촬영본 3:4 · EXIF Orientation 6). `utils/cameraScan.ts` 의 `resolveCaptureCorners` 가 EXIF 방향을 픽셀에 반영해 디코딩(`createImageBitmap(file, { imageOrientation: 'from-image' })`, 실패 시 `<img>` 폴백)하고, **비율 · 방향이 같으면 사용자가 가이드로 보고 누른 프리뷰 모서리를 그대로 신뢰**하며(`preview`), 다르면 실제 촬영본에서 `detectDocumentCornersSmart` 로 모서리를 다시 검출(`redetected`)하고 실패 시 비율만 다르면 `mapPreviewCornersToCapture` 비율 역변환(`mapped`), 방향까지 다르면 억지 크롭 없이 `unresolved`(`reliable: false` → `cropCameraCaptureToA4Detailed` 가 `null` → 촬영 원본 유지)로 돌려준다. `UploadStep` 은 촬영 → 크롭 → 타일 추가를 촬영 순서대로 직렬 처리한다.
 
 **모델 · 표시 규칙**
 

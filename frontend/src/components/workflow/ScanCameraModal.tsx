@@ -424,7 +424,9 @@ export default function ScanCameraModal({
         source = 'basic';
       }
     }
-    if (source === 'basic') {
+    if (source === 'basic' || !detection) {
+      // AI 미준비 · 추론 오류 · AI 가 못 찾은 프레임 → 0KB 폴백(밝은 종이 마스크 → 범용 에지 · 사각형).
+      // 안내 문구(guideSource)는 AI 세션이 준비돼 있으면 그대로 'ai' 로 둔다(정밀 인식 모드 표시 유지).
       let basic: CornerDetectionResult | null = null;
       try {
         basic = detectDocumentCorners(imageData);
