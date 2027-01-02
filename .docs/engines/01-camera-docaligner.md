@@ -62,8 +62,8 @@ sequenceDiagram
   U->>CAM: 셔터 (또는 자동 촬영)
   CAM->>CAM: markCaptured(now) — 1.5초 쿨다운 + 재장전 게이트, 프레임 그리드 저장
   CAM->>CAM: ImageCapture.takePhoto() 우선, 실패 시 video 프레임 toBlob JPEG 0.95
-  CAM-->>UP: onCaptured(file, corners, previewAspect) — 촬영 순서대로 직렬 처리
-  UP->>CS: cropCameraCaptureToA4(file, corners, previewAspect)
+  CAM-->>UP: onCaptured(file, corners, previewAspect, previewGrid) — 촬영 순서대로 직렬 처리
+  UP->>CS: cropCameraCaptureToA4(file, corners, { previewAspect, previewGrid })
   CS->>CS: decodeToCanvas (EXIF from-image) → resolveCaptureCorners → warpPerspective 2400px → JPEG 0.92
   CS-->>UP: 사각 컬러 스캔본 (실패 시 촬영 원본 그대로)
   UP->>UP: attachFiles([scanFile]) → markCroppedSource(id) → pendingScanIdsRef 에 적립
@@ -81,7 +81,7 @@ sequenceDiagram
 | 요청 | `getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })` | `new ImageCapture(track).takePhoto()` → 실패 · 미지원(iOS Safari 등) 시 `<video>` 프레임을 원본 해상도 Canvas로 그려 `toBlob('image/jpeg', 0.95)` |
 | 해상도 | 기기 협상에 따라 720p 수준 | 기기 센서의 최대 해상도 정지 사진 |
 | 용도 | 150ms 주기 감지(`DETECT_INTERVAL_MS = 150`) · 최대 변 320px(`DETECTION_MAX_SIDE = 320`) | 4점 원근 크롭(A4 2400px)의 입력 |
-| 코드 | `ScanCameraModal.tsx` · `DETECT_INTERVAL_MS` · `DETECTION_MAX_SIDE` | `capturePhotoWithImageCapture`, `performCapture` |
+| 코드 | `ScanCameraModal.tsx` · `DETECT_INTERVAL_MS` · `DETECTION_MAX_SIDE` | `capturePhotoWithImageCapture`, `performCapture` · 촬영 순간 `previewAspect` · `previewGrid`(16×12 휘도 그리드) 전달 |
 
 - 루프는 `runDetectionFrame()`이 **끝난 뒤** `Math.max(0, 150 - elapsed)` 만큼 기다려 다음 프레임을 찍는다(겹침 방지).
 - 카메라를 열면 `loadDocAlignerSession`이 백그라운드로 시작된다. 모달을 닫아도 다운로드는 이어지고, 다음에 열 때는 모듈 캐시(RAM 세션 미러 · Cache API)에서 즉시 재사용한다.
@@ -166,14 +166,15 @@ sequenceDiagram
 
 ## 6. 촬영본 좌표 정합 → `originalFile`(사각 스캔본)
 
-프리뷰(예: 9:16)와 `takePhoto()` 정지 사진(예: 3:4, EXIF Orientation 6)은 비율 · 방향이 다를 수 있다. 그래서 `UploadStep.processCameraCapture` → `cropCameraCaptureToA4(file, corners, { previewAspect })`가 다음 순서로 1:1 정합을 맞춘다(`utils/cameraScan.ts`):
+프리뷰(예: 9:16)와 `takePhoto()` 정지 사진(예: 3:4, EXIF Orientation 6 · 90° 회전)은 비율 · 방향이 다를 수 있다. 그래서 `UploadStep.processCameraCapture` → `cropCameraCaptureToA4(file, corners, { previewAspect, previewGrid })`가 다음 순서로 **WYSIWYG 1:1 정합**을 맞춘다(`utils/cameraScan.ts` · 2027-01-02 방법 B):
 
 1. **디코딩** — `decodeToCanvas(file)`: `createImageBitmap(file, { imageOrientation: 'from-image' })`로 EXIF 방향을 픽셀에 먼저 반영(실패 시 `<img>` 폴백).
-2. **`resolveCaptureCorners(source, previewCorners, { previewAspect })`** — 반환 `{ corners, cornerSource, reliable }`
+2. **`resolveCaptureCorners(source, previewCorners, { previewAspect, previewGrid })`** — 반환 `{ corners, cornerSource, reliable }`
    - **비율 · 방향이 같고(`!aspectMismatch && !orientationMismatch`) 프리뷰 모서리가 유효하면** AI 세션이 준비돼 있어도 재검출하지 않고 `previewCorners` 를 그대로 신뢰한다 → `cornerSource = 'preview'`. (셔터 순간 흔들림 · 초점 변화로 가이드와 다른 모서리가 나오는 어긋남 방지)
-   - 비율(`ASPECT_MISMATCH_TOLERANCE = 0.02`)이나 방향이 다르거나 프리뷰 모서리가 퇴화됐으면 → 최대 변 `REDETECT_MAX_SIDE = 1024`로 축소한 캔버스에서 `detectDocumentCornersSmart` 재검출(에지 · 사각형 2차 폴백 포함) → 성공하면 `cornerSource = 'redetected'`.
-   - 재검출 실패 시 **비율만 다르고 방향이 같으면** `mapPreviewCornersToCapture`로 프리뷰 모서리를 촬영본 좌표로 역변환(카메라 스트림이 정지 사진을 꽉 채워 잘라낸 cover 화면이라고 가정: 좁은 축을 가운데로 모아 스케일 `k`) → `cornerSource = 'mapped'`.
-   - **방향 자체가 다르면(90° 회전 등) 재검출 실패 시 좌표를 옮길 수 없다** — 예전처럼 `insetCorners(0.04)`로 억지 크롭하지 않고 `cornerSource = 'unresolved'`, `reliable: false` 로 돌려준다. `cropCameraCaptureToA4Detailed` 가 `null` 을 반환해 `UploadStep` 이 **촬영 원본을 그대로 타일로** 넣는다(나중에 보정 모달에서 다시 조정 가능).
+   - **비율이나 방향이 다르더라도 프리뷰 모서리가 유효하면 촬영본에서 재검출하지 않는다 — WYSIWYG 역매핑이 최우선**이다 → `cornerSource = 'mapped'`. 화면에 안 보이던 옆 페이지까지 넓은 `takePhoto()` 사진 전체에서 검출해 삼키는 것(#31624: 프리뷰엔 오른쪽 악보만 보였는데 결과가 양쪽 펼침으로 잘리던 버그)을 원천 차단한다.
+     - **비율만 다르면(같은 방향)** `mapPreviewCornersToCapture(corners, previewAspect, captureAspect)` — 카메라 스트림이 정지 사진을 꽉 채워 잘라낸 cover 화면이라고 보고 좁은 축을 가운데로 모아 스케일 `k`로 역변환한다.
+     - **90° 방향이 다르면** `matchCaptureRotation(source, previewAspect, previewGrid)` 가 프리뷰 프레임의 16×12 휘도 그리드(`previewGrid`, `ScanCameraModal` 이 촬영 순간 `computeFrameGrid` 결과를 넘김 · 없으면 `<video>` 프레임에서 같은 형식으로 계산)와 촬영본을 90° CW/90° CCW 로 회전한 뒤의 cover 영역 그리드(`sampleAlignedCoverGrid` · 4×4 슈퍼샘플)를 제로평균 정규화 상관계수로 비교해 회전 방향을 확정한다(최적 상관 < `0.5` 이거나 차선과 차이 < `0.12` 면 확정하지 않음). 확정되면 `mapPreviewCornersToCapture(..., rotationDeg)` 로 역변환(90°: `(u,v)=(y′,1−x′)` · 270°: `(u,v)=(1−y′,x′)`), 확정할 수 없으면 `cornerSource = 'unresolved'`, `reliable: false` → `cropCameraCaptureToA4Detailed` 가 `null` 을 반환해 `UploadStep` 이 **촬영 원본을 그대로 타일로** 넣는다.
+   - **프리뷰 모서리가 없거나 퇴화됐을 때만** 최대 변 `REDETECT_MAX_SIDE = 1024`로 축소한 캔버스에서 `detectDocumentCornersSmart` 재검출(에지 · 사각형 2차 폴백 포함) → 성공하면 `cornerSource = 'redetected'`. 재검출도 실패하면 예전처럼 `insetCorners(0.04)`로 억지 크롭하지 않고 `cornerSource = 'unresolved'`, `reliable: false` 로 돌려준다.
    - 유효성: `isValidCorners`(면적 ≥ `MIN_PLAUSIBLE_AREA = 0.02`, 최종 크롭은 0.005).
 3. **크롭** — `warpPerspective(source, resolved.corners, CAMERA_SCAN_MAX_SIDE = 2400)` → 표준 A4 full-bleed(세로 1697×2400 · 가로 2400×1697) → `toBlob('image/jpeg', CAMERA_SCAN_JPEG_QUALITY = 0.92)` → 파일명 `camera-scan-<timestamp>.jpg` (크롭 실패 시 촬영 원본을 그대로 사용).
 4. **타일 등록** — `attachFiles([scanFile])` 후 크롭이 성공했으면 `markCroppedSource(id)`로 `WorkflowFile.croppedSource = true`를 붙인다.

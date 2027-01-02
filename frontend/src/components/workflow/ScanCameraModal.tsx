@@ -31,6 +31,11 @@ export interface CapturedScan {
   confidence: number;
   /** 촬영 순간 `<video>` 프리뷰 프레임의 종횡비(width / height) — 촬영본과 비율이 다르면 좌표를 보정한다 */
   previewAspect?: number;
+  /**
+   * 촬영 순간 프리뷰 프레임의 16×12 블록 평균 휘도 그리드(0~255). `takePhoto()` 정지 사진이
+   * 프리뷰와 90° 다른 방향으로 들어올 때 회전 방향(90° CW/CCW)을 판별하는 데 쓴다.
+   */
+  previewGrid?: Float32Array;
   /** 수동 · 자동 촬영으로 추가된 페이지인지 (연속 촬영 모드에서는 수동 · 자동 모두 모달을 유지한다) */
   auto?: boolean;
 }
@@ -308,6 +313,26 @@ export default function ScanCameraModal({
       video.videoWidth > 0 && video.videoHeight > 0
         ? video.videoWidth / video.videoHeight
         : undefined;
+    // 촬영 순간 프리뷰 프레임의 16×12 휘도 그리드 — 90° 돌아온 takePhoto 촬영본의 회전 방향을
+    // 판별(cameraScan `matchCaptureRotation`)하는 데 쓴다. 감지 루프가 만든 최신 그리드를 복사하고,
+    // 아직 첫 감지 프레임 전이면 지금 <video> 프레임에서 같은 형식으로 계산한다.
+    let previewGrid: Float32Array | null = frameGridRef.current
+      ? new Float32Array(frameGridRef.current)
+      : null;
+    if (!previewGrid && video.videoWidth > 0 && video.videoHeight > 0) {
+      const gridWidth = 64;
+      const gridHeight = Math.max(8, Math.round((gridWidth * video.videoHeight) / video.videoWidth));
+      const gridCanvas = document.createElement('canvas');
+      gridCanvas.width = gridWidth;
+      gridCanvas.height = gridHeight;
+      const gridCtx = gridCanvas.getContext('2d', { willReadFrequently: true });
+      if (gridCtx) {
+        gridCtx.drawImage(video, 0, 0, gridWidth, gridHeight);
+        previewGrid = computeFrameGrid(gridCtx.getImageData(0, 0, gridWidth, gridHeight));
+      }
+      gridCanvas.width = 0;
+      gridCanvas.height = 0;
+    }
 
     const finish = (blob: Blob | null) => {
       capturingRef.current = false;
@@ -340,6 +365,7 @@ export default function ScanCameraModal({
         cornersDetected: Boolean(detected),
         confidence: detected?.confidence ?? 0,
         previewAspect,
+        previewGrid: previewGrid ?? undefined,
         auto,
       });
     };
