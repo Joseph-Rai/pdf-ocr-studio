@@ -4,7 +4,7 @@
 >
 > 이 문서는 `pdf-ocr-studio`의 **카메라 촬영(2단계 파일 첨부 → 카메라 스캔)** 구간을 실제 코드 기준으로 정리한다. 세부 상수 · 시퀀스 · 트레이드오프 · FAQ 는 이 문서가 기준이다.
 
-- **기준**: `origin/main` 커밋 `e58d585`의 `frontend/src` 코드. 파일명 · 함수명 · 상수 · 수치는 해당 소스에서 직접 확인했다.
+- **기준**: `origin/main` 커밋 `1fce941`(2027-01-02 단일 `<video>` 직접 캡처 · 화질 3단계)의 `frontend/src` 코드. 파일명 · 함수명 · 상수 · 수치는 해당 소스에서 직접 확인했다.
 - **다루는 파일**: `components/workflow/ScanCameraModal.tsx`, `utils/docAligner.ts`, `utils/cornerSmoother.ts`, `utils/cameraScan.ts`, `utils/onnxMath.ts`(DocAligner 부분), `workers/onnxWorker.ts`(`handleDocAlignerRun`), `components/workflow/UploadStep.tsx`(촬영본 처리), `components/workflow/ModelProgressBar.tsx`.
 - **표기 원칙**: **"구현됨"** = 코드에 있는 동작. 설계 문서에만 있는 항목은 허브의 [예정 · 미구현](../scan-engine-manual.md#5-예정--미구현-현재-코드에-없음) 절에 모아 두었다.
 - 설계 배경 전체는 [`../architecture.md`](../architecture.md)(특히 ADR-013 ~ ADR-017), 사용 방법은 [`../../README.md`](../../README.md)를 본다.
