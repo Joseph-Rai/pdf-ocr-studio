@@ -128,12 +128,14 @@ const MAIN_GUIDE_ENTRIES = MAIN_GUIDE_IDS.map((id) => findGuideById(id)).filter(
 export default function ModeStep() {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { setMode } = usePdfWorkflowStore();
+  const { setMode, requestScanCameraAutoOpen } = usePdfWorkflowStore();
   const isInstalled = usePwaInstallStore((state) => state.isInstalled);
   const openInstallGuide = usePwaInstallStore((state) => state.openGuide);
 
   const handleSelect = (mode: WorkflowMode) => {
     setMode(mode);
+    // `Doc Scanner` 카드는 누르자마자 카메라 스캔 모달이 열린다 — `/upload` 가 마운트되며 1회만 소비한다.
+    if (mode === 'scan') requestScanCameraAutoOpen();
     trackEvent('mode_select', { mode });
     navigate('/upload');
   };

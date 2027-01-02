@@ -143,6 +143,12 @@ export interface WorkflowResult {
 
 export interface WorkflowState {
   mode: WorkflowMode | null;
+  /**
+   * 메인 화면에서 `Doc Scanner` 카드를 눌러 바로 들어왔을 때 카메라 스캔 모달을 **1회만** 자동으로 연다.
+   * `/upload`(UploadStep)가 마운트되면 `consumeScanCameraAutoOpen` 으로 즉시 꺼 버려서
+   * 뒤로가기 · 새로고침 · 재진입 때 다시 열리지 않는다. (메모리 전용 — persist 금지)
+   */
+  scanCameraAutoOpen: boolean;
   files: WorkflowFile[];
   ocrEnabled: boolean;
   /**
@@ -171,6 +177,10 @@ export interface WorkflowState {
 
 export interface WorkflowActions {
   setMode: (mode: WorkflowMode) => void;
+  /** `Doc Scanner` 카드 클릭 흐름에서 카메라 스캔 모달 자동 오픈을 1회 예약한다. */
+  requestScanCameraAutoOpen: () => void;
+  /** 예약된 자동 오픈이 있으면 꺼 버리고 `true` — 없으면 `false` (1회성 소비). */
+  consumeScanCameraAutoOpen: () => boolean;
   /** Doc Scanner(`scan`)로 모은 이미지를 그대로 둔 채 `image-to-pdf`(OCR/병합) 단계로 넘긴다. */
   promoteScanToPdf: () => void;
   attachFiles: (
@@ -226,6 +236,7 @@ export type PdfWorkflowStore = WorkflowState & WorkflowActions;
 function createInitialState(): WorkflowState {
   return {
     mode: null,
+    scanCameraAutoOpen: false,
     files: [],
     ocrEnabled: false,
     ocrApiKey: '',
@@ -314,6 +325,14 @@ export const usePdfWorkflowStore = create<PdfWorkflowStore>()((set, get) => ({
     releaseFileUrls(previous.files);
     releaseResultUrls(previous.result);
     set({ ...createInitialState(), mode });
+  },
+
+  requestScanCameraAutoOpen: () => set({ scanCameraAutoOpen: true }),
+
+  consumeScanCameraAutoOpen: () => {
+    if (!get().scanCameraAutoOpen) return false;
+    set({ scanCameraAutoOpen: false });
+    return true;
   },
 
   promoteScanToPdf: () => {

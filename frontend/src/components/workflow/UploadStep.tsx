@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -20,6 +20,7 @@ import StickyActionBar from './StickyActionBar';
 import ScanCameraModal, { type CapturedScan } from './ScanCameraModal';
 import ScanEnhanceModal, { type EnhanceSource } from './ScanEnhanceModal';
 import ImageGrid, { ImageDropZone } from './upload/ImageGrid';
+import ScanStartPanel from './upload/ScanStartPanel';
 import SortControls from './upload/SortControls';
 import FloatingSelectionBar from './FloatingSelectionBar';
 import PdfToImageSettings, { defaultPdfImageBaseName } from './PdfToImageSettings';
@@ -57,6 +58,7 @@ export default function UploadStep() {
     restoreOriginalFiles,
     moveFilesTo,
     promoteScanToPdf,
+    consumeScanCameraAutoOpen,
   } = usePdfWorkflowStore();
   const enqueueBatch = useScanQueueStore((state) => state.enqueueBatch);
   const scanQueueItems = useScanQueueStore((state) => state.itemsById);
@@ -149,10 +151,26 @@ export default function UploadStep() {
   } = useFileSort();
 
   // PC Ctrl+V / ⌘+V 클립보드 이미지 붙여넣기 — 변환 중 · 카메라 · 보정 모달이 열려 있으면 듣지 않는다.
+  // Doc Scanner 는 촬영 전용 화면이라 붙여넣기로 파일을 붙이지 않는다.
   useClipboardPaste({
-    enabled: Boolean(mode) && !convertRunning && !cameraOpen && !enhanceSource && !busy && !restoring,
+    enabled:
+      Boolean(mode) &&
+      mode !== 'scan' &&
+      !convertRunning &&
+      !cameraOpen &&
+      !enhanceSource &&
+      !busy &&
+      !restoring,
     onFiles: (pasted) => pasteHandlerRef.current(pasted),
   });
+
+  // 메인 화면의 `Doc Scanner` 카드로 바로 들어오면 카메라 스캔 모달을 즉시 연다.
+  // 예약 플래그는 여기서 1회 소비 → 뒤로가기 · 새로고침 · 재진입 때 다시 열리지 않는다.
+  useEffect(() => {
+    if (mode !== 'scan') return;
+    if (!consumeScanCameraAutoOpen()) return;
+    openCamera();
+  }, [mode, consumeScanCameraAutoOpen]);
 
   if (!mode) return <Navigate to="/" replace />;
 
@@ -505,35 +523,24 @@ export default function UploadStep() {
             </p>
             {files.length > 0 && (
               <div className="flex w-full items-center gap-1.5 md:ml-auto md:w-auto md:gap-2">
-                {isScanMode && (
+                {/* Doc Scanner 는 촬영 전용 — `파일 추가` 없이 `카메라 스캔` + `설정`만 남긴다. */}
+                {!isScanMode && (
                   <Button
-                    variant="accent"
+                    variant="outline"
                     size="sm"
-                    aria-label={t('upload.camera')}
-                    title={t('upload.camera')}
-                    data-testid="upload-camera-button"
-                    onClick={openCamera}
-                    icon={<Camera className="h-3.5 w-3.5" aria-hidden />}
+                    aria-label={t('upload.addFiles')}
+                    title={t('upload.addFiles')}
+                    data-testid="upload-add-files"
+                    loading={busy}
+                    disabled={convertRunning}
+                    onClick={() => inputRef.current?.click()}
+                    icon={<FolderOpen className="h-3.5 w-3.5" aria-hidden />}
                     className="flex-1 md:flex-none"
                   >
-                    {t('upload.camera')}
+                    {t('upload.addFiles')}
                   </Button>
                 )}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-label={t('upload.addFiles')}
-                  title={t('upload.addFiles')}
-                  data-testid="upload-add-files"
-                  loading={busy}
-                  disabled={convertRunning}
-                  onClick={() => inputRef.current?.click()}
-                  icon={<FolderOpen className="h-3.5 w-3.5" aria-hidden />}
-                  className="flex-1 md:flex-none"
-                >
-                  {t('upload.addFiles')}
-                </Button>
-                {isImageMode && !isScanMode && (
+                {isImageMode && (
                   <Button
                     variant="accent"
                     size="sm"
@@ -604,17 +611,35 @@ export default function UploadStep() {
         </StickyActionBar>
 
         <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm shadow-slate-200/60 md:mt-6 md:p-7">
-          {/* 드롭존: 파일이 없을 때는 큰 안내, 있을 때는 컴팩트한 추가 바 */}
-          <ImageDropZone
-            isImageMode={isImageMode}
-            isScanMode={isScanMode}
-            hasFiles={files.length > 0}
-            accept={accept}
-            busy={busy || convertRunning}
-            inputRef={inputRef}
-            onPick={(list) => void handleIncoming(list)}
-            onOpenCamera={openCamera}
-          />
+          {/* Doc Scanner: 파일 첨부·드롭존 없이 카메라 촬영만 안내한다(파일이 생기면 바둑판만). */}
+          {isScanMode ? (
+            files.length === 0 ? (
+              <ScanStartPanel onOpenCamera={openCamera} />
+            ) : null
+          ) : (
+            /* Image → PDF · PDF → Image: 드롭존(파일이 없을 때는 큰 안내, 있을 때는 컴팩트한 추가 바) */
+            <ImageDropZone
+              isImageMode={isImageMode}
+              hasFiles={files.length > 0}
+              accept={accept}
+              busy={busy || convertRunning}
+              inputRef={inputRef}
+              onPick={(list) => void handleIncoming(list)}
+              onOpenCamera={openCamera}
+            />
+          )}
+          {/* Doc Scanner: 카메라를 쓸 수 없어 `파일에서 선택하기`로 넘어오는 경우에만 쓰는 숨김 입력 */}
+          {isScanMode && (
+            <input
+              ref={inputRef}
+              data-testid="file-input"
+              type="file"
+              accept={accept}
+              multiple
+              className="hidden"
+              onChange={(event) => void handleIncoming(event.target.files)}
+            />
+          )}
 
           {/* Image → PDF: 첨부한 스캔 PDF 페이지를 이미지로 불러오는 진행 상태 — 카운터 + 진행 바 */}
           {isImageMode && importProgress && importTotal > 0 && (
