@@ -18,6 +18,14 @@ import {
 } from '../../utils/cornerSmoother';
 import type { ModelProgress } from '../../utils/modelLoader';
 import { useModalHistoryBack } from '../../hooks/useModalHistoryBack';
+import {
+  buildCameraConstraints,
+  CAMERA_QUALITY_OPTIONS,
+  FALLBACK_CAMERA_CONSTRAINTS,
+  readStoredCameraQuality,
+  storeCameraQuality,
+  type CameraQuality,
+} from '../../utils/cameraQuality';
 import ModelProgressBar from './ModelProgressBar';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
@@ -29,13 +37,8 @@ export interface CapturedScan {
   corners: DocCorners | null;
   cornersDetected: boolean;
   confidence: number;
-  /** 촬영 순간 `<video>` 프리뷰 프레임의 종횡비(width / height) — 촬영본과 비율이 다르면 좌표를 보정한다 */
+  /** 촬영 순간 `<video>` 프레임의 종횡비(width / height) — 촬영본은 같은 프레임을 그대로 캡처해 비율이 항상 같다 */
   previewAspect?: number;
-  /**
-   * 촬영 순간 프리뷰 프레임의 16×12 블록 평균 휘도 그리드(0~255). `takePhoto()` 정지 사진이
-   * 프리뷰와 90° 다른 방향으로 들어올 때 회전 방향(90° CW/CCW)을 판별하는 데 쓴다.
-   */
-  previewGrid?: Float32Array;
   /** 수동 · 자동 촬영으로 추가된 페이지인지 (연속 촬영 모드에서는 수동 · 자동 모두 모달을 유지한다) */
   auto?: boolean;
 }
@@ -136,38 +139,49 @@ function compareFrameGrid(current: Float32Array, captured: Float32Array): number
   return changed / Math.max(1, current.length);
 }
 
-type ImageCaptureCtor = new (track: MediaStreamTrack) => {
-  takePhoto?: () => Promise<Blob>;
-};
-
 /**
- * `ImageCapture.takePhoto()` 로 카메라 센서의 실제 고화질 정지 사진을 캡처한다.
- * 브라우저 · 기기가 지원하지 않거나 실패하면 null 을 돌려주고, 호출부가 `<video>` 프레임 캡처로 폴백한다.
+ * `<video>` 의 현재 프레임을 `videoWidth × videoHeight` 원본 해상도 그대로 캡처해
+ * 고품질 JPEG(`0.95`) 으로 만든다. 프리뷰와 촬영본이 같은 프레임이라 화각 · 비율이 100% 일치한다.
  */
-async function capturePhotoWithImageCapture(stream: MediaStream | null): Promise<Blob | null> {
-  try {
-    const track = stream?.getVideoTracks()[0];
-    const Ctor = (window as Window & { ImageCapture?: ImageCaptureCtor }).ImageCapture;
-    if (!track || typeof Ctor !== 'function') return null;
-    const capture = new Ctor(track);
-    if (typeof capture.takePhoto !== 'function') return null;
-    const blob = await capture.takePhoto();
-    return blob && blob.size > 0 ? blob : null;
-  } catch {
-    return null;
-  }
+function captureVideoFrame(video: HTMLVideoElement): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    if (video.videoWidth === 0 || video.videoHeight === 0) {
+      resolve(null);
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      canvas.width = 0;
+      canvas.height = 0;
+      resolve(null);
+      return;
+    }
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(
+      (blob) => {
+        canvas.width = 0;
+        canvas.height = 0;
+        resolve(blob && blob.size > 0 ? blob : null);
+      },
+      'image/jpeg',
+      0.95,
+    );
+  });
 }
 
 /**
  * 실시간 문서 가이드 카메라 모달.
  *
- * - `getUserMedia({ facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } })` — 프리뷰는
- *   **720p 경량 스트림** 요청(4K 3840×2160 대비 픽셀 1/9 로 CPU · 발열 · 렉 대폭 감소, 기기 지원에 따라 브라우저가 자동 협상).
- *   셔터 시 `ImageCapture.takePhoto()` 로 센서의 실제 고화질 정지 사진(기기 최대 해상도)을 우선 캡처해 결과물 화질 손해는 없고,
- *   미지원(iOS Safari 등) · 실패 시 `<video>` 프레임 캡처로 자동 폴백한다. 실시간 가이드 검출은 기존 150ms · 최대 320px
- *   저해상도 프레임을 그대로 쓴다. 실시간 가이드 검출과 정지 촬영 · 보정 모달 재검출은 같은 기준
- *   (`detectCornersWithDocAligner` 기본값 · 저조도 110~150 폴백 재시도 유지)으로 동작해 화면의 초록 테두리와
- *   촬영 후 결과가 어긋나지 않는다.
+ * - **단일 고해상도 `<video>` 스트림** — `getUserMedia` 를 화질 3단계(`1080p` / `2K`(기본) / `4K`,
+ *   `utils/cameraQuality.ts`)의 `ideal` 제약으로 처음부터 열고, 셔터 순간에는 `ImageCapture.takePhoto()` 없이
+ *   그 `<video>` 현재 프레임을 `videoWidth × videoHeight` 그대로 캡처한다. 프리뷰와 촬영본이 **같은 프레임**이라
+ *   화각 · 비율이 구조적으로 100% 일치한다(WYSIWYG · `cornerSource: 'preview'`). 실시간 가이드 검출은 기존
+ *   150ms · 최대 320px 저해상도 프레임을 그대로 쓴다. `OverconstrainedError` 가 나면 `{ facingMode: 'environment' }`
+ *   로 폴백해 카메라 오픈이 실패하지 않게 한다. 모달 안 화질 칩으로 스트림을 재시작할 수 있고, 실제 열린 해상도
+ *   (`videoWidth × videoHeight`)를 배지로 표시한다.
  * - 카메라가 열리면 **경량 테두리 인식(DocAligner lcnet100 · CDN 지연 로딩)** 을 백그라운드로 준비하고,
  *   준비되는 동안 · 실패/오프라인일 때는 기존 0KB `detectDocumentCorners()` 로 자동 폴백한다.
  * - 150ms 주기로 저해상도 프레임을 검출해 **EMA 스무딩(`CornerSmoother`)** 된 4모서리로 투명
@@ -209,8 +223,12 @@ export default function ScanCameraModal({
   const [captureToast, setCaptureToast] = useState<number | null>(null);
   /** 촬영마다 증가 → 플래시 오버레이를 다시 마운트해 0.15초 애니메이션을 재생한다 */
   const [flashKey, setFlashKey] = useState(0);
-  /** 마지막 촬영 경로 — imagecapture: 고화질 사진 캡처 / video: <video> 프레임 폴백 (진단 · 검증용 속성) */
-  const [captureSource, setCaptureSource] = useState<'imagecapture' | 'video' | null>(null);
+  /** 마지막 촬영 경로 — 항상 video-frame: `<video>` 현재 프레임을 원본 해상도 그대로 캡처 (진단 · 검증용 속성) */
+  const [captureSource, setCaptureSource] = useState<'video-frame' | null>(null);
+  /** 카메라 화질 선택 — 기본 2K, localStorage 에 기기별로 유지 */
+  const [quality, setQuality] = useState<CameraQuality>(() => readStoredCameraQuality());
+  /** getUserMedia 로 실제 열린 `<video>` 해상도 (모달 안 배지 표시용) */
+  const [resolution, setResolution] = useState<{ width: number; height: number } | null>(null);
   const capturedCountRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -307,32 +325,12 @@ export default function ScanCameraModal({
     smootherRef.current?.markCaptured(performance.now());
     capturedGridRef.current = frameGridRef.current ? new Float32Array(frameGridRef.current) : null;
     const detected = lastGuideRef.current;
-    // 프리뷰 프레임의 종횡비 — `ImageCapture.takePhoto()` 정지 사진은 프리뷰와 비율(rotation 포함)이
-    // 다를 수 있어, 촬영본 크롭 시 이 비율로 좌표를 보정 / 재검출한다.
+    // 촬영본은 이 `<video>` 프레임을 그대로 캡처하므로 프리뷰와 종횡비가 항상 같다 —
+    // `cameraScan` 의 `resolveCaptureCorners` 가 재검출 · 역매핑 없이 가이드 모서리를 그대로 쓴다.
     const previewAspect =
       video.videoWidth > 0 && video.videoHeight > 0
         ? video.videoWidth / video.videoHeight
         : undefined;
-    // 촬영 순간 프리뷰 프레임의 16×12 휘도 그리드 — 90° 돌아온 takePhoto 촬영본의 회전 방향을
-    // 판별(cameraScan `matchCaptureRotation`)하는 데 쓴다. 감지 루프가 만든 최신 그리드를 복사하고,
-    // 아직 첫 감지 프레임 전이면 지금 <video> 프레임에서 같은 형식으로 계산한다.
-    let previewGrid: Float32Array | null = frameGridRef.current
-      ? new Float32Array(frameGridRef.current)
-      : null;
-    if (!previewGrid && video.videoWidth > 0 && video.videoHeight > 0) {
-      const gridWidth = 64;
-      const gridHeight = Math.max(8, Math.round((gridWidth * video.videoHeight) / video.videoWidth));
-      const gridCanvas = document.createElement('canvas');
-      gridCanvas.width = gridWidth;
-      gridCanvas.height = gridHeight;
-      const gridCtx = gridCanvas.getContext('2d', { willReadFrequently: true });
-      if (gridCtx) {
-        gridCtx.drawImage(video, 0, 0, gridWidth, gridHeight);
-        previewGrid = computeFrameGrid(gridCtx.getImageData(0, 0, gridWidth, gridHeight));
-      }
-      gridCanvas.width = 0;
-      gridCanvas.height = 0;
-    }
 
     const finish = (blob: Blob | null) => {
       capturingRef.current = false;
@@ -365,41 +363,20 @@ export default function ScanCameraModal({
         cornersDetected: Boolean(detected),
         confidence: detected?.confidence ?? 0,
         previewAspect,
-        previewGrid: previewGrid ?? undefined,
         auto,
       });
     };
 
     void (async () => {
-      // ① ImageCapture.takePhoto() 우선 — 카메라 센서의 실제 고화질 사진(기기 최대 해상도)을 받는다.
-      //    미지원(iOS Safari 등) · 권한/포커스 오류 등 실패 시 ② <video> 프레임 캡처로 조용히 폴백한다.
-      let blob = await capturePhotoWithImageCapture(streamRef.current);
-      if (blob) {
-        setCaptureSource('imagecapture');
-        finish(blob);
-        return;
-      }
-      setCaptureSource('video');
+      // 검출용 저해상도 프레임이 아니라 `<video>` 원본 해상도(videoWidth × videoHeight) 그대로 캡처한다.
+      // `ImageCapture.takePhoto()` 는 쓰지 않는다 — 프리뷰와 화각 · 비율이 달라지는 원인을 없앤다.
       const currentVideo = videoRef.current;
       if (!currentVideo || currentVideo.videoWidth === 0) {
         finish(null);
         return;
       }
-      // 검출용 저해상도 프레임이 아니라 원본 <video> 프레임 해상도 그대로 캡처한다.
-      const canvas = document.createElement('canvas');
-      canvas.width = currentVideo.videoWidth;
-      canvas.height = currentVideo.videoHeight;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        finish(null);
-        return;
-      }
-      ctx.drawImage(currentVideo, 0, 0, canvas.width, canvas.height);
-      blob = await new Promise<Blob | null>((resolve) => {
-        canvas.toBlob(resolve, 'image/jpeg', 0.95);
-      });
-      canvas.width = 0;
-      canvas.height = 0;
+      setCaptureSource('video-frame');
+      const blob = await captureVideoFrame(currentVideo);
       finish(blob);
     })();
   }, []);
@@ -509,9 +486,24 @@ export default function ScanCameraModal({
     onPickFile();
   };
 
-  // 카메라 시작 · 언마운트 시 스트림 해제
+  /** 화질 칩 변경 — 선택을 저장하고 스트림을 새 제약으로 재시작한다(이전 트랙은 effect 정리에서 stop). */
+  const handleQualitySelect = (next: CameraQuality) => {
+    if (next === quality || capturingRef.current) return;
+    storeCameraQuality(next);
+    setQuality(next);
+  };
+
+  // 카메라 시작 · 화질 변경 · 언마운트 시 스트림 해제
   useEffect(() => {
     let cancelled = false;
+    // 화질이 바뀌면 새 스트림을 여는 동안 이전 프레임 기준의 가이드 · 해상도 표시를 비운다.
+    setStatus('starting');
+    setResolution(null);
+    snapshotRef.current = null;
+    lastGuideRef.current = null;
+    setSnapshot(null);
+    smootherRef.current?.reset();
+    drawOverlay(null);
     const start = async () => {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
         if (cancelled) return;
@@ -532,15 +524,29 @@ export default function ScanCameraModal({
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: 'environment' },
-            // 프리뷰는 720p 경량 스트림(4K 대비 픽셀 1/9) — 촬영은 takePhoto() 고화질 정지 사진으로 한다.
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-          audio: false,
-        });
+        let stream: MediaStream;
+        try {
+          // 선택한 화질의 `ideal` 제약 — 기기가 지원하지 않으면 브라우저가 가능한 해상도로 협상한다.
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: buildCameraConstraints(quality),
+            audio: false,
+          });
+        } catch (error) {
+          const name = (error as { name?: string } | null)?.name;
+          if (
+            name === 'OverconstrainedError' ||
+            name === 'ConstraintNotSatisfiedError' ||
+            name === 'TypeError'
+          ) {
+            // 해상도 제약을 만족하지 못해도 카메라 오픈 자체는 실패하지 않게 최소 제약으로 재시도한다.
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: FALLBACK_CAMERA_CONSTRAINTS,
+              audio: false,
+            });
+          } else {
+            throw error;
+          }
+        }
         if (cancelled) {
           for (const track of stream.getTracks()) track.stop();
           return;
@@ -555,7 +561,12 @@ export default function ScanCameraModal({
             // 자동 재생이 거부되면 사용자가 다시 누를 수 있게 둔다.
           }
         }
-        if (!cancelled) setStatus('live');
+        if (!cancelled) {
+          if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+            setResolution({ width: video.videoWidth, height: video.videoHeight });
+          }
+          setStatus('live');
+        }
       } catch (error) {
         if (cancelled) return;
         setStatus('error');
@@ -567,7 +578,7 @@ export default function ScanCameraModal({
       cancelled = true;
       stopStream();
     };
-  }, [stopStream]);
+  }, [quality, stopStream, drawOverlay]);
 
   // 경량 테두리 인식(DocAligner) 지연 로딩 — 카메라를 열면 백그라운드로 준비한다.
   // 모달을 닫아도 다운로드는 이어서 다음에 카메라를 열 때 즉시 재사용한다(모듈 캐시 · Cache API).
@@ -649,6 +660,7 @@ export default function ScanCameraModal({
     if (!video || !overlay) return;
     if (video.videoWidth > 0 && video.videoHeight > 0) {
       setAspect(video.videoWidth / video.videoHeight);
+      setResolution({ width: video.videoWidth, height: video.videoHeight });
       overlay.width = video.videoWidth;
       overlay.height = video.videoHeight;
       drawOverlay(snapshotRef.current?.visible ? snapshotRef.current.corners : null);
@@ -676,6 +688,7 @@ export default function ScanCameraModal({
   const progress = snapshot?.progress ?? 0;
   const progressText = progress.toFixed(3);
   const detected = Boolean(snapshot?.visible);
+  const resolutionText = resolution ? `${resolution.width}×${resolution.height}` : '—';
   let autoState: AutoState = 'idle';
   if (!autoCapture) {
     autoState = 'off';
@@ -775,6 +788,54 @@ export default function ScanCameraModal({
           </div>
         ) : (
           <>
+            <div
+              data-testid="camera-quality-bar"
+              className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-slate-950/80 px-4 py-1 md:px-5"
+            >
+              <div
+                role="group"
+                aria-label={t('scan.camera.qualityAria')}
+                data-testid="camera-quality-group"
+                data-quality={quality}
+                className="flex shrink-0 items-center gap-0.5 rounded-full bg-white/5 p-0.5 ring-1 ring-white/10"
+              >
+                {CAMERA_QUALITY_OPTIONS.map((option) => {
+                  const active = option.value === quality;
+                  const label = t(option.labelKey);
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      data-testid={`camera-quality-${option.value}`}
+                      data-quality={option.value}
+                      aria-pressed={active}
+                      aria-label={label}
+                      title={label}
+                      disabled={capturing}
+                      onClick={() => handleQualitySelect(option.value)}
+                      className={cn(
+                        'rounded-full px-2.5 py-1.5 text-[11px] leading-none font-bold transition-colors disabled:opacity-50',
+                        active
+                          ? 'bg-emerald-500 text-white shadow-sm'
+                          : 'text-slate-300 hover:bg-white/10 hover:text-white',
+                      )}
+                    >
+                      {option.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <span
+                data-testid="camera-resolution"
+                data-width={resolution?.width ?? ''}
+                data-height={resolution?.height ?? ''}
+                aria-label={`${t('scan.camera.resolutionAria')} ${resolutionText}`}
+                className="shrink-0 text-[10.5px] font-medium whitespace-nowrap text-slate-400 tabular-nums"
+              >
+                {resolutionText}
+              </span>
+            </div>
+
             {aiState === 'loading' && aiProgress && (
               <div className="shrink-0 border-b border-white/10 px-3 py-2 md:px-5">
                 <ModelProgressBar

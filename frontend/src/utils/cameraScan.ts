@@ -6,14 +6,14 @@
  * 이 파일이 타일의 **기본 원본(originalFile)** 이 되므로, 나중에 `원본 되돌리기`를
  * 눌러도 책상까지 나온 전체 촬영 프레임이 아니라 깔끔한 사각 컬러 스캔본으로 복원된다.
  *
- * **프리뷰 영역 ↔ 촬영본 정확 역매핑 (WYSIWYG · 2027-01-02 재수정)**
- * - `getUserMedia` 프리뷰(`<video>`)와 `ImageCapture.takePhoto()` 정지 사진은 종횡비가 다를 수 있다
- *   (예: 프리뷰 9:16 · 고화질 사진 3:4 — 스트림은 센서 프레임을 꼭 채워 잘라낸 화면이라
- *   프리뷰는 촬영본의 중앙 cover 크롭이다). 방향(가로/세로)이 90° 돌아 들어오는 기기도 있다.
- * - 사용자가 화면의 **초록 가이드로 보고 누른 `previewCorners`** 는 그 순간 프리뷰에 보인 영역의
- *   좌표다. 이 가이드가 유효하면 **촬영본 전체에서 모서리를 다시 검출해 덮어쓰지 않는다** —
- *   넓은 `takePhoto()` 사진 안 화면에 안 보이던 옆 페이지까지 검출해 삼키는 것을 막는다.
- *   ① 비율 · 방향이 같으면 프리뷰 모서리를 그대로 신뢰한다(`cornerSource: 'preview'`).
+ * **프리뷰 영역 ↔ 촬영본 정확 역매핑 (WYSIWYG · 2027-01-02 단일 `<video>` 직접 캡처)**
+ * - 카메라 스캔은 이제 처음부터 화질 3단계(`1080p` / `2K` / `4K`)의 단일 `<video>` 스트림을 열고
+ *   셔터 순간 그 프레임을 `videoWidth × videoHeight` 그대로 캡처한다(`ImageCapture.takePhoto()` 제거).
+ *   프리뷰와 촬영본이 **같은 프레임**이라 비율 · 방향이 항상 같고, 가이드 모서리가 재검출 · 역매핑 없이
+ *   그대로 크롭된다(`cornerSource: 'preview'` · 재검출 0회 · 회전 매칭 0회 · 오차 0).
+ * - 아래 ② · ③ 역매핑 · 회전 매칭은 비율 · 방향이 다른 촬영본(예: `ImageCapture.takePhoto()` 를 쓰던
+ *   과거 경로 · 외부 파일 등 예외 상황 방어)을 위한 안전한 폴백으로 남겨 둔다. 가이드가 유효하면
+ *   **촬영본 전체에서 모서리를 다시 검출해 덮어쓰지 않는다** — 화면에 안 보이던 옆 페이지까지 삼키는 일을 막는다.
  *   ② 비율만 다르면(같은 방향) 프리뷰를 촬영본의 중앙 cover 크롭으로 보고 정확히 역변환한다
  *      (`mapPreviewCornersToCapture` · `cornerSource: 'mapped'`).
  *   ③ 90° 방향이 다르면 촬영 순간 프리뷰 프레임의 16×12 휘도 그리드(`previewGrid`)와 촬영본의
@@ -424,8 +424,8 @@ export interface CropCameraCaptureOptions {
   /** 촬영 순간 `<video>` 프리뷰 프레임의 종횡비(width / height). 없으면 촬영본과 같은 비율로 본다 */
   previewAspect?: number;
   /**
-   * 촬영 순간 프리뷰 프레임의 16×12 블록 평균 휘도 그리드(0~255) — 90° 돌아온 `takePhoto()`
-   * 촬영본의 회전 방향(90° CW / 90° CCW)을 판별하는 데 쓴다.
+   * 촬영 순간 프리뷰 프레임의 16×12 블록 평균 휘도 그리드(0~255) — 비율 · 방향이 다른 촬영본의
+   * 회전 방향(90° CW / 90° CCW)을 판별하는 방어용 폴백에서 쓴다. `<video>` 프레임 직접 캡처에는 필요 없다.
    */
   previewGrid?: ArrayLike<number> | null;
 }
@@ -454,6 +454,7 @@ export interface CameraCropResult {
  *   프리뷰가 보여 준 cover 영역으로 역변환한다(`mapped`). 방향이 다르면 `previewGrid` 로
  *   회전 방향을 확정한 뒤 매핑하며, 확정할 수 없으면 `unresolved` · `reliable: false`.
  * - 프리뷰 모서리가 없거나 퇴화됐을 때만 실제 촬영본에서 다시 검출한다(`redetected`).
+ *   (단일 `<video>` 직접 캡처에서는 비율 · 방향이 같아 항상 `preview` 로 즉시 끝난다)
  * - 재검출도 실패하면 억지 크롭 없이 `unresolved` · `reliable: false` 로 돌려준다.
  */
 export async function resolveCaptureCorners(

@@ -376,15 +376,13 @@ export default function UploadStep() {
   //   시작하지 않고(프리뷰 멈춤 0) 촬영본을 바둑판에만 추가해 두었다가, 모달을 닫을 때(완료 · 닫기 · Esc ·
   //   파일 선택 전환) 한꺼번에 설정된 기본값으로 일괄 보정한다.
   const processCameraCapture = async (capture: CapturedScan) => {
-    // ① 촬영 순간 사각 스캔 크롭 — 이미 문서 테두리(가이드)를 따라 스캔된 기본본으로 고정한다.
-    //    `takePhoto()` 사진의 비율 · 방향이 프리뷰와 다를 수 있어 `previewAspect` · `previewGrid` 를 함께 넘긴다
-    //    (`cropCameraCaptureToA4` 가 프리뷰에 보인 영역을 촬영본 좌표로 정확히 역매핑하고, 방향이
-    //     90° 다르면 프리뷰 그리드로 회전 방향을 확정해 1:1 로 맞춘다).
+    // ① 촬영 순간 사각 스캔 크롭 — 촬영본은 프리뷰와 같은 `<video>` 프레임을 원본 해상도 그대로 캡처한 것이라
+    //    비율 · 방향이 항상 같다(`resolveCaptureCorners` → `cornerSource: 'preview'`, 재검출 0회 · 역매핑 오차 0).
+    //    `previewAspect` 는 예외 상황 방어용으로 함께 넘긴다.
     const scanFile =
       capture.cornersDetected && capture.corners
         ? ((await cropCameraCaptureToA4(capture.file, capture.corners, {
             previewAspect: capture.previewAspect,
-            previewGrid: capture.previewGrid,
           })) ?? capture.file)
         : capture.file;
     const beforeIds = new Set(usePdfWorkflowStore.getState().files.map((file) => file.id));

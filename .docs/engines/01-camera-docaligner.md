@@ -13,16 +13,17 @@
 
 ## 1. 30초 요약
 
-> **프리뷰는 1280×720(ideal)의 가벼운 스트림으로만 받아 150ms · 최대 320px 프레임을 `DocAligner`(ONNX 4.8MB)로 검출하고, EMA 0.4 스무딩 → `2,000ms` 안정 시 자동 촬영(기본 OFF)한다. 셔터 순간에만 `ImageCapture.takePhoto()`로 기기 최대 해상도 정지 사진을 받아 4점 원근 크롭(A4 2400px, JPEG 0.92)해 타일의 `originalFile`(사각 컬러 스캔본)로 붙인다. 카메라가 열려 있는 동안에는 보정 큐를 돌리지 않고, 모달을 닫을 때 촬영본을 `defaultOptions`로 한꺼번에 `enqueueBatch`한다.**
+> **단일 고해상도 `<video>` 스트림(화질 3단계: `1080p` / `2K`(기본) / `4K`)을 `getUserMedia`의 `ideal` 제약으로 처음부터 열어 150ms · 최대 320px 프레임을 `DocAligner`(ONNX 4.8MB)로 검출하고, EMA 0.4 스무딩 → `2,000ms` 안정 시 자동 촬영(기본 OFF)한다. 셔터 순간에는 `ImageCapture.takePhoto()` 없이 그 `<video>` 현재 프레임을 `videoWidth × videoHeight` 원본 해상도 그대로 JPEG 0.95로 캡처해 4점 원근 크롭(A4 2400px, JPEG 0.92)으로 타일의 `originalFile`(사각 컬러 스캔본)로 붙인다. 프리뷰와 촬영본이 같은 프레임이라 화각 · 비율이 구조적으로 100% 일치한다(WYSIWYG). 카메라가 열려 있는 동안에는 보정 큐를 돌리지 않고, 모달을 닫을 때 촬영본을 `defaultOptions`로 한꺼번에 `enqueueBatch`한다.**
 
 | 단계 | 핵심 | 코드 |
 | --- | --- | --- |
-| 프리뷰 | `getUserMedia` 1280×720(ideal) · `facingMode: environment` | `ScanCameraModal.tsx` |
+| 프리뷰 · 스트림 | `getUserMedia` 화질 3단계(`standard` 1920×1080 · `high` 2560×1440(기본) · `max` 3840×2160, 모두 `ideal`) · `facingMode: { ideal: 'environment' }` · `OverconstrainedError` → `{ facingMode: 'environment' }` 폴백 | `ScanCameraModal.tsx`, `cameraQuality.ts` |
+| 화질 UI · 저장 | 모달 상단 화질 칩 `1080p` / `2K` / `4K` + 실제 열린 해상도 배지(`videoWidth×videoHeight`) · `localStorage` 키 `pdf-ocr-studio:camera-quality` · 전환 시 이전 트랙 `stop()` → 새 제약으로 재시작 | `ScanCameraModal.tsx`, `cameraQuality.ts` |
 | 실시간 검출 | `150ms` 주기 · `320px` 프레임 · `DocAligner` 256×256 BGR → heatmap `[1,4,128,128]`(`[tl, tr, br, bl]`) | `ScanCameraModal.tsx`, `docAligner.ts`, `onnxMath.ts` |
 | 저조도 보정 | 평균 `< 110` → 감마 `0.5~0.7` + 2%/98% 스트레치, 실패 시 `< 150` 이면 1회 재시도 | `onnxMath.ts`, `handleDocAlignerRun` |
 | 스무딩 · 자동 촬영 | EMA `0.4` · 신뢰도 `0.5` · 안정 이동 `0.02` · `2,000ms` 유지 · `1,500ms` 쿨다운 · 재장전 이동 `0.06` | `cornerSmoother.ts` |
-| 촬영 | `ImageCapture.takePhoto()` 우선, 실패 시 `<video>` 프레임 `toBlob('image/jpeg', 0.95)` | `ScanCameraModal.tsx` |
-| 촬영본 정합 | EXIF 반영 디코딩 → 비율·방향 같으면 프리뷰 모서리 그대로(`preview`), 다르면 재검출(최대 변 `1024px`) · 비율 역변환(`mapped`) · 방향 불일치+재검출 실패는 `unresolved`(원본 유지) → `warpPerspective` A4 2400px JPEG 0.92 | `cameraScan.ts`, `UploadStep.tsx` |
+| 촬영 | `<video>` 현재 프레임을 `videoWidth × videoHeight` 그대로 Canvas에 복사 → `toBlob('image/jpeg', 0.95)` ( `ImageCapture.takePhoto()` 제거) | `ScanCameraModal.tsx` |
+| 촬영본 정합 | 동일 프레임이라 비율 · 방향 같음 → 프리뷰 모서리 그대로(`cornerSource: 'preview'`, 재검출 0회, 오차 0px) → `warpPerspective` A4 2400px JPEG 0.92. `cameraScan.ts`의 비율 역변환(`mapped`) · 회전 매칭 · 재검출은 비율 · 방향이 다른 촬영본을 위한 방어 폴백으로 유지 | `cameraScan.ts`, `UploadStep.tsx` |
 | 연속 촬영 | 촬영 순서대로 직렬 크롭 · 타일 추가 → 카메라 닫을 때 `flushPendingScanCaptures()` → `enqueueBatch` | `UploadStep.tsx` |
 
 ---
@@ -41,7 +42,8 @@ sequenceDiagram
   participant Q as useScanQueueStore
 
   U->>CAM: 카메라 스캔 열기
-  CAM->>CAM: getUserMedia 1280x720 ideal, facingMode environment
+  CAM->>CAM: getUserMedia 화질 3단계 ideal(기본 2K 2560×1440), facingMode ideal environment
+  CAM->>CAM: 실제 열린 videoWidth×videoHeight 를 해상도 배지로 표시
   CAM->>W: loadDocAlignerSession (백그라운드, Cache API → 없으면 CDN)
   loop 150ms 주기 (감지 완료 후 다음 프레임)
     CAM->>CAM: video 프레임 → 최대 변 320px Canvas → ImageData
@@ -61,9 +63,9 @@ sequenceDiagram
   end
   U->>CAM: 셔터 (또는 자동 촬영)
   CAM->>CAM: markCaptured(now) — 1.5초 쿨다운 + 재장전 게이트, 프레임 그리드 저장
-  CAM->>CAM: ImageCapture.takePhoto() 우선, 실패 시 video 프레임 toBlob JPEG 0.95
-  CAM-->>UP: onCaptured(file, corners, previewAspect, previewGrid) — 촬영 순서대로 직렬 처리
-  UP->>CS: cropCameraCaptureToA4(file, corners, { previewAspect, previewGrid })
+  CAM->>CAM: video 프레임을 videoWidth×videoHeight 그대로 Canvas 복사 → toBlob JPEG 0.95 (takePhoto 없음)
+  CAM-->>UP: onCaptured(file, corners, previewAspect) — 촬영 순서대로 직렬 처리
+  UP->>CS: cropCameraCaptureToA4(file, corners, { previewAspect })
   CS->>CS: decodeToCanvas (EXIF from-image) → resolveCaptureCorners → warpPerspective 2400px → JPEG 0.92
   CS-->>UP: 사각 컬러 스캔본 (실패 시 촬영 원본 그대로)
   UP->>UP: attachFiles([scanFile]) → markCroppedSource(id) → pendingScanIdsRef 에 적립
@@ -74,15 +76,18 @@ sequenceDiagram
 
 ---
 
-## 3. 실시간 프리뷰(`1280×720`) vs 실제 촬영(`takePhoto`)
+## 3. 단일 `<video>` 스트림(화질 3단계) — 프리뷰 = 촬영
 
 | 구분 | 프리뷰 · 실시간 검출 | 실제 촬영 |
 | --- | --- | --- |
-| 요청 | `getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })` | `new ImageCapture(track).takePhoto()` → 실패 · 미지원(iOS Safari 등) 시 `<video>` 프레임을 원본 해상도 Canvas로 그려 `toBlob('image/jpeg', 0.95)` |
-| 해상도 | 기기 협상에 따라 720p 수준 | 기기 센서의 최대 해상도 정지 사진 |
-| 용도 | 150ms 주기 감지(`DETECT_INTERVAL_MS = 150`) · 최대 변 320px(`DETECTION_MAX_SIDE = 320`) | 4점 원근 크롭(A4 2400px)의 입력 |
-| 코드 | `ScanCameraModal.tsx` · `DETECT_INTERVAL_MS` · `DETECTION_MAX_SIDE` | `capturePhotoWithImageCapture`, `performCapture` · 촬영 순간 `previewAspect` · `previewGrid`(16×12 휘도 그리드) 전달 |
+| 요청 | `getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false })` (기본 2K • `cameraQuality.ts` `buildCameraConstraints`) | 같은 `<video>` 스트림의 현재 프레임을 `videoWidth × videoHeight` 그대로 Canvas에 복사 → `toBlob('image/jpeg', 0.95)` • `takePhoto()` 호출 0회 |
+| 화질 선택 | `standard` 1080p(1920×1080) · `high` 2K(2560×1440, 기본) · `max` 4K(3840×2160) — 모두 `ideal`만 사용하고 화질 칩으로 즉시 스트림을 재시작 | `localStorage` 키 `pdf-ocr-studio:camera-quality` 에 기기별로 저장 |
+| 해상도 표시 | 실제 열린 `videoWidth × videoHeight` 를 모달 상단 배지로 표시(예: `1440×2560`) | - |
+| 용도 | 150ms 주기 감지(`DETECT_INTERVAL_MS = 150`) · 최대 변 320px(`DETECTION_MAX_SIDE = 320`) — `DocAligner`가 내부에서 256×256으로 줄이므로 스트림을 2K · 4K로 열어도 감지 속도는 같다 | 4점 원근 크롭(A4 2400px)의 입력 |
+| 코드 | `ScanCameraModal.tsx` · `cameraQuality.ts` · `DETECT_INTERVAL_MS` · `DETECTION_MAX_SIDE` | `captureVideoFrame`, `performCapture` · 촬영 순간 `previewAspect` 전달 |
 
+- `OverconstrainedError` · `ConstraintNotSatisfiedError` · `TypeError` 가 나면 `{ facingMode: 'environment' }` 최소 제약으로 한 번 더 시도해 카메라 오픈 자체가 실패하지 않게 한다.
+- 화질 칩을 바꾸면 `quality` 상태가 바뀌고 effect 정리가 이전 트랙을 `stop()` 한 뒤 새 제약으로 `getUserMedia` 를 연다(셔터 순간 `applyConstraints()` 해상도 전환은 깜빡임 · 화각 점프 위험으로 쓰지 않는다).
 - 루프는 `runDetectionFrame()`이 **끝난 뒤** `Math.max(0, 150 - elapsed)` 만큼 기다려 다음 프레임을 찍는다(겹침 방지).
 - 카메라를 열면 `loadDocAlignerSession`이 백그라운드로 시작된다. 모달을 닫아도 다운로드는 이어지고, 다음에 열 때는 모듈 캐시(RAM 세션 미러 · Cache API)에서 즉시 재사용한다.
 - 자동 촬영 토글(`autoCapture`)은 **기본 OFF**, 메모리 상태(store에 저장 안 함)다.
@@ -166,7 +171,7 @@ sequenceDiagram
 
 ## 6. 촬영본 좌표 정합 → `originalFile`(사각 스캔본)
 
-프리뷰(예: 9:16)와 `takePhoto()` 정지 사진(예: 3:4, EXIF Orientation 6 · 90° 회전)은 비율 · 방향이 다를 수 있다. 그래서 `UploadStep.processCameraCapture` → `cropCameraCaptureToA4(file, corners, { previewAspect, previewGrid })`가 다음 순서로 **WYSIWYG 1:1 정합**을 맞춘다(`utils/cameraScan.ts` · 2027-01-02 방법 B):
+촬영본은 프리뷰와 **같은 `<video>` 프레임**을 그대로 캡처하므로 비율 · 방향이 항상 같아 `UploadStep.processCameraCapture` → `cropCameraCaptureToA4(file, corners, { previewAspect })` 가 `resolveCaptureCorners` 에서 재검출 · 역매핑 없이 **가이드 모서리를 그대로** 쓴다(`cornerSource = 'preview'` · 재검출 0회 · 오차 0px). 아래 매핑 · 재검출 분기는 비율 · 방향이 다른 촬영본(과거 `takePhoto()` 경로 · 외부 파일 등 예외)을 위한 방어 폴백으로 남아 있다(`utils/cameraScan.ts` · 2027-01-02 방법 B).
 
 1. **디코딩** — `decodeToCanvas(file)`: `createImageBitmap(file, { imageOrientation: 'from-image' })`로 EXIF 방향을 픽셀에 먼저 반영(실패 시 `<img>` 폴백).
 2. **`resolveCaptureCorners(source, previewCorners, { previewAspect, previewGrid })`** — 반환 `{ corners, cornerSource, reliable }`
@@ -207,7 +212,7 @@ sequenceDiagram
 
 | 주제 | 선택 | 대가 · 제약 | 코드 근거 |
 | --- | --- | --- | --- |
-| 카메라 프리뷰 | 1280×720(ideal) + `ImageCapture.takePhoto()` | `takePhoto` 미지원 · 실패 시 `<video>` 프레임 해상도로 폴백. 프리뷰 · 촬영본 비율 차이는 재검출 · 역변환으로 보정 | `ScanCameraModal.tsx`, `cameraScan.ts` |
+| 카메라 스트림 · 화질 | 단일 `<video>` 스트림을 화질 3단계(`1080p` / `2K`(기본) / `4K`, `ideal`)로 열고 셔터 순간 같은 프레임을 원본 해상도 그대로 캡처 · `localStorage` 저장 · `OverconstrainedError` 폴백 | 1080p 대비 2K · 4K는 CPU · 메모리 · 배터리 사용이 크므로 기기 성능에 따라 사용자가 고른다(기본 2K) · 화질 전환 때 스트림을 재시작해 잠깐 `카메라를 준비하는 중…` 이 보인다 | `ScanCameraModal.tsx`, `cameraQuality.ts` |
 | 프리뷰 검출 | DocAligner 우선 + 0KB 폴백(밝은 종이 마스크 → 범용 에지 사각형 2차 폴백), 150ms · 320px | 150ms 주기라 매우 빠른 이동에는 약함. 세션 준비 전 · 오프라인 · AI 미검출 프레임에서는 0KB 감지(평균 14ms · 최대 27ms) | `docAligner.ts`, `docScan.ts`, `edgeQuadDetector.ts` |
 | 자동 촬영 | 2초 연속 안정 + 1.5초 쿨다운 + 화면 변화(모서리 · 프레임 그리드) 재장전 | 손이 흔들리면 게이지가 0으로 리셋. 자동 촬영 기본 OFF | `cornerSmoother.ts`, `ScanCameraModal.tsx` |
 
@@ -215,8 +220,8 @@ sequenceDiagram
 
 ## 10. FAQ
 
-**Q1. 왜 4K 프리뷰 대신 720p + `takePhoto()`인가?**
-프리뷰는 150ms마다 Canvas로 복사 · 320px 축소 · 오버레이를 그리므로 해상도가 곧 CPU · 발열 · 렉이다. 3840×2160은 1280×720 대비 픽셀 수가 9배다. 반면 결과물 화질에 필요한 것은 **셔터 순간의 정지 사진** 한 장뿐이므로, 셔터에서만 `ImageCapture.takePhoto()`(미지원 · 실패 시 `<video>` 프레임)로 기기 최대 해상도를 받는다. 비율 · 방향이 같은 촬영본은 사용자가 보고 누른 프리뷰 모서리를 그대로 쓰고, 비율 · 방향이 다르면 `resolveCaptureCorners`가 실제 촬영본에서 다시 검출(최대 변 1024px)하거나 `mapPreviewCornersToCapture`로 역변환한다. 방향까지 달라 재검출도 실패하면 억지 크롭 없이 촬영 원본을 그대로 쓴다(`unresolved` → `null`). 결과 품질 손해 없이 프리뷰 비용만 1/9로 줄인 선택이다.
+**Q1. 왜 `takePhoto()` 대신 단일 `<video>` 스트림 직접 캡처이고, 화질이 3단계인가?**
+`ImageCapture.takePhoto()` 는 `<video>` 프리뷰(EIS 동영상 모드의 줌인 · 잘린 화각)와 화각 · 비율이 달라, 실기기에서 초록 가이드보다 사방으로 10~15% 넓게(책상 · 옆 페이지까지) 찍히는 문제가 있었다. 프리뷰와 촬영본을 같은 프레임으로 만들면 이런 어긋남이 구조적으로 사라진다(WYSIWYG 100%). 실시간 검출은 150ms마다 최대 320px로 줄여 `DocAligner` 256×256에 넣으므로 스트림 해상도가 커도 감지 루프 비용은 거의 같다. 다만 기기별 배터리 · 발열 · 메모리 차이가 있어 `1080p` / `2K`(기본) / `4K` 를 모두 `ideal` 제약으로 두고 그대로 열린 해상도를 배지로 보여 준다. 지원하지 않는 해상도는 브라우저가 가능한 최고치로 협상하고, `OverconstrainedError` 면 `{ facingMode: 'environment' }` 로 폴백해 카메라 오픈 자체는 실패하지 않는다. `cameraScan.ts` 의 `resolveCaptureCorners` · `mapPreviewCornersToCapture` · `matchCaptureRotation` 은 비율 · 방향이 다른 촬영본을 위한 방어 폴백으로 남아 있다.
 
 **Q3. 왜 `DocAligner` 단독 유지인가? 범용 에지 검출 폴백을 모델로 두지 않은 이유는?**
 카메라 실시간 감지(150ms · 320px)와 보정 모서리 검출은 **문서 사각형의 4모서리**만 필요하다. DocAligner lcnet100은 4.8MB로 가볍고 `[tl, tr, br, bl]` heatmap을 직접 주며, 저조도 보정과 0.2 임계값 · Otsu · 무게중심 후처리로 실제 문서 사진에서 동작한다. 범용 에지 검출 모델(Canny · HED · DexiNed 등)을 하나 더 두면 추가 다운로드 · 추론 비용(매 프레임) · 바깥 배경의 강한 직선(책상 모서리 · 타일 줄눈)에 대한 오탐 · 별도 후처리(직선 검출 · 사각형 탐색)가 필요해지는데, 그 이득이 4모서리 정확도에서 DocAligner를 넘지 못한다고 판단해 채택하지 않았다.
